@@ -1,6 +1,8 @@
 //! SiYuan DejaVu snapshots. Local operations never update an existing workspace or repository.
 mod codec;
 mod history;
+#[cfg(target_os = "linux")]
+pub mod merge;
 pub mod webdav;
 use crate::{
     Error, Result,

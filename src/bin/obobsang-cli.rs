@@ -55,6 +55,36 @@ fn secret() -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
     Ok(secret)
 }
 
+#[cfg(target_os = "linux")]
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MergeInput {
+    key: String,
+    token: String,
+    choices: Vec<repository::merge::Choice>,
+}
+
+#[cfg(target_os = "linux")]
+fn merge_input() -> Result<MergeInput, Box<dyn std::error::Error>> {
+    const MAX: u64 = 16 << 20;
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        return Err("请通过标准输入管道提供合并选择".into());
+    }
+    let mut raw = Zeroizing::new(Vec::new());
+    stdin.lock().take(MAX + 1).read_to_end(&mut raw)?;
+    if raw.len() as u64 > MAX {
+        return Err("合并选择超过 16 MiB".into());
+    }
+    let mut input: MergeInput =
+        serde_json::from_slice(&raw).map_err(|_| "请输入有效的合并选择 JSON")?;
+    if input.key.len() > 8192 || input.token.len() != 64 || input.choices.len() > 60_000 {
+        input.key.zeroize();
+        return Err("合并选择无效".into());
+    }
+    Ok(input)
+}
+
 fn print_json(value: impl Serialize) -> Result<(), Box<dyn std::error::Error>> {
     println!("{}", serde_json::to_string(&value)?);
     Ok(())
@@ -130,6 +160,28 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 token.to_str().ok_or("无效的远端版本")?,
             )?);
         }
+        #[cfg(target_os = "linux")]
+        [cmd, base, local, cloud] if cmd == "repo-merge-preview" => {
+            return print_json(repository::merge::preview(
+                Path::new(base),
+                Path::new(local),
+                Path::new(cloud),
+                &secret()?,
+            )?);
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, base, local, cloud, output] if cmd == "repo-merge" => {
+            let input = merge_input()?;
+            return print_json(repository::merge::apply(
+                Path::new(base),
+                Path::new(local),
+                Path::new(cloud),
+                Path::new(output),
+                &Zeroizing::new(input.key),
+                &input.token,
+                input.choices,
+            )?);
+        }
         [cmd, repo] if cmd == "repo-list" => {
             return print_json(repository::list(Path::new(repo), &secret()?)?);
         }
@@ -163,7 +215,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
+                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-merge-preview 基线 本地 远端 | repo-merge 基线 本地 远端 新仓库 | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
                     .into(),
             );
         }

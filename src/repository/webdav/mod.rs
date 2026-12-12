@@ -1,6 +1,6 @@
 //! Explicit transfer of a single verified DejaVu snapshot. Never silently
 //! overwrite a local repository, merge a workspace or publish a stale fork.
-mod graph;
+pub(super) mod graph;
 mod http;
 mod lease;
 
@@ -273,7 +273,7 @@ impl Remote {
 }
 
 #[cfg(target_os = "linux")]
-fn open_local(path: &Path, flags: rustix::fs::OFlags) -> Result<std::fs::File> {
+pub(super) fn open_local(path: &Path, flags: rustix::fs::OFlags) -> Result<std::fs::File> {
     use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
     let fd = openat2(
         CWD,
@@ -287,7 +287,7 @@ fn open_local(path: &Path, flags: rustix::fs::OFlags) -> Result<std::fs::File> {
 }
 
 #[cfg(target_os = "linux")]
-fn publish_directory(stage: tempfile::TempDir, target: &Path) -> Result<()> {
+pub(super) fn publish_directory(stage: tempfile::TempDir, target: &Path) -> Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     renameat_with(CWD, stage.path(), CWD, target, RenameFlags::NOREPLACE)
         .map_err(std::io::Error::from)?;
@@ -296,7 +296,7 @@ fn publish_directory(stage: tempfile::TempDir, target: &Path) -> Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn publish_directory(_stage: tempfile::TempDir, _target: &Path) -> Result<()> {
+pub(super) fn publish_directory(_stage: tempfile::TempDir, _target: &Path) -> Result<()> {
     Err(Error::Invalid("此平台暂不支持无覆盖原子发布仓库目录"))
 }
 

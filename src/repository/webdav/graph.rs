@@ -33,7 +33,7 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub(super) const MAX_LOGICAL: u64 = 64 << 30;
+pub(in crate::repository) const MAX_LOGICAL: u64 = 64 << 30;
 const MAX_OBJECTS: usize = 100_000;
 
 pub(super) fn reference(data: &[u8]) -> Result<&str> {
@@ -42,7 +42,7 @@ pub(super) fn reference(data: &[u8]) -> Result<&str> {
     Ok(s)
 }
 
-pub(super) fn local_head(repo: &Path) -> Result<String> {
+pub(in crate::repository) fn local_head(repo: &Path) -> Result<String> {
     directory(repo)?;
     for sub in ["refs", "objects", "indexes"] {
         directory(&repo.join(sub))?;
@@ -50,20 +50,20 @@ pub(super) fn local_head(repo: &Path) -> Result<String> {
     Ok(reference(&read(&repo.join("refs/latest"), 40)?)?.to_owned())
 }
 
-pub(super) fn local_index(repo: &Path, id: &str) -> Result<Vec<u8>> {
+pub(in crate::repository) fn local_index(repo: &Path, id: &str) -> Result<Vec<u8>> {
     valid_id(id)?;
     directory(&repo.join("indexes"))?;
     read(&repo.join("indexes").join(id), INDEX_MAX)
 }
 
-pub(super) fn local_object(repo: &Path, id: &str) -> Result<Vec<u8>> {
+pub(in crate::repository) fn local_object(repo: &Path, id: &str) -> Result<Vec<u8>> {
     let path = object(repo, id)?;
     directory(&repo.join("objects"))?;
     directory(path.parent().ok_or(INVALID)?)?;
     read(&path, OBJECT_MAX)
 }
 
-pub(super) fn index(cipher: &Aes256Gcm, id: &str, raw: &[u8]) -> Result<Index> {
+pub(in crate::repository) fn index(cipher: &Aes256Gcm, id: &str, raw: &[u8]) -> Result<Index> {
     let data = decompress(raw, INDEX_MAX)?;
     let index: Index = parse(&data)?;
     if index.id != id
@@ -90,7 +90,7 @@ pub(super) fn remote_object(id: &str) -> String {
     format!("objects/{}/{}", &id[..2], &id[2..])
 }
 
-pub(super) struct Object {
+pub(in crate::repository) struct Object {
     pub id: String,
     pub encoded: [u8; 32],
     value: [u8; 32],
@@ -128,10 +128,19 @@ impl Object {
 
 /// Validate total size, chunk IDs and hashes (including empty chunks),
 /// legacy/current file identities, duplicate paths and parent collisions.
-pub(super) fn verify(
+pub(in crate::repository) fn verify(
+    index: &Index,
+    cipher: &Aes256Gcm,
+    fetch: impl FnMut(&str) -> Result<Vec<u8>>,
+) -> Result<Vec<Object>> {
+    inspect(index, cipher, fetch, |_| Ok(()))
+}
+
+pub(in crate::repository) fn inspect(
     index: &Index,
     cipher: &Aes256Gcm,
     mut fetch: impl FnMut(&str) -> Result<Vec<u8>>,
+    mut on_file: impl FnMut(Entry) -> Result<()>,
 ) -> Result<Vec<Object>> {
     let mut paths = HashSet::new();
     let mut files = HashSet::new();
@@ -206,6 +215,7 @@ pub(super) fn verify(
         if remaining != 0 {
             return Err(INVALID);
         }
+        on_file(file)?;
     }
     if total != index.size
         || paths.iter().any(|p| {
