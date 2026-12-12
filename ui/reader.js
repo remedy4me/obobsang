@@ -1,6 +1,6 @@
 import {highlightCode} from "./code-highlight.js";
 import { tableGrid } from "./table-grid.js";
-import {pdfLink} from "./pdf.js";
+import {pdfLink} from "./pdf-link.js";
 import {formula} from "./math.js";
 import {renderTitle, richCell} from "./rich.js";
 const tags = new Map(Object.entries({

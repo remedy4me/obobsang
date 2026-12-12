@@ -1,34 +1,25 @@
-import {duplicateDocument} from "./duplicate.js";
+import {
+    openTable, openCards, openPlugins, openRepository,
+    openTagManager, openLocalSync, openNativeHistory, openReferences,
+    openGraph, openSearch, assetReport, insertDatabase,
+    duplicateDocument, exportDocument, openPDF, manageBooks
+} from "./dialogs.js";
 import {documentDock} from "./dock.js";
 import {readingPosition,restartController,restoreReading} from "./reopen.js";
-import {manageBooks} from "./book-state.js";
 import {editorCommand} from "./editor-command.js";
 import {space, spaceTitle, switchSpace} from "./spaces.js";
-import {openPDF} from "./pdf.js";
-import {openTagManager} from "./tag-manager.js";
 import {installCommands} from "./commands.js";
 import {documentFind} from "./find.js";
 import {installPreview} from "./preview.js";
-import {assetReport} from "./asset-report.js";
-import {openPlugins} from "./plugins.js";
 import {openAppearance} from "./appearance.js";
 import {openLaunchFile} from "./launch.js";
 import {installLaunchQueue} from "./launch-queue.js";
-import {openLocalSync} from "./local_sync.js";
-import {openCards} from "./cards.js";
-import {openSearch} from "./search.js";
 import {titleEditor} from "./title-edit.js";
 import {attributeEditor} from "./attributes.js";
-import {openRepository} from "./repository.js";
-import {openNativeHistory} from "./native-history.js";
-import {openReferences} from "./references.js";
-import {openGraph} from "./graph.js";
 import {ocrDialog} from "./ocr.js";
 import {liveEditor} from "./live-editor.js";
 import {reader} from "./reader.js";
 import {mediaReader} from "./media.js";
-import {insertDatabase} from "./av-create.js";
-import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 import {focusSearch, installWorkspaceUi} from "./workspace-ui.js";
 const $ = id => document.getElementById(id);
@@ -330,7 +321,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
     const id = note.id;
     return transition(() => {
         if (note?.id !== id || note.trash) return;
-        openPDF(api, identity(), file, target, () => transition(async () => {
+        return openPDF(api, identity(), file, target, () => transition(async () => {
             if (note?.id === id) await show(id);
             await refresh();
         }));
@@ -765,7 +756,7 @@ $("renameBook").onclick = () => bookDialog("rename");
 $("workspace").onclick = () => bookDialog("workspace");
 $("links").onclick = () => transition(async () => {
     const result = await api("references", identity());
-    openReferences(result, jumpToBlock);
+    return openReferences(result, jumpToBlock);
 });
 function historyArchive(book,id) {
     const target=books.find(b=>b.id===book);
@@ -774,7 +765,7 @@ function historyArchive(book,id) {
         panel.close();
         transition(()=>{
             if (!books.some(b=>b.id===book)) throw Error("请先打开笔记本。");
-            openNativeHistory(api,target,id,()=>!dirty && !live.dirty && !live.composing,
+            return openNativeHistory(api,target,id,()=>!dirty && !live.dirty && !live.composing,
                 restored=>transition(async ()=>{
                     resetView();
                     $("book").value=book;
@@ -826,7 +817,6 @@ $("files").onchange = () => {
         notify("已导入 " + ids.length + (native ? " 份思源文档，原文可单独导出" : " 份文档，原文保留在首版历史中"));
     });
 };
-import {exportDocument} from "./web-export.js";
 $("original").onclick = () => transition(async () => {
     notify("已导出至 " + await api("export", {id:note.id,original:true}));
 });
@@ -1338,7 +1328,7 @@ $("repository").onclick = () => transition(() => {
     const book = books.find(b => b.id === selectedBook());
     const ready = () => !dirty && !live.dirty && !live.composing &&
         !document.querySelector("dialog[open]:not(#mergeDialog):not(#autoDialog):not(#repoDialog)");
-    openRepository(api,book?.id ?? null,book?.name,{
+    return openRepository(api,book?.id ?? null,book?.name,{
         ready,
         changed: () => queue(async () => {
             changes.postMessage({subtree:true});
