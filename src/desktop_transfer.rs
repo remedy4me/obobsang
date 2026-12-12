@@ -373,6 +373,11 @@ pub enum Update {
         confirmation: String,
         saved: bool,
     },
+    ApplyChanges {
+        confirmation: String,
+        effects: Vec<automatic::pull::Effect>,
+        saved: bool,
+    },
     Undo {
         token: String,
         saved: bool,
@@ -426,6 +431,17 @@ impl Update {
                 }
                 let db = writer()?;
                 json!(service.finish_update(&confirmation, Some((&*db, &single)))?)
+            }
+            Self::ApplyChanges {
+                confirmation,
+                effects,
+                saved,
+            } => {
+                if !saved || !single() {
+                    return Err(Error::Invalid("请先保存草稿并关闭其他编辑窗口"));
+                }
+                let db = writer()?;
+                json!(service.finish_changes(&confirmation, &effects, &db, single)?)
             }
             Self::Undo { token, saved } => {
                 if !saved || !single() {

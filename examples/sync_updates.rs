@@ -340,13 +340,28 @@ mod linux {
         );
         updates.close_updates();
         let removed = review(&latest)?;
-        let unsafe_update = updates.prepare_update(&removed.merge.token, vec![])?;
-        assert!(unsafe_update.reason.is_some());
+        let structural = updates.prepare_update(&removed.merge.token, vec![])?;
+        assert_eq!(structural.reason, None);
+        assert!(matches!(
+            &structural.effects[..],
+            [repository::automatic::pull::Effect::Trash { .. }]
+        ));
         assert!(
             updates
-                .finish_update(&unsafe_update.confirmation, Some((&client, &|| true)))
+                .finish_update(&structural.confirmation, Some((&client, &|| true)))
                 .is_err()
         );
+        assert!(!client.get(doc)?.trash);
+        let trashed = updates.finish_changes(
+            &structural.confirmation,
+            &structural.effects,
+            &client,
+            || true,
+        )?;
+        assert!(client.get(doc)?.trash);
+        assert_eq!(client.get(doc)?.body, "theirs");
+        updates.undo_update(trashed.undo.as_deref().unwrap(), &client, || true)?;
+        assert!(!client.get(doc)?.trash);
         updates.close_updates();
         assert_eq!(client.get(doc)?.body, "theirs");
         let removed = review(&latest)?;
@@ -369,7 +384,7 @@ mod linux {
         )?;
         println!(
             "{}",
-            json!({"added":2,"updated":1,"rolled_back":3,"conflicts":1,"stale_local":true,"stale_remote":true,"draft_rollback":true,"deletion_copy":true,"original_preserved":true})
+            json!({"added":2,"updated":1,"rolled_back":3,"conflicts":1,"stale_local":true,"stale_remote":true,"draft_rollback":true,"deletion_copy":true,"trash_undo":true,"original_preserved":true})
         );
         Ok(())
     }

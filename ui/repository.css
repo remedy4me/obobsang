@@ -90,6 +90,12 @@
 #updateCopy{background:var(--active)}
 #updatePaths{max-height:28vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px;unicode-bidi:plaintext}
 #updatePaths:empty{display:none}
+#updateEffects{max-height:32vh;overflow:auto;border:1px solid var(--line);border-radius:8px}
+#updateEffects label{display:block;padding:10px;cursor:pointer;background:var(--side)}
+#updateEffects label+label{border-top:1px solid var(--line)}
+#updateEffects input{margin-right:8px;accent-color:var(--accent)}
+#updateEffects bdi{display:block;overflow-wrap:anywhere;white-space:pre-wrap;font:13px/1.6 monospace;margin-left:22px}
+#updateEffects bdi+bdi::before{content:"→ "}
 #updateReason{color:var(--muted);font-weight:600}
 #updateDone label,#updateAccept{display:block;margin:10px 0}
 #updateResult input{display:block;width:100%;margin-top:4px}

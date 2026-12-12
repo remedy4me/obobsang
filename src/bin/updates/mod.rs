@@ -13,11 +13,27 @@ use zeroize::Zeroizing;
 #[derive(serde::Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 enum Command {
-    Compare { token: String, path: String },
-    Prepare { token: String, choices: Vec<Choice> },
-    Copy { confirmation: String },
-    Apply { confirmation: String },
-    Undo { token: String },
+    Compare {
+        token: String,
+        path: String,
+    },
+    Prepare {
+        token: String,
+        choices: Vec<Choice>,
+    },
+    Copy {
+        confirmation: String,
+    },
+    Apply {
+        confirmation: String,
+    },
+    ApplyChanges {
+        confirmation: String,
+        effects: Vec<repository::automatic::pull::Effect>,
+    },
+    Undo {
+        token: String,
+    },
     Close,
 }
 
@@ -100,6 +116,10 @@ pub(super) fn run(
             Command::Apply { confirmation } => {
                 print_json(service.finish_update(&confirmation, Some((writer()?, &|| true)))?)?
             }
+            Command::ApplyChanges {
+                confirmation,
+                effects,
+            } => print_json(service.finish_changes(&confirmation, &effects, writer()?, || true)?)?,
             Command::Undo { token } => {
                 return print_json(service.undo_update(&token, writer()?, || true)?);
             }

@@ -19,7 +19,11 @@ export function updateFlow(api, panel, {review, ready, changed}) {
     stage.hidden = true;
     stage.innerHTML = `
       <p id="updateCount"></p><pre id="updatePaths"></pre><p id="updateReason"></p>
-      <p class="mergeNote">仅保留副本会生成独立加密仓库，当前本地笔记不变。写回会创建加密恢复点，并向本地导入副本新增文档或写入修订。请先关闭其他编辑窗口。</p>
+      <div id="updateStructural" hidden>
+        <p>请逐项确认移动与回收。随文档移入回收站的私有附件将从当前导出中隐藏，原始内容仍在本机保留。</p>
+        <div id="updateEffects"></div>
+      </div>
+      <p class="mergeNote">仅保留副本会生成独立加密仓库，当前本地笔记不变。写回会创建加密恢复点，并仅修改本地导入副本。请先关闭其他编辑窗口。</p>
       <label id="updateAccept"><input type="checkbox" id="updateTrust"> 我已核对上述路径，确认将这些更改写入当前工作空间</label>
       <div class="row"><button id="updateBack">返回选择</button><button id="updateCopy">仅保留副本</button><button id="updateApply">确认写回</button></div>`;
     const done = document.createElement("section");
@@ -28,7 +32,7 @@ export function updateFlow(api, panel, {review, ready, changed}) {
     done.innerHTML = `
       <p id="updateMessage"></p><div id="updateResult"></div>
       <p class="mergeNote">独立副本可在「加密仓库」恢复到新目录，核对后通过「工作空间」作为独立副本导入。请自行保管密钥。此操作不会上传更改。</p>
-      <div id="updateUndoPanel"><p class="mergeNote">本窗口内可整批撤销，恢复已修改的正文并把新增文档移入回收站。已保留的仓库不受影响。关闭、会话过期或本地再次变化后请使用恢复点。</p>
+      <div id="updateUndoPanel"><p class="mergeNote">本窗口内可整批撤销，恢复正文、层级和回收的文档，将新增文档移入回收站。已保留的仓库不受影响。关闭、会话过期或本地再次变化后请使用恢复点。</p>
       <label><input type="checkbox" id="updateUndoTrust"> 我确认撤销本次整批写回</label><button id="updateUndo">撤销写回</button></div>`;
     panel.append(stage, done);
     let pending = null, result = null, busy = false, touched = false, canceled = false;
@@ -55,10 +59,34 @@ export function updateFlow(api, panel, {review, ready, changed}) {
         panel.setAttribute("aria-busy",String(value));
         stage.inert = done.inert = value;
     }
+    const effects = get("updateEffects");
+    const actions = {move:"移动文档",trash:"移入回收站",move_asset:"随文档移动附件",hide_asset:"随文档隐藏附件"};
+    function approved() {
+        return pending && !pending.reason && get("updateTrust").checked &&
+            effects.querySelectorAll("input:checked").length === pending.effects.length;
+    }
+    function confirm() {
+        get("updateApply").disabled = !approved();
+    }
+    function effectRow(effect) {
+        const row = document.createElement("label");
+        const box = document.createElement("input");
+        box.type = "checkbox";
+        row.append(box, actions[effect.action]);
+        for (const path of effect.to ? [effect.from,effect.to] : [effect.path]) {
+            const name = document.createElement("bdi");
+            name.textContent = JSON.stringify(path).replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,
+                ch => "\\u" + ch.charCodeAt(0).toString(16).padStart(4,"0"));
+            row.append(name);
+        }
+        return row;
+    }
     function present(data) {
         pending = data;
         get("mergeReview").hidden = true;
-        get("updateCount").textContent = "拟写回 " + data.updates.length + " 项修改、" + data.additions.length + " 篇新增文档";
+        get("updateCount").textContent = "拟写回 " + data.updates.length + " 项修改、" + data.additions.length + " 篇新增文档、" + data.effects.length + " 项目录或附件变化";
+        effects.replaceChildren(...data.effects.map(effectRow));
+        get("updateStructural").hidden = !data.effects.length;
         get("updateReason").textContent = data.reason || "";
         get("updatePaths").textContent = [...data.updates.map(p => "修改  " + JSON.stringify(p)),
             ...data.additions.map(p => "新增  " + JSON.stringify(p))].join("\n");
@@ -79,7 +107,7 @@ export function updateFlow(api, panel, {review, ready, changed}) {
         get("updateResult").append(holder);
     }
     async function finish(write) {
-        if (busy || !pending || (write && (pending.reason || !get("updateTrust").checked))) return;
+        if (busy || !pending || (write && !approved())) return;
         if (write && !ready()) {
             error.textContent = "仍有未保存的草稿。请关闭窗口，保存后再检查。";
             return;
@@ -89,7 +117,9 @@ export function updateFlow(api, panel, {review, ready, changed}) {
         error.textContent = "";
         try {
             const confirmation = pending.confirmation;
-            result = await (write ? check("apply", {confirmation,saved:true}) : check("copy",{confirmation}));
+            if (!write) result = await check("copy",{confirmation});
+            else if (pending.effects.length) result = await check("apply_changes",{confirmation,effects:pending.effects,saved:true});
+            else result = await check("apply",{confirmation,saved:true});
             touched = write;
             pending = null;
             status.textContent = "";
@@ -116,7 +146,7 @@ export function updateFlow(api, panel, {review, ready, changed}) {
             lock(false);
         }
     }
-    get("updateTrust").onchange = () => get("updateApply").disabled = !get("updateTrust").checked;
+    get("updateTrust").onchange = effects.onchange = confirm;
     get("updateApply").onclick = () => finish(true);
     get("updateCopy").onclick = () => finish(false);
     get("updateBack").onclick = () => {

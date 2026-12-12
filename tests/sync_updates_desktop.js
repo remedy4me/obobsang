@@ -48,7 +48,14 @@
         verify(base.base && base.publications === 1,"baseline");
         auto("Close").click();
         await wait("close", () => !auto("Dialog"));
-        const [{id}] = await act({op:"tree",book});
+        const tree = () => act({op:"tree",book});
+        const initial = await tree();
+        const {id} = initial.find(row => row.title === "传输 🌱");
+        const target = initial.find(row => row.title === "目标目录").id;
+        const doomed = initial.find(row => row.title === "待回收").id;
+        const active = Array.from(el("items").querySelectorAll("button")).find(n => n.textContent.includes("传输 🌱"));
+        active.click();
+        await wait("active", () => el("reader").innerText.includes("obobsang 本地往返") && el("title").value === "传输 🌱");
         await act({op:"edit",id,revision:1,edits:[{kind:"text",path:[0,0],text:"my local version"}]});
         const {source,key,...connection} = cfg;
         await wait("remote", async () => {
@@ -62,23 +69,35 @@
         auto("Preview").click();
         await wait("conflict", () => el("mergeDialog")?.open && el("mergeRows")?.querySelector('input[value="cloud"]'));
         verify(el("mergeApply").disabled, "no implicit conflict choice");
-        const row = el("mergeRows").querySelector("article");
+        const row = el("mergeRows").querySelector('article[data-path$="20261027110100-doc0001.sy"]');
         row.querySelector(".mergeCompare").click();
         await wait("comparison", () => row.textContent.includes("my local version") && row.textContent.includes("remote version"));
-        row.querySelector('input[value="cloud"]').click();
+        for (const radio of el("mergeRows").querySelectorAll('input[value="cloud"]')) radio.click();
         el("mergeTrust").click();
         el("mergeApply").click();
         await wait("prepare", () => el("updateStage") && !el("updateStage").hidden);
         verify(!el("updateReason").textContent && el("updateApply").disabled, "write consent");
         el("updateTrust").click();
+        const effects = Array.from(el("updateEffects").querySelectorAll("input"));
+        verify(effects.length === 4, "expected move, trash, move_asset and hide_asset");
+        for (const effect of effects) {
+            verify(el("updateApply").disabled, "each structural effect needs its own consent");
+            effect.click();
+        }
+        verify(!el("updateApply").disabled, "exact list reviewed");
         el("updateApply").click();
         await wait("applied", () => !el("updateDone").hidden);
         verify((await act({op:"get",id})).body === "remote version", "body after apply");
+        const applied = await tree();
+        verify(applied.find(row => row.id === id).parent === target && !applied.some(row => row.id === doomed), "active tree");
+        verify((await act({op:"get",id:doomed})).trash, "trash preserved");
         verify(el("updateUndo").disabled, "undo consent");
         el("updateUndoTrust").click();
         el("updateUndo").click();
         await wait("undo", () => el("updateMessage").textContent.includes("已撤销"));
         verify((await act({op:"get",id})).body === "my local version", "undo body");
+        const restored = await tree();
+        verify(restored.find(row => row.id === id).parent === null && restored.some(row => row.id === doomed), "restored tree");
         el("mergeClose").click();
         await wait("refresh", () => !el("mergeDialog") && el("reader").innerText.includes("my local version"));
         await invoke("finish",{error:""});

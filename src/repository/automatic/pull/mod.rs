@@ -2,6 +2,7 @@
 //! server writes. An ordinary local snapshot is never accepted as an anchor.
 mod files;
 mod write;
+pub use files::Effect;
 
 use super::{
     Archive, Book, Candidate, Database, Error, Phase, Remote, Result, STALE, Service, Shared,
@@ -126,6 +127,7 @@ pub struct Approval {
     pub reason: Option<&'static str>,
     pub additions: Vec<String>,
     pub updates: Vec<String>,
+    pub effects: Vec<Effect>,
     pub snapshot: String,
 }
 
@@ -146,6 +148,7 @@ struct Prepared {
     merged: Archive,
     digest: [u8; 32],
     allowed: bool,
+    effects: Vec<Effect>,
 }
 
 struct Session {
@@ -290,6 +293,7 @@ impl Session {
             reason: None,
             additions: vec![],
             updates: vec![],
+            effects: vec![],
             snapshot: merged.tip.clone(),
         };
         let validate = || {
@@ -302,10 +306,11 @@ impl Session {
                 result.reason = Some("没有需要写回的文档，可保留合并副本")
             }
             Ok(batch) => {
-                for file in batch {
+                result.effects = batch.effects;
+                for file in batch.incoming {
                     if file.add {
                         result.additions.push(file.path)
-                    } else {
+                    } else if file.modified {
                         result.updates.push(file.path)
                     }
                 }
@@ -320,6 +325,7 @@ impl Session {
             merged,
             digest,
             allowed: result.reason.is_none(),
+            effects: result.effects.clone(),
         });
         Ok(result)
     }
@@ -367,6 +373,9 @@ impl Session {
                     return Err(BAD);
                 }
                 let batch = files::read(&self, &pending.merged, signal)?;
+                if batch.effects != pending.effects {
+                    return Err(STALE);
+                }
                 let token = random_id()?;
                 self.recheck(&self.token)?;
                 self.remote
@@ -619,10 +628,43 @@ impl Service {
         approval: &str,
         writer: Option<(&Store, &dyn Fn() -> bool)>,
     ) -> Result<ResultPaths> {
+        self.finish_confirmed(approval, writer, &[])
+    }
+
+    /// A plain Apply is deliberately insufficient for a move or trash operation.
+    /// The reviewed effect list must be acknowledged separately and exactly.
+    pub fn finish_changes(
+        &self,
+        approval: &str,
+        accepted: &[Effect],
+        store: &Store,
+        ready: impl Fn() -> bool,
+    ) -> Result<ResultPaths> {
+        if accepted.is_empty() {
+            return Err(BAD);
+        }
+        self.finish_confirmed(approval, Some((store, &ready)), accepted)
+    }
+
+    fn finish_confirmed(
+        &self,
+        approval: &str,
+        writer: Option<(&Store, &dyn Fn() -> bool)>,
+        accepted: &[Effect],
+    ) -> Result<ResultPaths> {
         let state = self.exchange()?;
         let mut active = state.pending.try_lock().map_err(|_| BUSY)?;
-        if !matches!(*active, Pending::Review(_)) {
+        let Pending::Review(ref reviewed) = *active else {
             return Err(BAD);
+        };
+        let pending = reviewed.prepared.as_ref().ok_or(BAD)?;
+        if pending.confirmation != approval {
+            return Err(BAD);
+        }
+        if writer.is_some() && (!pending.allowed || pending.effects != accepted) {
+            return Err(Error::Invalid(
+                "结构变化未明确确认或写回已阻止，请重新核对移动和回收清单",
+            ));
         }
         let Pending::Review(session) = std::mem::replace(&mut *active, Pending::Empty) else {
             return Err(BAD);

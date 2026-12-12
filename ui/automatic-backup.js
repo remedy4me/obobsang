@@ -117,7 +117,7 @@ export function openAutomaticBackup(api, book, bookName, updates) {
     get("Scope").textContent = book ? "选择了「" + bookName +
         "」。将备份该导入工作空间的全部笔记本，包括已关闭的本。独立笔记本只包含自身。均不含回收站和历史版本。" :
         "请先在主窗口选择一个笔记本，以确定备份范围。";
-    if (updates && book) get("Scope").textContent = "「" + bookName + "」所在的已导入工作空间。只允许安全的文档修改与新增写回。其他变化可另存加密副本。";
+    if (updates && book) get("Scope").textContent = "「" + bookName + "」所在的已导入工作空间。支持文档修改、新增、同本移动与移入回收站。移动和回收需逐项确认，其他变化可另存加密副本。";
     get("Preview").disabled = !book;
     fields();
     function summary(s) {
