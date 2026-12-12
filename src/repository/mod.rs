@@ -1,6 +1,7 @@
-//! Offline SiYuan DejaVu snapshots. Never update an existing workspace or repository.
+//! SiYuan DejaVu snapshots. Local operations never update an existing workspace or repository.
 mod codec;
 mod history;
+pub mod webdav;
 use crate::{
     Error, Result,
     chunker::{Chunker, MAX_SIZE},

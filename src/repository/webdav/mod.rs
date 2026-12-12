@@ -1,0 +1,423 @@
+//! Explicit transfer of a single verified DejaVu snapshot. Never silently
+//! overwrite a local repository, merge a workspace or publish a stale fork.
+mod graph;
+mod http;
+mod lease;
+
+use super::{
+    Aes256Gcm, Error, INDEX_MAX, Index, OBJECT_MAX, Result, compress, decompress, json, key,
+    private_dir, random_id, save, valid_id,
+};
+use crate::unique_json;
+pub use http::Remote;
+use http::{Guard, Resource, Session};
+use lease::Lease;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+use std::{collections::HashSet, path::Path};
+
+const INVALID: Error = Error::Invalid("WebDAV 仓库响应不完整、无效或超限");
+const CONFLICT_TEXT: &str = "WebDAV 仓库已变化或被其他设备占用，请重新核对版本";
+const CONFLICT: Error = Error::Invalid(CONFLICT_TEXT);
+const UNCERTAIN: Error = Error::Invalid("未能确认 WebDAV 主引用是否已发布，请先重新查询远端版本");
+const LATEST: &str = "refs/latest";
+const CATALOG: &str = "indexes-v2.json";
+
+fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
+    unique_json::check(std::str::from_utf8(bytes).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
+    serde_json::from_slice(bytes).map_err(|_| INVALID)
+}
+
+fn digest(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
+#[derive(Serialize, Debug)]
+pub struct Head {
+    pub latest: Option<String>,
+    pub token: String,
+    pub indexes: usize,
+    pub catalog_current: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Published {
+    pub latest: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub uploaded: usize,
+    pub reused: usize,
+    pub catalog_current: bool,
+    pub lease_released: bool,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Catalog {
+    indexes: Vec<Summary>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Summary {
+    id: String,
+    #[serde(rename = "systemID", default)]
+    device: String,
+    #[serde(rename = "systemName", default)]
+    name: String,
+    #[serde(rename = "systemOS", default)]
+    os: String,
+}
+
+struct State {
+    head: Head,
+    reference: Option<Resource>,
+    catalog: Option<Resource>,
+    entries: Catalog,
+}
+
+fn condition(value: Option<&Resource>) -> Result<Guard<'_>> {
+    match value {
+        Some(obj) => Ok(Guard::Match(obj.tag()?)),
+        None => Ok(Guard::Absent),
+    }
+}
+
+impl Session<'_> {
+    fn state(&self) -> Result<State> {
+        let reference = self.get(LATEST, 40)?;
+        let latest = reference
+            .as_ref()
+            .map(|r| graph::reference(&r.data).map(str::to_string))
+            .transpose()?;
+        let catalog = self.get(CATALOG, INDEX_MAX)?;
+        let entries: Catalog = if let Some(raw) = &catalog {
+            parse(&decompress(&raw.data, INDEX_MAX)?)?
+        } else {
+            Catalog::default()
+        };
+        if entries.indexes.len() > 100_000 || latest.is_none() && !entries.indexes.is_empty() {
+            return Err(INVALID);
+        }
+        for item in &entries.indexes {
+            valid_id(&item.id)?;
+        }
+        let catalog_current = match &latest {
+            None => true,
+            Some(id) => entries.indexes.iter().any(|s| &s.id == id),
+        };
+        let token = if latest.is_none() {
+            "empty".to_owned()
+        } else {
+            let mut sha = Sha256::new();
+            sha.update(self.remote.base.as_bytes());
+            for r in [&reference, &catalog].into_iter().flatten() {
+                sha.update(digest(&r.data));
+                sha.update(digest(r.etag.as_deref().unwrap_or_default().as_bytes()));
+            }
+            sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
+        };
+        Ok(State {
+            head: Head {
+                latest,
+                token,
+                indexes: entries.indexes.len(),
+                catalog_current,
+            },
+            reference,
+            catalog,
+            entries,
+        })
+    }
+
+    fn expected(&self, token: &str) -> Result<State> {
+        let state = self.state()?;
+        if state.head.token != token {
+            return Err(CONFLICT);
+        }
+        Ok(state)
+    }
+
+    fn put_catalog(&self, state: &mut State, index: &Index, lease: &mut Lease) -> Result<()> {
+        if let Some(first) = state.entries.indexes.first()
+            && first.id == index.id
+        {
+            return Ok(());
+        }
+        let mut seen = HashSet::from([index.id.clone()]);
+        state
+            .entries
+            .indexes
+            .retain(|item| seen.insert(item.id.clone()));
+        state.entries.indexes.insert(
+            0,
+            Summary {
+                id: index.id.clone(),
+                device: index.device.clone(),
+                name: index.name.clone(),
+                os: index.os.clone(),
+            },
+        );
+        if state.entries.indexes.len() > 100_000 {
+            return Err(INVALID);
+        }
+        let data = json(&state.entries)?;
+        if data.len() as u64 > INDEX_MAX {
+            return Err(INVALID);
+        }
+        let packed = compress(&data)?;
+        if packed.len() as u64 > INDEX_MAX {
+            return Err(INVALID);
+        }
+        lease.tick(self, true)?;
+        self.put(CATALOG, &packed, condition(state.catalog.as_ref())?)?;
+        if self.required(CATALOG, INDEX_MAX)?.data != packed {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+}
+
+impl Remote {
+    /// Read the current pointer and catalog, without modifying any lock or data.
+    pub fn head(&self) -> Result<Head> {
+        Ok(self.session().state()?.head)
+    }
+
+    /// Download and verify the latest snapshot into a new encrypted repository.
+    /// Restoring a plaintext workspace is a separate, explicit operation.
+    pub fn pull(&self, output: &Path, secret: &str) -> Result<Head> {
+        if !cfg!(target_os = "linux") {
+            return Err(Error::Invalid("此平台暂不支持无覆盖原子发布仓库目录"));
+        }
+        let parent = output.parent().ok_or(INVALID)?;
+        let parent = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+        // Pin the destination directory across network requests. Even if an
+        // ancestor is replaced, the publication cannot be redirected by a link.
+        #[cfg(target_os = "linux")]
+        let handle = open_local(
+            parent,
+            rustix::fs::OFlags::PATH | rustix::fs::OFlags::DIRECTORY,
+        )?;
+        #[cfg(target_os = "linux")]
+        let parent = {
+            use std::os::fd::AsRawFd;
+            std::path::PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+        };
+        let target = parent.join(output.file_name().ok_or(INVALID)?);
+        if target.symlink_metadata().is_ok() {
+            return Err(Error::Invalid("目标目录已存在"));
+        }
+        let cipher = key(secret)?;
+        let dav = self.session();
+        dav.available()?;
+        let state = dav.state()?;
+        let id = state
+            .head
+            .latest
+            .as_deref()
+            .ok_or(Error::Invalid("WebDAV 远端没有可拉取的快照"))?;
+        let stage = private_dir(&parent)?;
+        let name = format!("indexes/{id}");
+        let packed = dav.required(&name, INDEX_MAX)?.data;
+        let snapshot = graph::index(&cipher, id, &packed)?;
+        save(&stage.path().join(&name), &packed)?;
+        graph::verify(&snapshot, &cipher, |id| {
+            let path = graph::remote_object(id);
+            let data = dav.required(&path, OBJECT_MAX)?.data;
+            save(&stage.path().join(path), &data)?;
+            Ok(data)
+        })?;
+        if dav.required(&name, INDEX_MAX)?.data != packed {
+            return Err(CONFLICT);
+        }
+        dav.expected(&state.head.token)?;
+        dav.available()?;
+        save(&stage.path().join(LATEST), id.as_bytes())?;
+        publish_directory(stage, &target)?;
+        Ok(state.head)
+    }
+
+    /// Publish the local tip. For a new remote, pass "empty"; otherwise use
+    /// the token from the pull of the base snapshot. No automatic rebase.
+    pub fn push(&self, repo: &Path, secret: &str, expected: &str) -> Result<Published> {
+        let cipher = key(secret)?;
+        let local = Source::read(repo, &cipher)?;
+        let dav = self.session();
+        let state = dav.expected(expected)?;
+        condition(state.reference.as_ref())?;
+        condition(state.catalog.as_ref())?;
+        if let Some(base) = state.head.latest.as_deref() {
+            // A previous publisher committed refs/latest but lost the catalog
+            // update. Re-publish that tip first to keep it in the history.
+            if !state.head.catalog_current && local.index.id != base {
+                return Err(Error::Invalid("请先重新发布当前快照以修复 WebDAV 历史列表"));
+            }
+            local.verify_base(&dav, base, &cipher)?;
+        }
+        dav.available()?;
+        dav.prepare()?;
+        dav.probe()?;
+        let mut lease = dav.acquire()?;
+        let published = local.publish(&dav, &mut lease, &cipher, expected);
+        let released = lease.release(&dav).is_ok();
+        published.map(|mut report| {
+            report.lease_released = released;
+            report
+        })
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn open_local(path: &Path, flags: rustix::fs::OFlags) -> Result<std::fs::File> {
+    use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+    let fd = openat2(
+        CWD,
+        path,
+        flags | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::NO_SYMLINKS,
+    )
+    .map_err(std::io::Error::from)?;
+    Ok(fd.into())
+}
+
+#[cfg(target_os = "linux")]
+fn publish_directory(stage: tempfile::TempDir, target: &Path) -> Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, stage.path(), CWD, target, RenameFlags::NOREPLACE)
+        .map_err(std::io::Error::from)?;
+    let _ = stage.keep();
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn publish_directory(_stage: tempfile::TempDir, _target: &Path) -> Result<()> {
+    Err(Error::Invalid("此平台暂不支持无覆盖原子发布仓库目录"))
+}
+
+struct Source<'a> {
+    root: &'a Path,
+    index: Index,
+    packed: Vec<u8>,
+    objects: Vec<graph::Object>,
+}
+
+impl<'a> Source<'a> {
+    fn read(root: &'a Path, cipher: &Aes256Gcm) -> Result<Self> {
+        let id = graph::local_head(root)?;
+        let packed = graph::local_index(root, &id)?;
+        let index = graph::index(cipher, &id, &packed)?;
+        let objects = graph::verify(&index, cipher, |id| graph::local_object(root, id))?;
+        Ok(Self {
+            root,
+            index,
+            packed,
+            objects,
+        })
+    }
+
+    fn verify_base(&self, dav: &Session<'_>, base: &str, cipher: &Aes256Gcm) -> Result<()> {
+        let previous = graph::local_index(self.root, base).map_err(|_| CONFLICT)?;
+        let remote = dav.required(&format!("indexes/{base}"), INDEX_MAX)?;
+        let old = graph::index(cipher, base, &remote.data)?;
+        if json(&old)? != json(&graph::index(cipher, base, &previous)?)? {
+            return Err(CONFLICT);
+        }
+        Ok(())
+    }
+
+    fn publish(
+        &self,
+        dav: &Session<'_>,
+        lease: &mut Lease,
+        cipher: &Aes256Gcm,
+        expected: &str,
+    ) -> Result<Published> {
+        dav.expected(expected)?;
+        let id = &self.index.id;
+        let mut uploaded = 0usize;
+        let mut folders = HashSet::new();
+        for name in ["refs", "indexes", "objects"] {
+            lease.tick(dav, false)?;
+            dav.mkdir(name)?;
+        }
+        for obj in &self.objects {
+            lease.tick(dav, false)?;
+            let key = graph::remote_object(&obj.id);
+            if let Some(found) = dav.get(&key, OBJECT_MAX)? {
+                obj.verify_remote(cipher, &found.data)?;
+                continue;
+            }
+            let parent = key.rsplit_once('/').ok_or(INVALID)?.0;
+            if folders.insert(parent.to_owned()) {
+                lease.tick(dav, false)?;
+                dav.mkdir(parent)?;
+            }
+            let data = graph::local_object(self.root, &obj.id)?;
+            if digest(&data) != obj.encoded {
+                return Err(CONFLICT);
+            }
+            lease.tick(dav, false)?;
+            dav.put(&key, &data, Guard::Absent)?;
+            uploaded += 1;
+            lease.tick(dav, false)?;
+            if dav.required(&key, OBJECT_MAX)?.data != data {
+                return Err(INVALID);
+            }
+        }
+        lease.tick(dav, false)?;
+        let name = format!("indexes/{id}");
+        match dav.get(&name, INDEX_MAX)? {
+            Some(existing) => {
+                if json(&graph::index(cipher, id, &existing.data)?)? != json(&self.index)? {
+                    return Err(CONFLICT);
+                }
+            }
+            None => {
+                dav.put(&name, &self.packed, Guard::Absent)?;
+                if dav.required(&name, INDEX_MAX)?.data != self.packed {
+                    return Err(INVALID);
+                }
+            }
+        }
+        if graph::local_head(self.root)? != *id || graph::local_index(self.root, id)? != self.packed
+        {
+            return Err(CONFLICT);
+        }
+        lease.tick(dav, true)?;
+        let mut state = dav.expected(expected)?;
+        if let Some(base) = &state.head.latest {
+            self.verify_base(dav, base, cipher)?;
+        }
+        lease.tick(dav, true)?;
+        if state.head.latest.as_ref() != Some(id) {
+            let guard = condition(state.reference.as_ref())?;
+            if let Err(e) = dav.put(LATEST, id.as_bytes(), guard) {
+                return Err(match e {
+                    Error::Invalid(CONFLICT_TEXT) => CONFLICT,
+                    _ => UNCERTAIN,
+                });
+            }
+            if dav.required(LATEST, 40).map_err(|_| UNCERTAIN)?.data != id.as_bytes() {
+                return Err(UNCERTAIN);
+            }
+        }
+        // The primary pointer is already committed. A stopped catalog update
+        // must never be misreported as a rolled-back upload or blindly retried.
+        let catalog_current = dav.put_catalog(&mut state, &self.index, lease).is_ok();
+        Ok(Published {
+            latest: id.clone(),
+            files: self.index.count,
+            bytes: self.index.size,
+            uploaded,
+            reused: self.objects.len() - uploaded,
+            catalog_current,
+            lease_released: false,
+        })
+    }
+}

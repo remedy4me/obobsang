@@ -5,7 +5,40 @@ use obobsang::{backup, repository};
 use serde::Serialize;
 use std::io::{self, BufRead, IsTerminal, Read};
 use std::{env, path::Path, process::ExitCode};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DavInput {
+    endpoint: String,
+    directory: String,
+    username: String,
+    password: String,
+    #[serde(default)]
+    key: String,
+}
+
+impl Drop for DavInput {
+    fn drop(&mut self) {
+        self.endpoint.zeroize();
+        self.directory.zeroize();
+        self.username.zeroize();
+        self.password.zeroize();
+        self.key.zeroize();
+    }
+}
+
+fn webdav() -> Result<(repository::webdav::Remote, DavInput), Box<dyn std::error::Error>> {
+    let data: DavInput = serde_json::from_str(&secret()?)
+        .map_err(|_| "请从标准输入提供一行有效的 WebDAV 配置 JSON")?;
+    let remote = repository::webdav::Remote::new(
+        &data.endpoint,
+        &data.directory,
+        &data.username,
+        &data.password,
+    )?;
+    Ok((remote, data))
+}
 
 fn secret() -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
     let stdin = io::stdin();
@@ -81,6 +114,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &secret()?,
             )?);
         }
+        [cmd] if cmd == "webdav-head" => {
+            let (remote, _) = webdav()?;
+            return print_json(remote.head()?);
+        }
+        [cmd, destination] if cmd == "webdav-pull" => {
+            let (remote, settings) = webdav()?;
+            return print_json(remote.pull(Path::new(destination), &settings.key)?);
+        }
+        [cmd, repo, token] if cmd == "webdav-push" => {
+            let (remote, settings) = webdav()?;
+            return print_json(remote.push(
+                Path::new(repo),
+                &settings.key,
+                token.to_str().ok_or("无效的远端版本")?,
+            )?);
+        }
         [cmd, repo] if cmd == "repo-list" => {
             return print_json(repository::list(Path::new(repo), &secret()?)?);
         }
@@ -114,7 +163,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | repo-create 数据目录 新仓库 [旧仓库] | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
+                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
                     .into(),
             );
         }
