@@ -1,6 +1,7 @@
 import {choiceEditor} from "./av-choices.js";
 import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
+import {filterControls} from "./av-filters.js";
 const $ = id => document.getElementById(id);
 
 // The active view belongs to this window. Reopening a database should not
@@ -92,7 +93,7 @@ function renderTable(api, file, table, state = {}) {
     if (gallery) {
         cards.style.setProperty("--card-width", gallery.width + "px");
         cards.classList.toggle("compact", gallery.compact);
-        $("galleryNotice").textContent = "画廊只读，临时排序和筛选仅在当前窗口生效。";
+        $("galleryNotice").textContent = "画廊只读，临时排序和关键词仅在当前窗口生效。";
         sortField.replaceChildren(new Option("视图原序", "-1"), ...table.columns.map((c, index) =>
             new Option(c.name || c.kind, String(index))));
         sortField.value = String(sort);
@@ -200,7 +201,7 @@ function renderTable(api, file, table, state = {}) {
         return th;
     }));
     $("tableName").textContent = table.name || "未命名数据库";
-    $("tableFilter").placeholder = gallery ? "筛选当前画廊" : "筛选当前表格";
+    $("tableFilter").placeholder = "临时筛选关键词";
     $("tableFilter").value = state.filter ?? "";
     $("tableFilter").oninput = draw;
     error.textContent = "";
@@ -258,12 +259,32 @@ function renderTable(api, file, table, state = {}) {
     function viewState(flat = false) {
         return {filter:$("tableFilter").value, sortKey:table.columns[sort]?.id, direction, flat};
     }
-    function updateGroup(operation, args) {
-        if (dialog.inert) return;
+    function ready() {
+        if (dialog.inert) return false;
         if (hasDraft()) {
             error.textContent = "请先保存单元格修改，并完成或清空视图名称和新行标题。";
-            return;
+            return false;
         }
+        error.textContent = "";
+        return true;
+    }
+    filterControls(table, ready, async filters => {
+        if (!ready()) throw Error(error.textContent || "请稍后重试。");
+        dialog.inert = true;
+        try {
+            await api("set_table_filters", {...identity, view:active, filters});
+            try {
+                await reload(active, viewState(flat));
+            } catch (reason) {
+                $("tableFilterOpen").disabled = true;
+                error.textContent = "筛选已保存，请重新打开视图。" + String(reason);
+            }
+        } finally {
+            dialog.inert = false;
+        }
+    });
+    function updateGroup(operation, args) {
+        if (!ready()) return;
         if (!operation) {
             renderTable(api, file, table, viewState(!flat));
             return;
@@ -343,9 +364,10 @@ function renderTable(api, file, table, state = {}) {
         await api("save_table", {...identity, edits:[...changes.values()]});
         changes.clear();
         $("tableSave").disabled = true;
-        if (flat || hasDraft()) {
+        const filtered = table.has_filters && !table.filter_error;
+        if (flat || filtered || hasDraft()) {
             const rowDraft = title.value, viewDraft = name.value;
-            await reload(active, flat ? viewState(hasDraft()) : undefined);
+            await reload(active, flat || filtered ? viewState(flat && !!hasDraft()) : undefined);
             title.value = rowDraft;
             name.value = viewDraft;
         } else {

@@ -62,6 +62,12 @@ impl Books {
         assert_eq!(table.revision, gallery.revision);
         assert_eq!(table.group_error, None);
         assert_eq!(gallery.group_error, None);
+        assert_eq!(table.filter_error, None);
+        assert_eq!(gallery.filter_error, None);
+        if gallery.has_filters {
+            assert_eq!(gallery.total_rows, 3);
+            assert_eq!(gallery.rows.len(), 2);
+        }
         Ok(json!({"table":table.grouping, "gallery":gallery.grouping,
                   "filtered":gallery.has_filters}))
     }
@@ -117,7 +123,7 @@ fn main() -> Result<()> {
     report["added"] = books.export(&out.join("added"))?;
     report["added"]["row"] = json!(row);
 
-    // Rust flags unapplied filters. Folding must preserve them for SiYuan.
+    // Folding must preserve applied filters and complete group membership.
     let books = Books::open(&input.join("filtered"))?;
     assert!(!books.db.table_view(books.file, TABLE)?.can_add_row);
     assert!(

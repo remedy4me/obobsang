@@ -229,12 +229,11 @@ def main():
         folded["table"]["groups"][0]["rows"] = [SECOND, FIRST]
         compare(folded, created)
 
-        # The Rust reader intentionally exposes the unapplied filter. Check the
-        # original filtered projection after changing only the fold state.
+        # Both readers apply the native filter even after a fold change.
         filtered["gallery"]["groups"][0]["folded"] = False
+        compare(filtered, report["filtered"])
         for name in ["added", "created", "edited", "disabled", "filtered"]:
-            expected = filtered if name == "filtered" else report[name]
-            check_export(root / name, args, output / name, name, expected)
+            check_export(root / name, args, output / name, name, report[name])
         print("SiYuan ↔ Rust table and gallery groups verified")
 
 

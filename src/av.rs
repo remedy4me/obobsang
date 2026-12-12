@@ -10,6 +10,11 @@ mod groups;
 pub use groups::{Group, Grouping};
 #[path = "av_choices.rs"]
 mod choices;
+#[path = "av_filter.rs"]
+mod filter;
+use filter::has_filters;
+#[path = "av_filter_write.rs"]
+mod filter_write;
 #[path = "av_group_write.rs"]
 mod group_write;
 use crate::{Error, Result, Store, blocks};
@@ -57,6 +62,11 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub total_rows: usize,
+    pub filter_error: Option<String>,
+    pub filters: Value,
+    pub filter_fields: Vec<Column>,
+    pub can_edit_filters: bool,
     pub grouping: Option<Grouping>,
     pub group_fields: Vec<TableView>,
     pub group_error: Option<String>,
@@ -163,23 +173,22 @@ fn gallery_layout(view: &Value) -> bool {
     view["type"] == "gallery" && view["gallery"].is_object()
 }
 
-// A newly created native view can contain a placeholder filter group
-// with no condition. It does not restrict membership or hide empty groups.
-fn has_filters(view: &Value) -> bool {
-    let layout = &view[text(&view["type"])];
-    [&view["filters"], &layout["filters"]]
-        .into_iter()
-        .any(|rules| {
-            !rules.is_null()
-                && rules.as_array().is_none_or(|list| {
-                    list.iter().any(|f| {
-                        !f.is_object()
-                            || !array(&f["filters"]).is_empty()
-                            || !text(&f["column"]).is_empty()
-                            || !text(&f["operator"]).is_empty()
-                    })
-                })
-        })
+fn writable_view_index(doc: &Value, view: &str) -> Result<usize> {
+    if view.trim().is_empty()
+        || view.contains('\0')
+        || !matches!(doc["spec"].as_u64(), Some(1..=17))
+    {
+        return Err(invalid());
+    }
+    let mut found = array(&doc["views"])
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v["id"] == view);
+    let (i, v) = found.next().ok_or_else(invalid)?;
+    if found.next().is_some() || !(table_layout(v) || gallery_layout(v)) {
+        return Err(invalid());
+    }
+    Ok(i)
 }
 
 fn gallery_settings(view: &Value) -> Gallery {
@@ -564,6 +573,27 @@ impl Store {
             let primary_id = text(&primary["key"]["id"]);
             order.retain(|row| cells.contains_key(&(primary_id, *row)));
         }
+        // Only project the rows for this view. In particular, do not remove
+        // filtered items from either itemIds or the stored groups' order.
+        let total_rows = order.len();
+        let filtered = selected.filter(|v| has_filters(v));
+        let mut filter_error = None;
+        if let Some(v) = filtered {
+            match filter::evaluate(&doc, v) {
+                Ok(ids) => order.retain(|id| ids.contains(*id)),
+                Err(e) => filter_error = Some(e.to_string()),
+            }
+        }
+        let filters = filtered
+            .filter(|_| filter_error.is_none())
+            .map(filter::rules)
+            .filter(|rules| rules.is_array())
+            .cloned()
+            .unwrap_or_else(|| json!([]));
+        let filter_fields = filter_write::fields(&doc);
+        let can_edit_filters = filter_error.is_none()
+            && !filter_fields.is_empty()
+            && selected.is_some_and(|v| filter_write::editable(&doc, v));
         let mut ordered = Vec::new();
         let configs = match (gallery_view, selected) {
             (Some(v), _) => array(&v["gallery"]["fields"]),
@@ -703,10 +733,15 @@ impl Store {
             vec![]
         };
         Ok(Table {
+            total_rows,
+            filters,
+            filter_fields,
+            filter_error,
+            can_edit_filters,
             grouping,
             group_fields,
             group_error,
-            has_filters: selected.is_some_and(has_filters),
+            has_filters: filtered.is_some(),
             gallery: gallery_view.map(gallery_settings),
             galleries,
             view: selected.map(|v| text(&v["id"])).unwrap_or_default().into(),

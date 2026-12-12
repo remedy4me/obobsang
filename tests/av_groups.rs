@@ -419,9 +419,9 @@ fn incomplete_and_stale_group_cache_never_loses_rows() {
 }
 
 #[test]
-fn filtered_view_blocks_unsafe_hidden_count_and_rolls_back_prior_view_refresh() {
+fn unsupported_filter_blocks_unsafe_hidden_count_and_rolls_back_prior_view_refresh() {
     let mut doc = native();
-    let filters = json!([{"column":"title","operator":"Contains","value":{"type":"text","text":{"content":"One"}}}]);
+    let filters = json!([{"column":"title","valueSource":"rendered","operator":"Contains","value":{"type":"block","block":{"content":"One"}}}]);
     doc["views"][1]["filters"] = filters.clone();
     doc["views"][1]["group"] = json!({"field":"state","order":3,"method":0,"hideEmpty":true});
     let (db, book, id) = fixture(&doc);

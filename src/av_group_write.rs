@@ -1,7 +1,8 @@
 //! Maintain the native per-view group cache without rebuilding the layout.
 //! The caller stages edits in memory and saves by revision compare-and-swap.
 use super::{
-    array, choices, gallery_layout, groups, has_filters, invalid, row_order, table_layout, text,
+    array, choices, filter, groups, has_filters, invalid, row_order, table_layout, text,
+    writable_view_index,
 };
 use crate::{Error, Result, Store, blocks};
 use rusqlite::Connection;
@@ -13,24 +14,6 @@ const EXTRA: Error = Error::Invalid("分组包含额外配置，无法安全删�
 const FILTERED: Error = Error::Invalid("未应用原生筛选，无法自动隐藏空组，请关闭隐藏空组后重试");
 const CACHE_LIMIT: usize = 16 * 1024 * 1024;
 const LARGE: Error = Error::Invalid("数据库分组缓存过大");
-
-fn index(doc: &Value, view: &str) -> Result<usize> {
-    if view.trim().is_empty()
-        || view.contains('\0')
-        || !matches!(doc["spec"].as_u64(), Some(1..=17))
-    {
-        return Err(invalid());
-    }
-    let mut found = array(&doc["views"])
-        .iter()
-        .enumerate()
-        .filter(|(_, v)| v["id"] == view);
-    let (i, v) = found.next().ok_or_else(invalid)?;
-    if found.next().is_some() || !(table_layout(v) || gallery_layout(v)) {
-        return Err(invalid());
-    }
-    Ok(i)
-}
 
 fn key<'a>(doc: &'a Value, field: &str) -> Result<&'a Value> {
     if field.trim().is_empty() || field.contains('\0') {
@@ -296,9 +279,14 @@ fn rebuild(
 ) -> Result<()> {
     let view = &doc["views"][i];
     check_rule(doc, view)?;
-    if view["group"]["hideEmpty"] == true && has_filters(view) {
-        return Err(FILTERED);
-    }
+    // A filter changes automatic visibility, never the persisted group
+    // membership or its manual row order. Evaluating once per view also
+    // covers rows that appear in more than one multi-select group.
+    let matches = if view["group"]["hideEmpty"] == true && has_filters(view) {
+        Some(filter::evaluate(doc, view).map_err(|_| FILTERED)?)
+    } else {
+        None
+    };
     let field = key(doc, text(&view["group"]["field"]))?;
     let colors = choices::catalog(field).ok_or(RULE)?;
     let grouping = groups::build(doc, view, &rows(doc, view)?)?.ok_or(RULE)?;
@@ -374,7 +362,11 @@ fn rebuild(
             (next, created)
         };
         if saved["groupHidden"] != 2 {
-            saved["groupHidden"] = json!(u8::from(grouping.hide_empty && group.rows.is_empty()));
+            let empty = match &matches {
+                Some(ids) => !group.rows.iter().any(|id| ids.contains(id)),
+                None => group.rows.is_empty(),
+            };
+            saved["groupHidden"] = json!(u8::from(grouping.hide_empty && empty));
         }
         saved["groupItemIds"] = Value::Array(group.rows.into_iter().map(Value::String).collect());
         result.push((position, saved));
@@ -412,14 +404,10 @@ pub(super) fn refresh(db: &Connection, doc: &mut Value, changed: &HashSet<String
         }
         // Changes to another column used by a native filter can invalidate
         // automatic hiding too, even if no member switched groups.
-        if view["group"]["hideEmpty"] == true
-            && (filter_affected(&view["filters"], changed)
-                || filter_affected(&view[text(&view["type"])]["filters"], changed))
-        {
-            return Err(FILTERED);
-        }
-        if changed.contains(field) {
-            index(doc, text(&view["id"]))?;
+        let visibility_changed =
+            view["group"]["hideEmpty"] == true && filter_affected(filter::rules(view), changed);
+        if changed.contains(field) || visibility_changed {
+            writable_view_index(doc, text(&view["id"]))?;
             rebuild(db, doc, i, Vec::new(), &mut remaining)?;
         }
     }
@@ -439,7 +427,7 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
-        let i = index(&doc, view)?;
+        let i = writable_view_index(&doc, view)?;
         let selected = &doc["views"][i];
         check_rule(&doc, selected)?;
         let old = selected["group"]["field"].as_str();
@@ -485,7 +473,7 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
-        let i = index(&doc, view)?;
+        let i = writable_view_index(&doc, view)?;
         check_rule(&doc, &doc["views"][i])?;
         let selected = doc["views"][i]["groups"]
             .as_array_mut()
@@ -495,5 +483,54 @@ impl Store {
             .ok_or(Error::Invalid("未找到对应分组"))?;
         selected["groupFolded"] = json!(folded);
         self.write_table(id, revision, &doc)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_membership_keeps_manual_order_and_manual_hiding() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut doc = json!({
+            "spec":17,
+            "keyValues":[
+                {"key":{"id":"title","type":"block"},"values":[
+                    {"id":"a","keyID":"title","blockID":"1","type":"block","block":{"content":"A"}},
+                    {"id":"b","keyID":"title","blockID":"2","type":"block","block":{"content":"B"}},
+                    {"id":"c","keyID":"title","blockID":"3","type":"block","block":{"content":"C"}}
+                ]},
+                {"key":{"id":"state","type":"select","options":[{"name":"open","color":"2"}]},"values":[
+                    {"id":"s1","keyID":"state","blockID":"1","type":"select","mSelect":[{"content":"open","color":"2"}]},
+                    {"id":"s2","keyID":"state","blockID":"2","type":"select","mSelect":[{"content":"open","color":"2"}]}
+                ]},
+                {"key":{"id":"tags","type":"mSelect","options":[{"name":"work","color":"4"}]},"values":[
+                    {"id":"t1","keyID":"tags","blockID":"1","type":"mSelect","mSelect":[{"content":"work","color":"4"}]},
+                    {"id":"t3","keyID":"tags","blockID":"3","type":"mSelect","mSelect":[{"content":"work","color":"4"}]}
+                ]}
+            ],
+            "views":[{"id":"v","type":"gallery","gallery":{"id":"g"},"itemIds":["1","2","3"],
+                "filters":[{"column":"","operator":"","value":null,"combination":"and","filters":[
+                    {"column":"tags","operator":"Contains","value":{"type":"mSelect","mSelect":[{"content":"work","color":""}]}}
+                ]}],
+                "group":{"field":"state","method":0,"order":2,"hideEmpty":true},
+                "groups":[
+                    {"id":"blank","groupVal":{"type":"text","text":{"content":groups::DEFAULT}},
+                     "groupItemIds":["3"],"groupSort":0,"groupHidden":2},
+                    {"id":"active","groupVal":{"type":"select","mSelect":[{"content":"open","color":"2"}]},
+                     "groupItemIds":["2","1"],"groupSort":1,"groupHidden":0,"groupFolded":true,"extra":{"key":"preserve"}}
+                ]
+            }]
+        });
+        let mut expected = doc["views"][0]["groups"].clone();
+        let changed = HashSet::from(["tags".to_owned()]);
+        // Only row 1 matches in "open". Row 2 still owns the first manual slot.
+        refresh(&db, &mut doc, &changed).unwrap();
+        assert_eq!(doc["views"][0]["groups"], expected);
+        doc["keyValues"][2]["values"][0]["mSelect"] = json!([]);
+        refresh(&db, &mut doc, &changed).unwrap();
+        expected[1]["groupHidden"] = json!(1);
+        assert_eq!(doc["views"][0]["groups"], expected);
     }
 }

@@ -94,6 +94,12 @@ enum Action {
         id: i64,
         view: String,
     },
+    SetTableFilters {
+        id: i64,
+        revision: i64,
+        view: String,
+        filters: Value,
+    },
     SetTableGroup {
         id: i64,
         revision: i64,
@@ -478,6 +484,15 @@ fn run(
             duration_ms,
         } => json!(store.review_card(book, &card, &revision, &rating, duration_ms)?),
         Action::TableView { id, view } => json!(store.table_view(id, &view)?),
+        Action::SetTableFilters {
+            id,
+            revision,
+            view,
+            filters,
+        } => {
+            store.set_table_filters(id, revision, &view, filters)?;
+            Value::Null
+        }
         Action::SetTableGroup {
             id,
             revision,
@@ -1022,6 +1037,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_group_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_filter_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

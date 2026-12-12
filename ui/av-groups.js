@@ -20,16 +20,16 @@ export function groupControls(table, flat, update, toggleFlat) {
     field.onchange = checkField;
     checkField();
     apply.textContent = grouping ? "更换分组" : "按选项分组";
-    apply.onclick = () => update(field.value, !table.has_filters && hide.checked);
+    apply.onclick = () => update(field.value, !table.filter_error && hide.checked);
     clear.hidden = !grouping;
     clear.onclick = () => update(null, false);
     hide.parentElement.hidden = !grouping;
     hide.checked = !!grouping?.hide_empty;
-    hide.disabled = !!table.has_filters && !hide.checked;
+    hide.disabled = !!table.filter_error && !hide.checked;
     hide.onchange = () => {
         const wanted = hide.checked;
         hide.checked = !!grouping?.hide_empty;
-        if (grouping && !(wanted && table.has_filters)) update(grouping.field, wanted);
+        if (grouping && !(wanted && table.filter_error)) update(grouping.field, wanted);
     };
     edit.hidden = !grouping || !!table.gallery;
     edit.textContent = flat ? "返回分组" : "平铺编辑";
@@ -38,10 +38,10 @@ export function groupControls(table, flat, update, toggleFlat) {
     const hints = [];
     if (table.group_error) hints.push("已平铺显示。" + table.group_error);
     else if (grouping) {
-        hints.push(flat ? "平铺显示所有行，保存后按最新选项重新分组。"
+        hints.push(flat ? "平铺编辑当前视图，保存后按最新选项重新分组。"
             : "按「" + (grouping.name || "未命名字段") + "」分组，只读。多选行可出现在多个组中。");
     }
-    if (table.has_filters) hints.push("原视图筛选未应用，暂不能启用隐藏空组。");
+    if (grouping && table.filter_error) hints.push("暂不能启用隐藏空组。");
     notice.textContent = hints.join(" ");
     notice.hidden = !hints.length;
 }
