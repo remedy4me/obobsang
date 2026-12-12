@@ -397,3 +397,197 @@ fn concurrent_applies_cannot_replace_each_other() {
     let text = fs::read_to_string(t.restore().join("file")).unwrap();
     assert_eq!(text, if results[0].is_ok() { "local" } else { "cloud" });
 }
+
+impl Test {
+    fn compare(&self, preview: &Preview, path: &str) -> merge::Comparison {
+        let [b, l, c] = &self.repos;
+        merge::compare(b, l, c, &self.key, &preview.token, path).unwrap()
+    }
+}
+
+#[test]
+fn comparison_follows_a_document_move_and_exposes_only_visible_text() {
+    let rich = include_str!("fixtures/rich-title.sy");
+    let id = "20261025000000-title01";
+    let path = format!("{BOX}/{id}.sy");
+    let moved = format!("{BOX}/{DOC}/{id}.sy");
+    let edited=serde_json::json!({
+        "ID":id,"Type":"NodeDocument","Spec":"7",
+        "Properties":{"id":id,"title":"标题 &amp; 标记","custom-detail":"private attributes"},
+        "Children":[
+            {"Type":"NodeParagraph","Children":[
+                {"Type":"NodeText","Data":"可见的"},
+                {"Type":"NodeTextMark","TextMarkType":"strong","TextMarkTextContent":"&lt;正文&gt;"},
+                {"Type":"NodeLinkDest","Data":"private destination"}
+            ]},
+            {"Type":"NodeHTMLBlock","Data":"<script>private html</script>"},
+            {"Type":"NodeCodeBlock","Children":[{"Type":"NodeCodeBlockCode","Data":"private code"}]},
+            {"Type":"NodeWidget","Children":[{"Type":"NodeText","Data":"private widget"}]}
+        ]
+    }).to_string();
+    let t = Test::new(&[(&path, rich, 0)], &[(&moved, &edited, 1)], &[]);
+    let p = t.preview();
+    let text = t.compare(&p, &format!("/{path}"));
+    let serialized = serde_json::to_string(&text).unwrap();
+    assert!(!serialized.contains("private") && !serialized.contains("仅备注可见"));
+    let original = text.base.unwrap();
+    assert_eq!(original.title, "计划 A/B & 预算x+y注正文");
+    assert_eq!(original.body, "可编辑的正文");
+    assert!(!original.truncated);
+    let local = text.local.unwrap();
+    assert_eq!(local.title, "标题 & 标记");
+    assert_eq!(local.body, "可见的<正文>");
+    assert!(local.truncated);
+    assert!(text.cloud.is_none());
+    let [b, l, c] = &t.repos;
+    assert!(merge::compare(b, l, c, &t.key, &p.token, &format!("/{moved}")).is_err());
+    assert!(!t.out().exists());
+}
+
+#[test]
+fn comparison_bounds_unicode_and_hides_oversized_or_invalid_versions() {
+    let long = "🌱".repeat(25000);
+    let giant = "文".repeat((1 << 20) / 3 + 1);
+    let path = format!("{BOX}/{DOC}.sy");
+    let other =
+        serde_json::json!({"ID":CHILD,"Type":"NodeDocument","Spec":"2","Children":[]}).to_string();
+    let t = Test::new(
+        &[("说明.MD", "\u{feff}原文\n", 0)],
+        &[
+            ("说明.MD", &long, 1),
+            ("null.txt", "bad\0bytes", 1),
+            ("brief.markdown", "# test", 0),
+            (&path, &other, 0),
+        ],
+        &[("说明.MD", &giant, 2)],
+    );
+    let p = t.preview();
+    let text = t.compare(&p, "/说明.MD");
+    assert_eq!(text.base.unwrap().body, "原文\n");
+    let local = text.local.unwrap();
+    assert_eq!(local.title, "说明.MD");
+    assert_eq!(
+        local.body.chars().count() + local.title.chars().count(),
+        20_000
+    );
+    assert!(local.truncated && local.body.ends_with('🌱') && text.cloud.is_none());
+    assert!(t.compare(&p, "/null.txt").local.is_none());
+    assert!(t.compare(&p, &format!("/{path}")).local.is_none());
+    assert_eq!(
+        t.compare(&p, "/brief.markdown").local.unwrap().body,
+        "# test"
+    );
+}
+
+#[test]
+fn comparison_hides_configuration_backups_and_renamed_scripts() {
+    let t = Test::new(
+        &[("old.js", "private payload", 0)],
+        &[
+            ("renamed.txt", "private payload", 1),
+            ("plugins/extension/readme.md", "private plugin", 0),
+            (".siyuan/metadata.txt", "private metadata", 0),
+            ("settings/.hidden/notes.md", "private config", 0),
+            ("data-crypto-backup.json", "private backup", 0),
+            ("config.txt", "private settings", 0),
+            ("book/notes.md", "#! /bin/sh\nprivate script", 0),
+            ("export.md", "{\"wrappedDEK\":\"private\"}", 0),
+            ("internal.txt", "SYAEprivate", 0),
+            ("unknown.dat", "private unknown", 0),
+        ],
+        &[],
+    );
+    let p = t.preview();
+    for item in &p.changes {
+        let text = t.compare(&p, &item.path);
+        assert!(
+            text.base.is_none() && text.local.is_none() && text.cloud.is_none(),
+            "{}",
+            item.path
+        );
+    }
+}
+
+#[test]
+fn comparison_blocks_encrypted_scopes_across_old_and_new_snapshots() {
+    let conf = format!("{BOX}/.siyuan/conf.json");
+    let path = format!("{BOX}/assets/notes.txt");
+    let target = format!("{DOC}/assets/readme.md");
+    let marker = format!("{DOC}/.siyuan/notebook-crypto-backup.json");
+    let t = Test::new(
+        &[(&conf, "{\"encrypted\":false}", 0), (&path, "previous", 0)],
+        &[
+            (&conf, "{\"encrypted\":true}", 1),
+            (&path, "private", 1),
+            (&marker, "{}", 0),
+        ],
+        &[
+            (&path, "other", 1),
+            (&target, "hidden", 0),
+            ("public.txt", "public", 0),
+        ],
+    );
+    let p = t.preview();
+    let result = t.compare(&p, &format!("/{path}"));
+    assert!(result.base.is_none() && result.local.is_none() && result.cloud.is_none());
+    assert!(t.compare(&p, &format!("/{target}")).cloud.is_none());
+    assert_eq!(t.compare(&p, "/public.txt").cloud.unwrap().body, "public");
+
+    let t = Test::new(
+        &[(&conf, "{\"encrypted\":false,\"encrypted\":false}", 0)],
+        &[(&path, "uncertain", 1)],
+        &[],
+    );
+    assert!(t.compare(&t.preview(), &format!("/{path}")).local.is_none());
+}
+
+#[test]
+fn comparison_rechecks_entire_snapshot_token_key_and_selection() {
+    let unchanged = ("stable.txt", "unchanged", 0);
+    let t = Test::new(
+        &[unchanged],
+        &[unchanged, ("note.txt", "local version", 1)],
+        &[unchanged, ("note.txt", "cloud version", 1)],
+    );
+    let p = t.preview();
+    let [b, l, c] = &t.repos;
+    for path in [
+        "/stable.txt",
+        "../note.txt",
+        "/a/../note.txt",
+        "note.txt",
+        "/unknown",
+        "/",
+    ] {
+        assert!(merge::compare(b, l, c, &t.key, &p.token, path).is_err());
+    }
+    assert!(merge::compare(b, l, c, &STANDARD.encode([33u8; 32]), &p.token, "/note.txt").is_err());
+    assert!(merge::compare(b, l, c, &t.key, &"f".repeat(64), "/note.txt").is_err());
+    assert!(merge::compare(b, c, l, &t.key, &p.token, "/note.txt").is_err());
+    let initial = t.compare(&p, "/note.txt");
+    assert_eq!(initial.local.unwrap().body, "local version");
+    assert_eq!(initial.cloud.unwrap().body, "cloud version");
+    assert!(initial.base.is_none());
+    // Even a different file in a different input invalidates the preview.
+    let path = first_file(&b.join("objects"));
+    let mut raw = fs::read(&path).unwrap();
+    raw[9] ^= 1;
+    fs::write(path, raw).unwrap();
+    assert!(merge::compare(b, l, c, &t.key, &p.token, "/note.txt").is_err());
+}
+
+#[test]
+fn comparison_wont_expose_a_copy_outside_its_private_source_scope() {
+    let conf = format!("{BOX}/.siyuan/conf.json");
+    let path = format!("{BOX}/assets/private.txt");
+    let original = [
+        (&conf[..], "{\"boxCrypt\":{}}", 0),
+        (&path[..], "same bytes", 0),
+    ];
+    let mut copied = original.to_vec();
+    copied.push(("copy.md", "same bytes", 1));
+    let t = Test::new(&original, &copied, &original);
+    let p = t.preview();
+    assert_eq!(p.changes.len(), 1);
+    assert!(t.compare(&p, "/copy.md").local.is_none());
+}

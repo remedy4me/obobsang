@@ -251,6 +251,54 @@ impl Inputs {
         plan::plan(preview, sources.try_into().map_err(|_| invalid())?)
     }
 
+    /// A comparison only accepts the version previously obtained from this
+    /// exact tip. The request path is never used as a filesystem path.
+    pub fn text_bytes(&self, side: usize, version: &Version) -> Result<Option<Zeroizing<Vec<u8>>>> {
+        if version.size > 1 << 20 {
+            return Ok(None);
+        }
+        let input = self.verified.get(side).ok_or(STALE)?;
+        let read_verified = |id: &str, limit: u64| -> Result<Zeroizing<Vec<u8>>> {
+            let (_, expected) = input
+                .objects
+                .iter()
+                .find(|(oid, _)| oid == id)
+                .ok_or(STALE)?;
+            let raw = graph::local_object(&input.root, id)?;
+            if Sha256::digest(&raw).as_slice() != expected {
+                return Err(STALE);
+            }
+            let packed = Zeroizing::new(open(&self.cipher, &raw)?);
+            super::super::decompress(&packed, limit).map(Zeroizing::new)
+        };
+        let meta = read_verified(&version.id, OBJECT_MAX)?;
+        let file: super::super::Entry = serde_json::from_slice(&meta).map_err(|_| STALE)?;
+        if file.id != version.id
+            || file.size != version.size
+            || file.path != version.path
+            || file.updated != version.updated
+            || file.chunks.is_empty()
+        {
+            return Err(STALE);
+        }
+        // Native chunks are at least 512 KiB except for the last one.
+        if file.chunks.len() > 3 {
+            return Ok(None);
+        }
+        let mut bytes = Zeroizing::new(Vec::with_capacity(file.size as usize));
+        for id in &file.chunks {
+            let plain = read_verified(id, file.size - bytes.len() as u64)?;
+            if hash(&plain) != *id {
+                return Err(STALE);
+            }
+            bytes.extend_from_slice(&plain);
+        }
+        if bytes.len() as u64 != file.size {
+            return Err(STALE);
+        }
+        Ok(Some(bytes))
+    }
+
     pub fn recheck(&self, full: bool) -> Result<()> {
         for input in &self.verified {
             if full {

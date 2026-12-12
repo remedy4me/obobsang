@@ -1,5 +1,7 @@
 //! Explicit one-shot transfers. Work runs on a blocking task without a Store
 //! handle. Credentials are never part of the profile, result, or launch args.
+#[cfg(target_os = "linux")]
+use obobsang::repository::merge;
 use obobsang::{Error, Result, repository::webdav::Remote};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -41,10 +43,48 @@ impl Site {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repositories {
+    base: PathBuf,
+    local: PathBuf,
+    cloud: PathBuf,
+    key: Secret,
+}
+
+#[cfg(target_os = "linux")]
+impl Repositories {
+    fn roots(&self) -> Result<(&Path, &Path, &Path, &str)> {
+        Ok((
+            absolute(&self.base)?,
+            absolute(&self.local)?,
+            absolute(&self.cloud)?,
+            &self.key.0,
+        ))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Supported,
+    #[cfg(target_os = "linux")]
+    ReviewMerge {
+        sources: Repositories,
+    },
+    #[cfg(target_os = "linux")]
+    CompareMerge {
+        sources: Repositories,
+        token: String,
+        path: String,
+    },
+    #[cfg(target_os = "linux")]
+    ApplyMerge {
+        sources: Repositories,
+        token: String,
+        choices: Vec<merge::Choice>,
+    },
     Head {
         site: Site,
     },
@@ -105,7 +145,7 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
     static BUSY: Mutex<()> = Mutex::new(());
     if matches!(request, Request::Supported) {
         return Ok(
-            json!({"notebooks":cfg!(target_os="linux"), "downloads":cfg!(target_os="linux")}),
+            json!({"notebooks":cfg!(target_os="linux"), "downloads":cfg!(target_os="linux"), "merge":cfg!(target_os="linux")}),
         );
     }
     let _guard = BUSY
@@ -113,6 +153,54 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
         .map_err(|_| Error::Invalid("另一项传输正在进行，请稍后重试"))?;
     Ok(match request {
         Request::Supported => unreachable!(),
+        #[cfg(target_os = "linux")]
+        Request::ReviewMerge { sources } => {
+            let (base, local, cloud, key) = sources.roots()?;
+            let plan = merge::preview(base, local, cloud, key)?;
+            // Limit the desktop IPC payload independently of the repository
+            // scanner. The CLI supports larger previews without a WebView.
+            let lengths = plan
+                .changes
+                .iter()
+                .map(|change| {
+                    let versions = [&change.base, &change.local, &change.cloud];
+                    change.path.len()
+                        + versions
+                            .into_iter()
+                            .flatten()
+                            .map(|v| v.path.len())
+                            .sum::<usize>()
+                        + change.related.iter().map(String::len).sum::<usize>()
+                })
+                .sum::<usize>();
+            if plan.changes.len() > 10000 || lengths > 4 << 20 {
+                return Err(Error::Invalid(
+                    "变更列表过大，请使用命令行 repo-merge-preview 分析仓库",
+                ));
+            }
+            json!(plan)
+        }
+        #[cfg(target_os = "linux")]
+        Request::CompareMerge {
+            sources,
+            token,
+            path,
+        } => {
+            let (base, local, cloud, key) = sources.roots()?;
+            json!(merge::compare(base, local, cloud, key, &token, &path)?)
+        }
+        #[cfg(target_os = "linux")]
+        Request::ApplyMerge {
+            sources,
+            token,
+            choices,
+        } => {
+            let (base, local, cloud, key) = sources.roots()?;
+            let output = destination(_profile, "repositories")?;
+            json!(merge::apply(
+                base, local, cloud, &output, key, &token, choices
+            )?)
+        }
         Request::Head { site } => json!(site.connect()?.head()?),
         Request::ReviewUpload {
             site,

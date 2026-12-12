@@ -38,3 +38,33 @@
 #transferError{color:#b04530}
 #transferDialog[aria-busy=true]{cursor:progress}
 @media(prefers-color-scheme:dark){#transferError{color:#f8a193}}
+#mergeDialog{width:min(94vw,880px);max-height:93vh;overflow:auto}
+#mergeDialog h3{margin:10px 0}
+#mergeDialog p,#mergeDialog bdi,#mergeDialog code,#mergeDialog details{overflow-wrap:anywhere}
+#mergeDialog p{line-height:1.55;margin:8px 0}
+#mergeDialog p:empty{display:none}
+#mergeDialog input:not([type=radio]):not([type=checkbox]),#mergeScope{background:var(--paper);border:1px solid var(--line)}
+#mergeSources label,#mergeDone label{display:block;font-weight:500;margin:12px 0}
+#mergeSources input,#mergeOutput{display:block;width:100%;margin-top:4px}
+#mergeInspect,#mergeApply{background:var(--accent);color:white;padding:9px}
+#mergeInspect{width:100%}
+#mergeApply{flex:1}
+#mergeError{color:#b04530}
+#mergeIds code{display:block}
+#mergeRows{overflow:auto;max-height:42vh;border:1px solid var(--line);border-radius:8px;padding:0 14px}
+#mergeRows article{padding:12px 0}
+#mergeRows article+article{border-top:1px solid var(--line)}
+#mergeRows details button{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+#mergeRows .mergePath{font-weight:600;unicode-bidi:plaintext}
+#mergeDialog .mergeNote,#mergeDialog .mergeReason,#mergeIds p{font-size:13px;color:var(--muted)}
+#mergeDialog .mergeFilter{flex-wrap:wrap}
+#mergeSearch{min-width:170px;flex:1}
+#mergeDialog .mergeColumns{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:8px 0}
+#mergeDialog .mergeVersion{background:var(--side);padding:8px;display:grid;gap:4px;border-radius:6px;font-size:13px}
+#mergeDialog .mergeVersion label{cursor:pointer;display:flex;align-items:center;gap:4px;margin-top:auto}
+#mergeDialog .mergeText pre{font:inherit;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:32vh;overflow:auto}
+#mergeDialog .mergeText mark{background:var(--active);color:inherit;font-weight:600}
+#mergeDialog[aria-busy=true]{cursor:progress}
+#mergeReview .row:last-child{margin-top:10px}
+@media(max-width:680px){#mergeDialog .mergeColumns{grid-template-columns:1fr}}
+@media(prefers-color-scheme:dark){#mergeError{color:#f8a193}}

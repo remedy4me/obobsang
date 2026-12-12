@@ -1,4 +1,5 @@
 import {openTransfer} from "./transfers.js";
+import {openMerge} from "./snapshot-merge.js";
 
 function element(tag, id, text) {
     const node = document.createElement(tag);
@@ -38,16 +39,19 @@ export function openRepository(api, book, bookName) {
     const restore = button("repoRestore", "恢复到新目录");
     const dav = button("repoWebdav", "WebDAV");
     const notebook = button("repoNotebook", "笔记本转换");
-    notebook.hidden = dav.hidden = true;
-    modes.append(create, restore, dav, notebook);
+    const merge = button("repoMerge", "合并快照");
+    merge.hidden = notebook.hidden = dav.hidden = true;
+    modes.append(create, restore, dav, merge, notebook);
     api("transfer", {request:{kind:"supported"}}).then(support => {
         dav.hidden = false;
         notebook.hidden = !support.notebooks;
-        for (const item of [dav, notebook]) item.onclick = () => {
+        merge.hidden = !support.merge;
+        for (const item of [dav, notebook, merge]) item.onclick = () => {
             if (busy || !panel.open) return;
             clearSecrets();
             panel.close();
-            openTransfer(api, item === notebook, support.downloads);
+            if (item === merge) openMerge(api);
+            else openTransfer(api, item === notebook, support.downloads);
         };
     }).catch(() => {});
 
@@ -136,7 +140,7 @@ export function openRepository(api, book, bookName) {
     function lock(active) {
         busy = active;
         panel.setAttribute("aria-busy", String(active));
-        dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
+        merge.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
         create.disabled = active || !book;
         submit.disabled = secret.input.disabled = active;
         previous.input.disabled = active || !creating;

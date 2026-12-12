@@ -1,10 +1,12 @@
 //! Offline three-way merge of independently verified DejaVu snapshots.
 //! The result is another encrypted repository. No input is ever checked out.
+mod compare;
 mod files;
 mod links;
 mod plan;
 
 use super::{Error, Result, Snapshot, key};
+pub use compare::{Comparison, Text, compare};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::Path};
 
