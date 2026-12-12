@@ -1,3 +1,4 @@
+import {editorCommand} from "./editor-command.js";
 import { openMultiBlock } from "./multiblock.js";
 import { inlineLeaf, rangePreview, mathControls, mathField, mathError } from "./inline-edit.js";
 import { tableEditor } from "./table-edit.js";
@@ -70,6 +71,26 @@ export function blockEditor(api, onSaved) {
     const undoButton = control("blockUndo", "撤销", "撤销已保存的块操作（Ctrl / ⌘ + Z）", () => replay(undo, redo));
     const redoButton = control("blockRedo", "重做", "重做块操作（Ctrl / ⌘ + Shift + Z）", () => replay(redo, undo));
     const commitButton = control("blockCommit", "保存", "保存当前块并继续编辑", () => apply([], position()));
+
+    control("blockCommand", "选区命令", "只授权当前文本框的选区", () => {
+        const area=activeField, leaf=fields.get(area);
+        if (!leaf || (!leaf.basic && !leaf.empty) || !isParagraph(doc.Children[index]) ||
+            leaf.path.length>2 || readRange?.()) {
+            $("blockError").textContent = "请在顶层段落或标题的单个普通文字或基础样式文本框内选择文字或光标。";
+            return;
+        }
+        const start=area.selectionStart, end=area.selectionEnd;
+        perform(async () => {
+            if (changes().length) throw Error("请先保存当前块的修改，再使用选区命令。");
+            const result=await editorCommand(api,{...key,path:leaf.path,start,end,text:area.value.slice(start,end)});
+            if (!result) return;
+            const previous={version:key.revision,position:position()};
+            key.revision=result.revision;
+            undo.push(previous);
+            redo.length=0;
+            await afterWrite(index,false);
+        });
+    });
 
     function finishOperation() {
         // Each edit or restore creates a new revision. Both stacks share the

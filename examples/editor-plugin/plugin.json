@@ -1,0 +1,7 @@
+{
+  "name": "obobsang-selection",
+  "version": "1.0.0",
+  "author": "obobsang",
+  "displayName": {"default": "Selection tools", "zh_CN":"选区工具"},
+  "description": {"default":"Quote or uppercase the current selection.", "zh_CN":"为选区加引号、转为大写，或在光标处插入标记。"}
+}

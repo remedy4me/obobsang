@@ -1,4 +1,5 @@
 import {manageBooks} from "./book-state.js";
+import {editorCommand} from "./editor-command.js";
 import {space, spaceTitle, switchSpace} from "./spaces.js";
 import {openPDF} from "./pdf.js";
 import {openTagManager} from "./tag-manager.js";
@@ -33,7 +34,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
 const bookChanges = new Set(["change_book","workspace","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -350,6 +351,7 @@ async function show(id, snapshot) {
     }
     $("title").readOnly = note.trash || richTitle || failed;
     $("body").readOnly = note.trash || note.structured;
+    $("editorCommand").hidden = note.trash || note.structured;
     $("editTitle").hidden = note.trash || !note.structured || failed;
     $("flatten").hidden = note.trash || !note.structured || failed || richTable || richTitle;
     $("original").hidden = !note.imported;
@@ -474,6 +476,21 @@ $("copy").onclick = () => queue(async () => {
     }
 });
 $("new").onclick = $("begin").onclick = create;
+$("editorCommand").onclick = () => {
+    const area = $("body");
+    const id = note?.id, value = area.value;
+    const start = area.selectionStart, end = area.selectionEnd;
+    transition(async () => {
+        if (!id || note?.id !== id || note.trash || note.structured || value !== area.value) return;
+        const result = await editorCommand(api,{...identity(),path:null,start,end,text:value.slice(start,end)});
+        if (result) {
+            // The command already committed. Do not retry on a refresh error.
+            await show(id);
+            await refresh();
+        }
+        area.setSelectionRange(start,result?.end ?? end);
+    }).then(() => { if (note?.id===id && !area.hidden) area.focus(); });
+};
 $("title").oninput = $("body").oninput = changed;
 $("title").onkeydown = event => { if (event.key === "Enter" && !event.isComposing) $("body").focus(); };
 $("search").oninput = () => {
@@ -717,6 +734,10 @@ queue(async () => {
     await win.onCloseRequested(event => {
         event.preventDefault();
         if (document.querySelector('dialog[aria-busy="true"]')) return;
+        if ($("editorCommandDialog")?.open) {
+            $("editorCommandError").textContent = "请先关闭选区命令或应用预览。";
+            return;
+        }
         if (panel.open && !$("name").hidden) {
             $("dialogError").hidden = false;
             $("dialogError").textContent = "请先完成或取消笔记本操作。";

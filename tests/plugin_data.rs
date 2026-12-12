@@ -107,7 +107,10 @@ fn install(db: &Store, root: &Path, name: &str) {
 
 fn run(db: &Store, name: &str, command: Option<&str>) -> PluginOutput {
     let task = db.prepare_plugin(name, command.map(String::from)).unwrap();
-    db.finish_plugin(task.run().unwrap()).unwrap()
+    let pending = task
+        .run()
+        .unwrap_or_else(|e| panic!("worker failed at {name} {command:?}: {e}"));
+    db.finish_plugin(pending).unwrap()
 }
 
 fn storage() {
@@ -209,6 +212,8 @@ fn concurrent_windows() {
     assert_eq!(run(&db, "a", None).storage.keys, 0);
 }
 
+#[path = "support/editor_commands.rs"]
+mod editor_commands;
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(plugin_runtime::WORKER_FLAG) {
         std::process::exit(if plugin_runtime::worker().is_ok() {
@@ -219,6 +224,7 @@ fn main() {
     }
     storage();
     concurrent_windows();
+    editor_commands::verify();
     println!(
         "plugin_data: isolated SDK, restart, rollback, limits, stale windows and reinstall passed"
     );

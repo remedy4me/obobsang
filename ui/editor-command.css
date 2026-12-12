@@ -1,0 +1,38 @@
+#editorCommandDialog {
+    width: min(780px,94vw);
+    max-height: 90vh;
+    overflow: auto;
+    padding: 12px 20px 20px;
+}
+#editorCommandDialog[aria-busy=true] { cursor: progress }
+#editorCommandDialog h3 { margin: 6px 0 }
+#editorCommandDialog .row { justify-content: space-between }
+#editorCommandDialog .command-picker { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px }
+#editorCommandDialog .command-picker select { background: var(--side); width: 100% }
+#editorCommandScope,#editorCommandStatus { color: var(--muted); font-size: 13px; line-height: 1.6 }
+#editorCommandGrant { font-weight: 600 }
+#editorCommandError { color: #bc5940 }
+#editorCommandDialog p,#editorCommandDialog pre { unicode-bidi: isolate; overflow-wrap: anywhere }
+#editorCommandDialog p:empty { display: none }
+#editorCommandDialog pre {
+    white-space: pre-wrap;
+    background: var(--side);
+    border-radius: 7px;
+    padding: 10px;
+    margin: 6px 0 12px;
+    max-height: 21vh;
+    overflow: auto;
+    font: inherit;
+}
+#editorCommandDialog .command-comparison { display: flex; gap: 14px }
+#editorCommandDialog .command-comparison > div { flex: 1; min-width: 0 }
+#editorCommandDialog summary { cursor: pointer; color: var(--muted) }
+#editorCommandDialog details,#editorCommandMessages { margin: 8px 0 }
+#editorCommandDialog button:disabled { opacity: .45; cursor: default }
+#editorCommandApply { flex-shrink: 0; color: var(--paper); background: var(--accent); padding: 8px 14px }
+#editorCommandPreview { color: var(--accent); background: var(--active) }
+#editorCommand { padding: 3px 7px; color: var(--accent) }
+@media (max-width:540px) {
+    #editorCommandDialog .command-comparison { display: block }
+    #editorCommandDialog .command-picker { grid-template-columns: minmax(0,1fr) }
+}

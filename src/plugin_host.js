@@ -1,6 +1,6 @@
 // Compiled into the QuickJS worker, never evaluated in the WebView. Storage
 // names are logical keys only. The parent owns the installation and version.
-(async function run(source, options, selected, snapshot) {
+(async function run(source, options, selected, snapshot, selection) {
     const commands = [];
     const messages = [];
     const output = JSON.stringify;
@@ -16,6 +16,9 @@
     // QuickJS has no browser TextEncoder. Count UTF-8 bytes and reject lone
     // surrogates, including those escaped by JSON.stringify.
     function bytes(text) {
+        // Avoid allocating a JS string for each code point of large ASCII
+        // values. Non-ASCII inputs still go through surrogate validation.
+        if (text.length >= 64 && !/[^\x00-\x7f]/.test(text)) return text.length;
         let size = 0;
         for (const ch of text) {
             const code = ch.codePointAt(0);
@@ -62,9 +65,10 @@
         } catch {
             throw error(400,"Invalid JSON");
         }
-        if (raw.length > 65536 || bytes(raw) > 65536) throw error(400,"Value too large");
+        const length = raw.length > 65536 ? raw.length : bytes(raw);
+        if (length > 65536) throw error(400,"Value too large");
         checkJSON(parse(raw));
-        return raw;
+        return {raw, length};
     }
     let size = 0;
     for (const [key,raw] of entries(files)) size += bytes(key) + bytes(raw);
@@ -93,10 +97,10 @@
         }
         async saveData(name,data) {
             const path = keyFor(name);
-            const raw = serialize(data);
+            const {raw, length} = serialize(data);
             const prior = files[path];
             if (prior === undefined && keys(files).length >= 128) throw error(400,"Too many storage keys");
-            const next = size + bytes(raw) + (prior === undefined ? bytes(path) : -bytes(prior));
+            const next = size + length + (prior === undefined ? bytes(path) : -bytes(prior));
             if (next > 262144) throw error(400,"Plugin data quota exceeded");
             this.data[name] = data;
             files[path] = raw;
@@ -115,17 +119,75 @@
         addCommand(command) {
             if (disposed) return;
             const key = command.langKey;
+            const editor=typeof command.editorCallback==="function";
+            const generic=typeof command.callback==="function";
             if (typeof key !== "string" || !key || key.length > 128 ||
-                typeof command.callback !== "function" || commands.length >= 100 ||
+                (!generic && !editor) || commands.length >= 100 ||
                 commands.some(item => item.key === key)) throw Error("Unsupported command");
             if (typeof command.hotkey !== "string") command.hotkey = "";
             command.customHotkey = command.hotkey;
             const label = String(this.i18n[key] || key).slice(0, 256);
-            commands.push({key, label, callback:command.callback});
+            commands.push({key, label, generic,editor,callback:command.callback,
+                editorCallback:command.editorCallback,execute:command.execute});
             this.commands.push(command);
         }
     }
-    const api = Object.freeze({Plugin,showMessage,getFrontend:() => "desktop"});
+    // The worker sees only this grant's selected string. There is no DOM,
+    // document identity, absolute offset or callback to the application.
+    let replacement = null;
+    let editor, context;
+    let allowed = false;
+    const insertContent = options => {
+        if (!allowed) return {status:"no-editor"};
+        const {data, dataType="markdown",editor:target,range} = options || {};
+        if (typeof data !== "string" || !["markdown","html"].includes(dataType)) throw TypeError("Invalid content");
+        if (target != null && target !== editor) return {status:"no-editor"};
+        if (range != null && range !== context.range) return {status:"invalid-range"};
+        if (data === "") return {status:"empty-content"};
+        let value = data;
+        if (dataType==="html") {
+            // Plain HTML text only. No elements, attributes or rendering.
+            if (data.includes("<")) return {status:"unsupported-content"};
+            value=data.replace(/&(amp|quot|apos|lt|gt|#39);/g,(_,key)=>({
+                amp:"&",quot:'"',apos:"'",lt:"<",gt:">","#39":"'"
+            })[key]);
+        }
+        replacement = (replacement ?? "") + value;
+        if (replacement.length > 65536) throw Error("Editor output too large");
+        return {status:"inserted"};
+    };
+    const api = Object.freeze({Plugin,showMessage,getFrontend:() => "desktop",
+        getActiveEditor:() => allowed ? editor : undefined,insertContent});
+    if (selection !== null && selection !== undefined) {
+        const text = () => allowed && replacement === null ? selection : "";
+        const erase = () => { if (allowed && replacement===null) replacement=""; };
+        const range = Object.freeze({
+            toString:text, get collapsed() {return !text();},
+            deleteContents:erase,
+        });
+        const snapshot = Object.freeze({
+            toString:text, get isCollapsed() {return !text();},
+            rangeCount:1, getRangeAt(index) {if (index!==0) throw RangeError();return range;},
+            deleteFromDocument:erase,
+        });
+        const getSelection = () => allowed ? snapshot : null;
+        globalThis.getSelection = getSelection;
+        const document = Object.freeze({getSelection});
+        globalThis.document = document;
+        globalThis.window = Object.freeze({getSelection,document});
+        const protyle={toolbar:Object.freeze({range}),disabled:false};
+        editor = Object.freeze({
+            protyle,
+            insert(html,isBlock=false) {
+                if (isBlock) throw Error("Block insert unavailable");
+                const {status}=insertContent({data:html,dataType:"html"});
+                if (status!=="inserted" && status!=="empty-content") throw Error("Only plain text supported");
+            }
+        });
+        protyle.model=Object.freeze({editor});
+        Object.freeze(protyle);
+        context = Object.freeze({source:"commandPanel",focus:"editor",protyle,range});
+    }
     const require = name => {
         if (name !== "siyuan") throw Error("Module unavailable");
         return api;
@@ -138,13 +200,23 @@
     const plugin = new Type({...opts,app:Object.freeze({})});
     await plugin.onload?.();
     await plugin.onLayoutReady?.();
-    const list = commands.map(({key,label}) => ({key,label}));
+    const list = commands.map(({key,label,editor,generic}) => ({key,label,editor,generic}));
     if (selected != null) {
         const action = commands.find(item => item.key === selected);
         if (!action) throw Error("Command unavailable");
-        await action.callback.call(plugin);
+        if (context) {
+            if (!action.editor) throw Error("Not an editor command");
+            allowed=true;
+            try {
+                if (typeof action.execute==="function") await action.execute.call(plugin,context);
+                else await action.editorCallback.call(plugin,context.protyle,context);
+            } finally {allowed=false;}
+        } else {
+            if (!action.generic) throw Error("Editor grant required");
+            await action.callback.call(plugin);
+        }
     }
     await plugin.onunload?.();
     disposed = true;
-    return output({__proto__:null,commands:list,messages,files});
+    return output({__proto__:null,commands:list,messages,files,replacement});
 })

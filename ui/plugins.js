@@ -24,9 +24,9 @@ export async function openPlugins(api) {
     header.append(heading, close);
 
     const help = element("p", "plugin-help",
-        "仅支持无界面的简单思源命令。插件不能使用 Node.js，也不能访问文件、网络或笔记。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
+        "仅支持无界面的简单思源命令。插件不能使用 Node.js，不能访问文件或网络。编辑器命令仅能读取你单独授权的选区。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
     const warning = element("p", "plugin-warning",
-        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」会执行初始化代码并丢弃数据变更。点击具体命令并成功完成后才会保存变更。");
+        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」会执行初始化代码并丢弃数据变更。在此执行的普通命令成功后会保存插件数据。选区命令不保存插件数据。");
     const form = element("form", "row");
     const path = element("input");
     path.id = "pluginPath";
@@ -130,6 +130,10 @@ export async function openPlugins(api) {
                 const btn = button("plugin-command",command.label || command.key);
                 btn.dataset.key = command.key;
                 btn.title = command.key;
+                if (!command.generic) {
+                    btn.disabled = true;
+                    btn.textContent += " · 请在正文或块编辑器中点「选区命令」";
+                }
                 btn.onclick = () => perform("正在执行命令…", () => run(command.key));
                 commands.append(btn);
             }

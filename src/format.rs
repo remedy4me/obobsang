@@ -418,3 +418,15 @@ pub(crate) fn split_leaf(
     right.extend_from_slice(&nodes[index + 1 + usize::from(span.ial.is_some())..]);
     Ok((left, right))
 }
+
+// Reuse the formatting validator, including its UTF-16, CRLF and inline IAL
+// rules. Keep original entity spelling outside the approved interval.
+pub(crate) fn editor_text_span(
+    nodes: &[Value],
+    index: usize,
+    start: usize,
+    end: usize,
+) -> Result<(&str, std::ops::Range<usize>, bool)> {
+    let span = Span::read(nodes, index, start, Some(end))?;
+    Ok((span.text, span.from..span.to, !span.marks.is_empty()))
+}

@@ -2,6 +2,7 @@
 use obobsang::{
     Draft, Store,
     launch::{Inbox, Launch},
+    plugin_runtime::editor::{Selection, Sessions},
     spaces::{self, Space},
 };
 use serde::Deserialize;
@@ -213,6 +214,19 @@ enum Action {
         name: String,
         token: String,
         enabled: bool,
+    },
+    PreviewEditorCommand {
+        name: String,
+        token: String,
+        command: String,
+        selection: Selection,
+    },
+    ApplyEditorCommand {
+        id: i64,
+        receipt: String,
+    },
+    CancelEditorCommand {
+        receipt: String,
     },
     RunPlugin {
         name: String,
@@ -489,6 +503,7 @@ enum Action {
 
 fn run(
     state: &Mutex<Store>,
+    window: &str,
     action: Action,
     app: &tauri::AppHandle,
 ) -> Result<Value, Box<dyn std::error::Error>> {
@@ -538,6 +553,33 @@ fn run(
             return Ok(json!(obobsang::ocr_engine::recognize(&image, &language)?));
         }
         Action::Preview { text } => return Ok(obobsang::preview::parse(&text)?),
+        Action::PreviewEditorCommand {
+            name,
+            token,
+            command,
+            selection,
+        } => {
+            let work = lock()?.prepare_editor_command(&name, &token, command, selection)?;
+            // Never hold the database mutex while QuickJS is running.
+            let pending = work.run()?;
+            return Ok(json!(app.state::<Sessions>().preview(
+                &*lock()?,
+                window,
+                pending
+            )?));
+        }
+        Action::ApplyEditorCommand { id, receipt } => {
+            return Ok(json!(app.state::<Sessions>().apply(
+                &*lock()?,
+                window,
+                id,
+                &receipt
+            )?));
+        }
+        Action::CancelEditorCommand { receipt } => {
+            app.state::<Sessions>().cancel(window, &receipt);
+            return Ok(Value::Null);
+        }
         Action::RunPlugin {
             name,
             token,
@@ -768,6 +810,9 @@ fn run(
         | Action::RenderMath { .. }
         | Action::OcrLanguages
         | Action::Preview { .. }
+        | Action::PreviewEditorCommand { .. }
+        | Action::ApplyEditorCommand { .. }
+        | Action::CancelEditorCommand { .. }
         | Action::RunPlugin { .. }
         | Action::Transfer { .. }
         | Action::RepoList { .. }
@@ -1145,7 +1190,7 @@ async fn dispatch(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state: State<'_, Mutex<Store>> = app.state();
-        run(&state, action, &app).map_err(|e| e.to_string())
+        run(&state, window.label(), action, &app).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1267,9 +1312,11 @@ fn main() {
     let startup = Launch::from_args(args).map_err(|e| e.to_string());
     let builder = tauri::Builder::default()
         .manage(Inbox::new(startup))
+        .manage(Sessions::default())
         .manage(obobsang::search::Sessions::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<Sessions>().close(window.label());
                 window
                     .state::<obobsang::search::Sessions>()
                     .close(window.label());
@@ -1322,6 +1369,15 @@ fn main() {
                         .unwrap();
                     window
                         .eval(include_str!("../tests/transfers_desktop.js"))
+                        .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_EDITOR_PLUGIN") {
+                    window
+                        .eval(format!("window.editorPluginPath={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/editor_plugin_desktop.js"))
                         .unwrap();
                     return;
                 }
