@@ -142,7 +142,23 @@ impl Store {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let mut db = Connection::open(path)?;
+        Self::prepare(Connection::open(path)?)
+    }
+
+    /// Explicit write integrations must name an existing, current profile.
+    /// Do not create a database on a typo or migrate an unrelated SQLite file.
+    pub fn open_writer(path: impl AsRef<Path>) -> Result<Self> {
+        let path = path.as_ref();
+        if !path.is_file() {
+            return Err(Error::Invalid("需要现有数据库文件"));
+        }
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        backup::verify(&db)?;
+        Self::prepare(db)
+    }
+
+    fn prepare(mut db: Connection) -> Result<Self> {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch(
             "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",

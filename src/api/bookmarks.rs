@@ -67,7 +67,7 @@ pub(super) fn walk<'a>(
     Ok(())
 }
 
-fn scan(
+pub(super) fn scan(
     db: &Connection,
     mut visit: impl FnMut(&Document, &[(&Value, &str, &str)]) -> Result<()>,
 ) -> Result<()> {

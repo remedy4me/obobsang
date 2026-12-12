@@ -24,6 +24,7 @@ pub mod refs;
 mod search_docs;
 mod tags;
 mod tree;
+pub mod write;
 pub(crate) use counts::document_stat;
 pub use outline::heading_numbers;
 pub(crate) use tags::{natural_labels, natural_values};

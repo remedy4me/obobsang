@@ -94,12 +94,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
         #[cfg(feature = "server")]
-        [cmd, db, port] if cmd == "serve" => {
+        [cmd, db, port] if cmd == "serve" || cmd == "serve-write" => {
             return server::serve(
-                Store::read_only(db)?,
+                Path::new(db),
                 port.to_str().ok_or("无效端口")?.parse()?,
                 secret()?,
+                cmd == "serve-write",
             );
+        }
+        [cmd] if cmd == "write-routes" => return print_json(obobsang::api::write::ROUTES),
+        [cmd, db, endpoint] if cmd == "write" => {
+            let path = endpoint.to_str().ok_or("无效接口")?;
+            if !obobsang::api::write::ROUTES.contains(&path) {
+                return Err("不支持此写入接口".into());
+            }
+            let mut data = Vec::new();
+            io::stdin().lock().take(65537).read_to_end(&mut data)?;
+            let body = obobsang::api::write::parse_body(&data)?;
+            return print_json(Store::open_writer(db)?.write_api(path, &body));
         }
         [cmd, db] if cmd == "mcp" => {
             obobsang::mcp::serve(
@@ -215,7 +227,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-merge-preview 基线 本地 远端 | repo-merge 基线 本地 远端 新仓库 | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
+                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-merge-preview 基线 本地 远端 | repo-merge 基线 本地 远端 新仓库 | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | write-routes | write 数据库 接口 | serve 数据库 端口（只读，需 server 功能） | serve-write 数据库 端口（读写，需 server 功能）"
                     .into(),
             );
         }

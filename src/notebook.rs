@@ -225,10 +225,20 @@ impl Store {
     }
 
     fn insert_book(&self, workspace: Option<i64>, name: &str) -> Result<i64> {
-        let name = checked_name(name)?;
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
-        let folder = fresh_folder(&tx)?;
-        let sort = workspace.map(|id| next_sort(&tx, id)).transpose()?;
+        let id = Self::insert_book_in(&tx, workspace, name)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub(crate) fn insert_book_in(
+        tx: &Transaction<'_>,
+        workspace: Option<i64>,
+        name: &str,
+    ) -> Result<i64> {
+        let name = checked_name(name)?;
+        let folder = fresh_folder(tx)?;
+        let sort = workspace.map(|id| next_sort(tx, id)).transpose()?;
         if tx.execute(
             "INSERT INTO main.books(name,workspace,source_path) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING",
             params![name, workspace, folder],
@@ -261,14 +271,24 @@ impl Store {
             "INSERT INTO book_flags(book,closed,sort) VALUES(?,0,?)",
             (id, position),
         )?;
-        tx.commit()?;
         Ok(id)
     }
 
     /// The optional return value is the local note ID whose title also changed.
     pub fn rename_book(&self, book: i64, expected: &str, name: &str) -> Result<Option<i64>> {
-        let name = checked_name(name)?;
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        let changed = self.rename_book_in(&tx, book, expected, name)?;
+        tx.commit()?;
+        Ok(changed)
+    }
+    pub(crate) fn rename_book_in(
+        &self,
+        tx: &Transaction<'_>,
+        book: i64,
+        expected: &str,
+        name: &str,
+    ) -> Result<Option<i64>> {
+        let name = checked_name(name)?;
         let (current, workspace, folder): (String, Option<i64>, String) = tx
             .query_row(
                 "SELECT name,workspace,source_path FROM books WHERE id=?",
@@ -283,16 +303,14 @@ impl Store {
         if current == name {
             return Ok(None);
         }
-        let previous = set_name(&tx, book, workspace, &folder, name)?;
+        let previous = set_name(tx, book, workspace, &folder, name)?;
         // Compare against the physical name. The selector can show a suffix
         // such as " (2)" when a different import already owns the name.
         let expected = previous.as_deref().unwrap_or(expected);
         // The same-ID root, when present, is the notebook document. Take
         // its latest body under the same write lock as the configuration.
         // Never rename an unrelated document or discard a rich title.
-        let changed = self.rename_notebook_document(book, workspace, &folder, expected, name)?;
-        tx.commit()?;
-        Ok(changed)
+        self.rename_notebook_document(book, workspace, &folder, expected, name)
     }
 
     fn rename_notebook_document(

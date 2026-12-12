@@ -72,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output,
         "\u{feff}模块,路径,原版方法,原版 router.go 行号,Rust 本地分派结果"
     )?;
-    let mut counters = [0; 4];
+    let mut counters = [0; 5];
     for (path, locations) in &paths {
         let component = path.split('/').nth(2).unwrap_or_default();
         let methods = locations
@@ -95,6 +95,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             counters[3] += 1;
             writeln!(output, "{component},{path},{methods},{lines},AI 功能不迁移")?;
+            continue;
+        }
+        // Write routes have their own native round-trip tests. An inventory
+        // must not perform a write as a side effect of enumerating paths.
+        if obobsang::api::write::ROUTES.contains(path) {
+            counters[4] += 1;
+            writeln!(
+                output,
+                "{component},{path},{methods},{lines},需显式开启写入，另有专项测试"
+            )?;
             continue;
         }
         let body = match *path {
@@ -157,11 +167,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(output, "{component},{path},{methods},{lines},{status}")?;
     }
     eprintln!(
-        "{} 个唯一路径，排除 {} 个 AI 路径，范围内 {} 个，{} 个样本通过，{} 个未接入，{} 个需复核",
+        "{} 个唯一路径，排除 {} 个 AI 路径，范围内 {} 个，{} 个只读样本通过，{} 个写入接口，{} 个未接入，{} 个需复核",
         paths.len(),
         counters[3],
         paths.len() - counters[3],
         counters[0],
+        counters[4],
         counters[1],
         counters[2]
     );

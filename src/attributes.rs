@@ -17,7 +17,7 @@ pub struct AttributePatch {
     pub values: BTreeMap<String, Option<String>>,
 }
 
-fn editable(key: &str) -> bool {
+pub(crate) fn editable(key: &str) -> bool {
     if matches!(key, "name" | "alias" | "memo") {
         return true;
     }

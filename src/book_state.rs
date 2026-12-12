@@ -144,24 +144,25 @@ fn config(db: &Connection, entry: &Entry, field: &str, value: &str) -> Result<()
     Ok(())
 }
 
-fn reorder(db: &Connection, entries: &[Entry], current: &Entry, up: bool) -> Result<()> {
-    // Pinned books are a local display preference. Swap only amongst visible
-    // peers with the same preference, preserving slots occupied by other books.
+pub(crate) fn ordered(entries: &[Entry], workspace: Option<i64>) -> Vec<&Entry> {
     let mut items: Vec<_> = entries
         .iter()
-        .filter(|e| !e.trashed && e.workspace == current.workspace)
+        .filter(|e| !e.trashed && e.workspace == workspace)
         .collect();
     items.sort_by_key(|e| {
         (
             e.sort,
-            if e.workspace.is_some() {
-                std::cmp::Reverse(e.folder.as_ref())
-            } else {
-                std::cmp::Reverse(None)
-            },
+            std::cmp::Reverse(workspace.and(e.folder.as_ref())),
             e.id,
         )
     });
+    items
+}
+
+fn reorder(db: &Connection, entries: &[Entry], current: &Entry, up: bool) -> Result<()> {
+    // Pinned books are a local display preference. Swap only amongst visible
+    // peers with the same preference, preserving slots occupied by other books.
+    let mut items = ordered(entries, current.workspace);
     let i = items
         .iter()
         .position(|e| e.id == current.id)
@@ -174,6 +175,10 @@ fn reorder(db: &Connection, entries: &[Entry], current: &Entry, up: bool) -> Res
     }
     .ok_or(Error::Invalid("同一工作空间和置顶分区内没有相邻笔记本"))?;
     items.swap(i, j);
+    save_order(db, items)
+}
+
+pub(crate) fn save_order(db: &Connection, items: Vec<&Entry>) -> Result<()> {
     for (pos, entry) in items.into_iter().enumerate() {
         let order = pos as i64 + 1;
         if entry.sort != order {
@@ -220,8 +225,20 @@ impl Store {
     }
 
     pub fn change_book(&self, book: i64, stamp: &str, change: Change) -> Result<()> {
-        use Change::*;
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
+        self.change_book_in(&tx, book, stamp, change)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn change_book_in(
+        &self,
+        tx: &Transaction<'_>,
+        book: i64,
+        stamp: &str,
+        change: Change,
+    ) -> Result<()> {
+        use Change::*;
         let catalog = self.book_catalog()?;
         if catalog.stamp != stamp {
             return Err(Error::Invalid("笔记本列表已变化，请刷新后重试"));
@@ -239,16 +256,14 @@ impl Store {
         let mut trashed = e.trashed;
         match change {
             Up | Down => {
-                reorder(&tx, &catalog.books, e, matches!(change, Up))?;
-                tx.commit()?;
-                return Ok(());
+                return reorder(tx, &catalog.books, e, matches!(change, Up));
             }
             Close | Open => {
                 closed = matches!(change, Close);
                 if e.closed == closed {
                     return Err(Error::Conflict);
                 }
-                config(&tx, e, "closed", if closed { "true" } else { "false" })?;
+                config(tx, e, "closed", if closed { "true" } else { "false" })?;
             }
             Pin | Unpin => {
                 pinned = matches!(change, Pin);
@@ -265,7 +280,6 @@ impl Store {
         {
             return Err(Error::Conflict);
         }
-        tx.commit()?;
         Ok(())
     }
 }

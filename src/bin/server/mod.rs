@@ -1,4 +1,4 @@
-//! Explicit, read-only loopback interface for local integrations.
+//! Loopback only. The default service always uses a read-only SQLite handle.
 use axum::{
     Json, Router,
     body::to_bytes,
@@ -22,6 +22,7 @@ struct Service {
     store: Mutex<Store>,
     token: Zeroizing<String>,
     host: String,
+    writable: bool,
 }
 
 fn error(status: StatusCode, msg: &'static str) -> Response {
@@ -47,6 +48,14 @@ async fn query(State(service): State<Arc<Service>>, request: Request) -> Respons
         return error(StatusCode::UNAUTHORIZED, "需要有效的本机接口令牌");
     }
     let path = request.uri().path().to_owned();
+    let write = obobsang::api::write::ROUTES.contains(&path.as_str());
+    if write && !service.writable {
+        return error(StatusCode::FORBIDDEN, "此服务仅支持只读查询");
+    }
+    if write && (request.uri().query().is_some() || headers.contains_key(header::CONTENT_ENCODING))
+    {
+        return error(StatusCode::BAD_REQUEST, "写入仅接受 JSON 请求体");
+    }
     let body =
         match tokio::time::timeout(Duration::from_secs(5), to_bytes(request.into_body(), 65536))
             .await
@@ -55,7 +64,12 @@ async fn query(State(service): State<Arc<Service>>, request: Request) -> Respons
             Ok(Err(_)) => return error(StatusCode::PAYLOAD_TOO_LARGE, "请求体不能超过 64 KiB"),
             Err(_) => return error(StatusCode::REQUEST_TIMEOUT, "读取请求超时"),
         };
-    let input = if body.is_empty() {
+    let input = if write {
+        match obobsang::api::write::parse_body(&body) {
+            Ok(value) => value,
+            Err(_) => return error(StatusCode::BAD_REQUEST, "请输入没有重复字段的 JSON 对象"),
+        }
+    } else if body.is_empty() {
         json!({})
     } else {
         match serde_json::from_slice(&body) {
@@ -64,11 +78,13 @@ async fn query(State(service): State<Arc<Service>>, request: Request) -> Respons
         }
     };
     let result = tokio::task::spawn_blocking(move || {
-        service
-            .store
-            .lock()
-            .ok()
-            .map(|store| store.api(&path, &input))
+        service.store.lock().ok().map(|store| {
+            if write {
+                store.write_api(&path, &input)
+            } else {
+                store.api(&path, &input)
+            }
+        })
     })
     .await;
     match result {
@@ -78,13 +94,19 @@ async fn query(State(service): State<Arc<Service>>, request: Request) -> Respons
 }
 
 pub fn serve(
-    store: Store,
+    db: &std::path::Path,
     port: u16,
     token: Zeroizing<String>,
+    writable: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !(32..=512).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
         return Err("请从标准输入传入 32 至 512 字节的高强度可打印 ASCII 令牌，不含空格".into());
     }
+    let store = if writable {
+        Store::open_writer(db)?
+    } else {
+        Store::read_only(db)?
+    };
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(4)
@@ -96,6 +118,7 @@ pub fn serve(
                 store: Mutex::new(store),
                 token,
                 host: host.clone(),
+                writable,
             });
             let app = Router::new()
                 .route("/api/{*path}", post(query))

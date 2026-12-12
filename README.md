@@ -376,6 +376,12 @@ python3 tests/dejavu.py target/debug/obobsang-cli
 OBOBSANG_CARD_KERNEL=../.siyuan-dev/SiYuan-Kernel OBOBSANG_CARD_APP=../siyuanVIP/app cargo test --locked --no-default-features --test cards --test card_study --test card_edit -- --include-ignored --test-threads=1
 ```
 
+### 明确启用本机写入
+
+默认的 `query`、`serve` 与 MCP 只读。需要写入时，`obobsang-cli write-routes` 可列出 17 条已接入路径，`write` 执行单次操作，`serve-write` 在本机显式开启带令牌的读写服务。请先备份。详见 [写入接口及参数](docs/write-api.md)。
+
+支持笔记本开关、创建、改名和排序，Markdown 建文档、移动、改名、将叶文档移入回收站，以及部分属性和书签操作。仅处理现有的本地库。单次请求不能跨工作空间写入。部分接口支持 `ifRevision` 检查文档版本。
+
 ### 只读接口与命令行
 
 ```sh

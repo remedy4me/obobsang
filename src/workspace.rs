@@ -510,6 +510,18 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        Self::move_note_in(&tx, id, revision, parent, book)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn move_note_in(
+        tx: &rusqlite::Transaction<'_>,
+        id: i64,
+        revision: i64,
+        parent: Option<i64>,
+        book: i64,
+    ) -> Result<()> {
         let (note_book, current): (i64, i64) = tx.query_row(
             "SELECT book,revision FROM notes WHERE id=? AND trash=0",
             [id],
@@ -518,13 +530,13 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
-        if crate::notebook::document_book(&tx, id)?.is_some() {
+        if crate::notebook::document_book(tx, id)?.is_some() {
             return Err(Error::Invalid("笔记本文档不能移动"));
         }
         // A notebook document acts as the virtual root. Children of that
         // target are stored directly in the notebook, beside its .sy file.
         let parent = match parent {
-            Some(p) if crate::notebook::document_book(&tx, p)? == Some(book) => None,
+            Some(p) if crate::notebook::document_book(tx, p)? == Some(book) => None,
             other => other,
         };
         let depth: i64 = if let Some(p) = parent {
@@ -556,7 +568,7 @@ impl Store {
             return Err(Error::Invalid("文档层级超过上限或子树异常"));
         }
         if note_book != book {
-            check_scoped_resources(&tx, id, note_book, book)?;
+            check_scoped_resources(tx, id, note_book, book)?;
             tx.execute(
                 "WITH RECURSIVE children(id) AS (
                     SELECT id FROM notes WHERE parent=?1
@@ -574,7 +586,6 @@ impl Store {
         if count != 1 {
             return Err(Error::Conflict);
         }
-        tx.commit()?;
         Ok(())
     }
 }
