@@ -1,0 +1,27 @@
+import {readFileSync} from "node:fs";
+import {collectRows,prepare,session} from "../ui/live-session.js";
+import {trigger} from "../ui/live-object.js";
+const source=JSON.parse(readFileSync(new URL("fixtures/objects.sy",import.meta.url)));
+const host=()=>({dataset:{}});
+const model=session(collectRows(source,{get:host}).map(prepare),{makeHost:host,render(){},changed(){}});
+const [first,heading,nested]=model.rows;
+const pos=start=>({start,end:start});
+const ref={kind:"reference",text:"标题计划",target:heading.id,subtype:"d"};
+model.type(first,pos(1),"((");
+model.object(first,trigger(first,pos(3),"(").sel,ref);
+model.object(first,pos(2),ref);
+const find=type=>first.runs.findLast(p=>p.node?.TextMarkType===type);
+model.object(first,pos(2),{...ref,subtype:"s",text:"固定 & 引用"},find("block-ref"));
+model.object(first,pos(4),{kind:"tag",text:"原标签"});
+model.object(first,pos(4),{kind:"tag",text:"项目/进度"},find("tag"));
+const link={kind:"link",text:"网站",href:"https://example.org",title:""};
+model.object(first,pos(5),link);
+model.object(first,pos(5),{...link,href:"https://example.org/?a=1&b=2",title:"A & B"},find("a"));
+model.type(nested,pos(0),"#标签#");
+model.object(nested,trigger(nested,pos(4),"#").sel,{kind:"tag",text:"标签"});
+const batches=[];
+await model.flush(request=>{
+    batches.push(request);
+    return {ids:request.lines.map(l=>l.id)};
+});
+console.log(JSON.stringify(batches));

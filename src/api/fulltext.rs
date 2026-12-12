@@ -44,6 +44,9 @@ impl Cache {
         desktop: Option<i64>,
         signal: &Signal,
     ) -> Result<Value> {
+        if desktop.is_some() && body.get("inline").is_some() {
+            return self.inline_targets(source, body, signal);
+        }
         let query = Query::parse(body, desktop)?;
         if matches!(query.mode, Mode::Empty) {
             return Ok(query.page(vec![], 0, 0));

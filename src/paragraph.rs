@@ -256,7 +256,18 @@ pub(crate) fn split(
         .as_array_mut()
         .ok_or_else(invalid)?;
     blocks::touch(&mut blocks[index], now)?;
+    let labels = if blocks[index]["Properties"]
+        .get(crate::block_dom::dates::KEY)
+        .is_some()
+    {
+        Some(crate::block_dom::dates::labels(&blocks[index])?)
+    } else {
+        None
+    };
     blocks[index]["Children"] = Value::Array(left);
+    if let Some(before) = labels {
+        crate::block_dom::dates::split(&mut blocks[index], &mut next, before)?;
+    }
     blocks.insert(index + 1, next);
     Ok(())
 }

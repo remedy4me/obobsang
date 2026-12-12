@@ -1,3 +1,5 @@
+import {objectValue,selectedText,trigger} from "./live-object.js";
+import {openPicker} from "./live-picker.js";
 import {readRange,replaceRange,transfer} from "./live-transfer.js";
 import {context} from "./live-outline.js";
 import {point} from "./live-model.js";
@@ -41,8 +43,56 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         model.structure(current,sel,button.dataset.outline);
         layoutMenu(false);
     });
+    function openMark(kind,sel,part,typed=false) {
+        if (!active() || composition || selecting) return;
+        const row=current, version=generation, id=note().id;
+        sel??=read(row);
+        const old=part && objectValue(part);
+        if (part && !old) throw Error("带属性或组合样式的对象暂不支持修改。");
+        const seed=old || typed ? "" : selectedText(row,sel);
+        if (seed.includes("\n")) throw Error("请选择单行文字。");
+        clipboard.cancel();
+        armed=null;
+        openPicker({api,origin:{note:id,source:row.id||""},kind,old,seed,jump:view.jump,
+            apply:value=>{
+                if (note()?.id!==id || version!==generation || row!==current || composition || reader.closest("[inert]"))
+                    throw Error("正文已变化，请重新选择。");
+                model.object(row,sel,value,part);
+            },
+            resume:saved=>{
+                if (row!==current || note()?.id!==id || composition || reader.closest("[inert]")) return;
+                if (saved) activate(row,lastPoint.offset,lastPoint.bias);
+                else if (version===generation) place(row,typed?sel.end:sel.start,sel.bias,sel.end);
+            }
+        });
+    }
+    const objectButtons=[...tools.querySelectorAll("[data-insert-object]")];
+    for (const button of objectButtons) button.onclick=()=>safe(()=>openMark(button.dataset.insertObject));
+    function editableMark(event) {
+        if (!active() || selecting || composition || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+        const row=hosts.get(event.target.closest("[data-live-line]"));
+        if (!row || event.target===row.host) return;
+        const token=event.target.closest(".liveToken[data-object]");
+        // The reader keeps one DOM node per native child until first paint.
+        const part=row.painted ? token && row.runs.find(p=>p.atomic && p.index===Number(token.dataset.liveRun)) :
+            prepare(row).runs.find(p=>p.atomic && row.host.childNodes[p.index]?.contains(event.target));
+        const value=objectValue(part);
+        if (value) return {row,part,value};
+    }
+    reader.addEventListener("click",event=>{
+        const mark=editableMark(event);
+        if (!mark) return;
+        const {row,part,value}=mark;
+        event.preventDefault();
+        event.stopPropagation();
+        safe(()=>{
+            activate(row,part.start);
+            openMark(value.kind,{start:part.start,end:part.start},part);
+        });
+    },true);
     function rangeMode(on) {
         selecting=on;
+        for (const button of objectButtons) button.disabled=on;
         layoutMenu(false);
         reader.classList.toggle("liveSelecting",on);
         $("liveReplace").hidden=!on;
@@ -136,7 +186,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         }
         // A replacement dialog temporarily makes the editor inert. Restore
         // its caret after close, once WebKit can focus the new host.
-        if (!$("liveReplacement")?.open) place(row,offset,bias);
+        if (!$("liveReplacement")?.open && !$("liveObjectDialog")?.open) place(row,offset,bias);
         lastPoint = {path:row.path,offset,bias};
     }
     function render(from,to,point) {
@@ -214,7 +264,8 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     }
     reader.addEventListener("dblclick",event => { if (!current) safe(() => enter(event)); });
     reader.addEventListener("mousedown",event => {
-        if (current && !event.button && !event.shiftKey) safe(() => enter(event));
+        if (!event.button && editableMark(event)) event.preventDefault();
+        else if (current && !event.button && !event.shiftKey) safe(() => enter(event));
     });
     reader.addEventListener("click",event => {
         if (current && !event.defaultPrevented) safe(() => enter(event));
@@ -314,7 +365,12 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (value===" " && !armed && model.structure(current,sel,"shortcut")) return;
         const changes = typingAt(sel) ? armed.changes : [];
         armed = null;
-        if (!model.type(current,sel,value,false,changes)) place(current,sel.start+value.length,sel.bias);
+        if (!model.type(current,sel,value,false,changes)) return place(current,sel.start+value.length,sel.bias);
+        if (changes.length) return;
+        const offset=lastPoint.offset;
+        const hint=trigger(current,{start:offset,end:offset,bias:lastPoint.bias},value);
+        if (hint?.kind==="reference") openMark("reference",hint.sel,null,true);
+        else if (hint?.kind==="tag") model.object(current,hint.sel,{kind:"tag",text:hint.text});
     }
     function style(name) {
         if (!current || composition) return;
@@ -346,7 +402,15 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     reader.addEventListener("keydown",event => {
         if (!owns(event) || !active() || composition || event.isComposing || event.keyCode === 229) return;
         const key = event.key.toLowerCase(), combo = event.ctrlKey || event.metaKey;
-        if (event.altKey) return;
+        if (event.altKey) {
+            const kind={r:"reference",t:"tag",k:"link"}[/^Key[RTK]$/.test(event.code)?event.code[3].toLowerCase():key];
+            if (combo && kind && !selecting && !event.getModifierState?.("AltGraph")) {
+                event.preventDefault();
+                event.stopPropagation();
+                safe(()=>openMark(kind));
+            }
+            return;
+        }
         let fn;
         if (combo && (key === "z" || key === "y")) fn = () => historyStep(key === "z" && !event.shiftKey);
         else if (combo && shortcuts[key]) fn = () => style(shortcuts[key]);

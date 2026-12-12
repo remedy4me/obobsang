@@ -40,7 +40,7 @@ export function styledRange(rows,sel,style) {
     return {edits,after,offset:sel.end};
 }
 
-function inline(part) {
+export function inline(part) {
     const {text,style}=part;
     if (!style) return {Type:"NodeText",Data:text};
     const node={Type:"NodeTextMark",TextMarkType:style};

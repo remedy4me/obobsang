@@ -44,6 +44,9 @@ pub(crate) fn is_block(n: &Value) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    InlineObject {
+        patch: crate::inline_object::Patch,
+    },
     Outline {
         path: Vec<usize>,
         change: crate::outline_edit::Action,
@@ -484,6 +487,8 @@ impl Store {
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::InlineObject { patch } if live => patch.apply(&tx, id, &mut root, &now)?,
+                Edit::InlineObject { .. } => return Err(invalid()),
                 Edit::Outline { path, change } if live => {
                     crate::outline_edit::apply(&tx, &mut root, &path, change, &now, &mut joined)?
                 }

@@ -185,3 +185,143 @@ impl Cache {
         self.with_index(source, &Signal::default(), |db| q.execute(db))
     }
 }
+
+// Desktop suggestions use the same ranking and private, cancellable index.
+// Return only plain data and restrict candidates before applying the limit.
+impl Cache {
+    pub(super) fn inline_targets(
+        &self,
+        source: &Connection,
+        v: &Value,
+        signal: &Signal,
+    ) -> Result<Value> {
+        let from = v["note"]
+            .as_i64()
+            .ok_or(Error::Invalid("请先打开一篇笔记"))?;
+        let id = v["source"].as_str().unwrap_or("");
+        let keyword = required_string(v, "query")?.trim();
+        if keyword.len() > 1024 || keyword.contains(char::is_control) {
+            return Err(Error::Invalid("请输入不超过 1024 字节的搜索词"));
+        }
+        let workspace: Option<i64> = source.query_row(
+            "SELECT b.workspace FROM notes n JOIN books b ON b.id=n.book
+            WHERE n.id=? AND n.trash=0 AND n.structure IS NOT NULL",
+            [from],
+            |r| r.get(0),
+        )?;
+        let picker = Picker {
+            from,
+            workspace,
+            id,
+            keyword,
+            kind: required_string(v, "inline")?,
+        };
+        self.with_index(source, signal, |db| picker.query(db, signal))
+    }
+}
+struct Picker<'a> {
+    from: i64,
+    workspace: Option<i64>,
+    id: &'a str,
+    keyword: &'a str,
+    kind: &'a str,
+}
+impl Picker<'_> {
+    fn query(self, db: &Connection, signal: &Signal) -> Result<Value> {
+        let Picker {
+            from,
+            workspace,
+            id,
+            keyword,
+            kind,
+        } = self;
+        if kind == "tag" {
+            let mut stmt=db.prepare_cached("SELECT l.label,count(*) FROM labels l JOIN docs d USING(note)
+                    WHERE d.workspace IS ?1 AND instr(lower(l.label),lower(?2))>0 AND length(l.label)<=1024
+                    GROUP BY l.label ORDER BY l.label=?2 DESC,count(*) DESC,l.label LIMIT 40")?;
+            let mut items = Vec::new();
+            let mut rows = stmt.query(params![workspace, keyword])?;
+            while let Some(row) = rows.next()? {
+                let label: String = row.get(0)?;
+                let label = label.trim_end_matches('\u{200d}');
+                if crate::tags::valid(label) {
+                    items.push(json!({"text":label,"count":row.get::<_,i64>(1)?}));
+                }
+            }
+            return Ok(json!({"items":items}));
+        }
+        if kind != "reference" {
+            return Err(Error::Invalid("无效的行内对象类型"));
+        }
+        let exact = keyword
+            .char_indices()
+            .filter_map(|(i, _)| keyword.get(i..i + 22))
+            .find(|s| valid(s));
+        let keys = if let Some(target) = exact {
+            db.prepare_cached(
+                "SELECT b.rowid FROM blocks b JOIN docs d USING(note)
+                    WHERE d.workspace IS ? AND b.id=? LIMIT 2",
+            )?
+            .query_map(params![workspace, target], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+        } else if keyword.is_empty() {
+            db.prepare_cached("SELECT b.rowid FROM blocks b JOIN docs d USING(note)
+                    WHERE d.workspace IS ? AND d.note<>? AND b.ordinal=0 AND length(b.id)=22 ORDER BY d.note DESC LIMIT 40")?
+                    .query_map(params![workspace,from],|r|r.get::<_,i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?
+        } else {
+            let mut query = Query::parse(&json!({}), Some(0))?;
+            // Both interpolated values are SQLite integers or NULL.
+            let scope = workspace
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "NULL".into());
+            query.filter.push_str(&format!(" AND d.workspace IS {scope} AND length(b.id)=22 AND (d.note!={from} OR b.ordinal<>0)"));
+            let request = Request {
+                id,
+                keyword,
+                root: "",
+                database: false,
+                exact: false,
+                echo: &Value::Null,
+            };
+            request
+                .find(db, &mut query)?
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect()
+        };
+        let mut read=db.prepare_cached("SELECT b.id,b.kind,substr(d.book_name,1,128),substr(d.hpath,1,200),
+                substr(coalesce(nullif(b.name,''),case when b.kind!='NodeDocument' then nullif(b.fcontent,'') end,
+                    b.content),1,192),substr(d.title,1,160)
+                FROM blocks b JOIN docs d USING(note)
+                WHERE b.rowid=? AND d.workspace IS ? AND (d.note<>? OR b.ordinal<>0) AND NOT EXISTS(
+                  SELECT 1 FROM blocks other JOIN docs owner ON other.note=owner.note
+                  WHERE other.id=b.id AND other.rowid<>b.rowid AND owner.workspace IS d.workspace)")?;
+        let mut items = Vec::new();
+        for key in keys {
+            signal.check()?;
+            let mut rows = read.query(params![key, workspace, from])?;
+            let Some(row) = rows.next()? else { continue };
+            let target: String = row.get(0)?;
+            if !valid(&target) || target == id {
+                continue;
+            }
+            let raw: String = row.get(4)?;
+            let mut text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            if let Some((at, _)) = text.char_indices().nth(96) {
+                text.truncate(at);
+                text.push_str("...");
+            }
+            if text.is_empty() || text.contains(char::is_control) {
+                text = target.clone();
+            }
+            items.push(
+                json!({"id":target,"kind":row.get::<_,String>(1)?,"book":row.get::<_,String>(2)?,
+                    "path":row.get::<_,String>(3)?,"text":text,"title":row.get::<_,String>(5)?}),
+            );
+            if items.len() == 32 {
+                break;
+            }
+        }
+        Ok(json!({"items":items}))
+    }
+}

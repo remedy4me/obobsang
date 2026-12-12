@@ -309,7 +309,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
             };
         }
         rebuild();
-        return {hosts,makeScope:build,bindScope(el,node) {
+        return {hosts,jump,makeScope:build,bindScope(el,node) {
             el.dataset.block=node.ID;
             if (node.Type==="NodeListItem" && node.ListData?.Typ===3) {
                 el.querySelector(":scope > input[type=checkbox]")?.remove();

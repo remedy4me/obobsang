@@ -1,0 +1,20 @@
+#liveObjectDialog{width:min(520px,90vw);max-height:88vh;overflow:auto;padding:14px 18px 16px}
+#liveObjectDialog header,#liveObjectDialog footer,#liveObjectAnchor{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#liveObjectDialog header{font:inherit;letter-spacing:normal;padding:0}
+#liveObjectTitle{margin:2px auto 8px 0}
+#liveObjectDialog label{display:block;margin:8px 0;font-size:13px}
+#liveObjectAnchor label{flex:1 1 14em;margin-top:0}
+#liveObjectDialog input,#liveObjectDialog select{background:var(--side);border:1px solid var(--line);font-size:15px}
+#liveObjectDialog input{display:block;width:100%;box-sizing:border-box;margin-top:4px}
+#liveObjectDialog input[readonly]{opacity:.76}
+#liveObjectDialog small{display:block;font-size:12px;opacity:.8;overflow-wrap:anywhere}
+#liveObjectResults{overflow:auto;max-height:28vh;margin:8px 0;border:1px solid var(--line);border-radius:9px}
+#liveObjectResults button{display:block;width:100%;text-align:left;overflow-wrap:anywhere}
+#liveObjectResults button[aria-pressed=true]{background:var(--active);color:var(--accent)}
+#liveObjectError{color:#c26b48;overflow-wrap:anywhere}
+#liveObjectDialog footer{margin-top:12px}
+#liveObjectCancel{margin-left:auto}
+#liveObjectApply{background:var(--accent);color:white}
+#reader .liveToken[data-object]{cursor:pointer;border-radius:4px}
+#reader .liveToken[data-object]:hover{background:var(--active)}
+#reader .liveToken[data-object="link"]{color:var(--accent);text-decoration:underline}

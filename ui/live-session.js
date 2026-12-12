@@ -1,9 +1,11 @@
+import {objectChange} from "./live-object.js";
 import {ancestry,bindContainer,describe,indexContainers,outline,spliceRows} from "./live-outline.js";
 import {format, join, prediction, replace, runs, split} from "./live-model.js";
 
 import {flattened,richRange,styledRange} from "./live-range.js";
 
 const containers = new Set(["NodeDocument","NodeList","NodeListItem","NodeBlockquote","NodeSuperBlock","NodeCallout"]);
+const isTag = n => String(n.TextMarkType||"").split(/\s+/).includes("tag");
 const basicBlock = node => ["NodeParagraph","NodeHeading"].includes(node.Type);
 const same = (a,b) => a.length === b.length && a.every((v,i) => v === b[i]);
 const fresh = (path,host) => ({type:"NodeParagraph",path,host,nodes:[],runs:runs([]),created:true,captured:true});
@@ -30,7 +32,7 @@ export function collectRows(doc, hosts) {
             rows.push({host,path:[...path,i],type:node.Type,id:node.ID,nodes,protected:extra,
                 level:node.Type==="NodeHeading" ? node.HeadingLevel : 0,
                 hasTags:!!node.Properties?.["custom-sy-tag-created"] ||
-                    nodes.some(p=>String(p.TextMarkType || "").split(" ").includes("tag"))});
+                    nodes.some(isTag)});
             byNode.set(node,rows.at(-1));
         }
     }
@@ -82,6 +84,12 @@ function splitLines(row, selection, lines, makeHost) {
 // coalesces until the next save starts. Never rewrite an in-flight operation.
 export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     let pending = [], redo = [], sent = 0;
+    // Only tags present without association dates on initial load are safe
+    // to move out of a wrapper when joining. New ones get dates on save.
+    const undated = new WeakSet();
+    for (const row of rows) if (row.hasTags && !row.protected) {
+        for (const node of row.nodes) if (isTag(node)) undated.add(node);
+    }
     function apply(frame, forward) {
         const [from,to,point] = forward ? [frame.before,frame.after,frame.end] : [frame.after,frame.before,frame.start];
         const at = rows.indexOf(from[0].row);
@@ -106,6 +114,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
                 row.level=level;
                 row.type=level ? "NodeHeading" : "NodeParagraph";
             }
+            if (row.nodes!==nodes) row.hasTags=nodes.some(isTag);
             row.nodes = nodes;
             row.runs = runs(nodes);
         }
@@ -179,6 +188,8 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     }
     function combine(left,right) {
         if (!left || !right) throw Error("这里没有相邻的段落。");
+        if (right.hasTags && right.nodes.some(n=>isTag(n) && !undated.has(n)))
+            throw Error("后一段含标签创建时间，不能直接合并。");
         requireId(left);
         requireId(right);
         submit([left,right],join(prepare(left),prepare(right)),{start:0},false);
@@ -230,6 +241,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     }
     return {
         rows,type,combine,flush,replay,paste,textRange,structure,
+        object:(row,sel,value,old)=>submit([row],objectChange(row,sel,value,old),sel,false),
         styleRange:(group,sel,style)=>submit(group,styledRange(group,sel,style),{...sel,first:group[0]},false),
         style:(row,sel,style) => submit([row],format(row,sel,style),sel,false),
         get dirty() { return !!pending.length; },

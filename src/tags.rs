@@ -126,7 +126,7 @@ pub enum TagChange {
     Remove { labels: Vec<String> },
 }
 
-fn valid(label: &str) -> bool {
+pub(crate) fn valid(label: &str) -> bool {
     label.len() <= 1024
         && !label.contains(['#', ','])
         && !label.ends_with('\u{200d}')

@@ -1,3 +1,4 @@
+import {objectValue} from "./live-object.js";
 import {point,runs} from "./live-model.js";
 import {prepare} from "./live-session.js";
 
@@ -55,6 +56,12 @@ export function paint(row,atoms) {
         if (part.atomic) {
             span.contentEditable = "false";
             span.className = "liveToken";
+            const object=objectValue(part);
+            if (object) {
+                span.dataset.object=object.kind;
+                span.title=object.kind==="reference" ? "点击修改引用，Ctrl / ⌘ 点击跳转" :
+                    object.kind==="tag" ? "点击修改标签" : "点击修改链接 · "+object.href;
+            }
             const token = atoms.get(part.node);
             if (token) span.append(token);
             else span.textContent = "〔只读片段〕";

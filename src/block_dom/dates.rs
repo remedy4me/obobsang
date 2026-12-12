@@ -36,7 +36,7 @@ pub(crate) fn labels(n: &Value) -> Result<BTreeSet<String>> {
     Ok(labels)
 }
 
-pub(super) fn refresh(node: &mut Value, before: BTreeSet<String>) -> Result<()> {
+pub(crate) fn refresh(node: &mut Value, before: BTreeSet<String>) -> Result<()> {
     let after = labels(node)?;
     if before == after {
         return Ok(());
@@ -66,4 +66,20 @@ pub(super) fn refresh(node: &mut Value, before: BTreeSet<String>) -> Result<()> 
         node["Properties"][KEY] = json!(encoded);
     }
     Ok(())
+}
+
+// A paragraph split can move a tag or leave a copy on either side.
+// Transfer only active dates. Legacy undated tags remain undated.
+pub(crate) fn split(left: &mut Value, right: &mut Value, before: BTreeSet<String>) -> Result<()> {
+    let wanted = labels(right)?;
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let mut dates = read(left["Properties"][KEY].as_str().ok_or(INVALID)?)?;
+    dates.retain(|k, v| *v > 0 && before.contains(k) && wanted.contains(k));
+    if !dates.is_empty() {
+        let raw = serde_json::to_string(&dates).map_err(|_| INVALID)?;
+        right["Properties"][KEY] = json!(attributes::encode(KEY, &raw)?);
+    }
+    refresh(left, before)
 }

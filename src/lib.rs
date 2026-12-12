@@ -16,6 +16,7 @@ pub mod encrypted_notebook;
 mod export;
 mod format;
 pub mod graph;
+pub mod inline_object;
 #[cfg(target_os = "linux")]
 pub mod instance;
 pub mod launch;

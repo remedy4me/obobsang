@@ -179,6 +179,9 @@ pub(crate) fn check(root: &Value, edit: &Edit) -> Result<()> {
         Edit::FormatRange { parent, .. } => {
             paragraph_at(root, parent)?;
         }
+        Edit::InlineObject { patch } => {
+            paragraph_at(root, &patch.parent)?;
+        }
         Edit::Outline { path, .. } => {
             paragraph_at(root, path)?;
         }
