@@ -7,7 +7,14 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Default)]
+struct Requested<'a> {
+    relations: Vec<&'a Value>,
+    rollups: Vec<&'a Value>,
+}
+
+#[derive(Default)]
 pub(super) struct Links {
+    pub(super) editable: HashSet<String>,
     labels: HashMap<String, HashMap<String, String>>,
     matches: HashMap<String, HashSet<String>>,
 }
@@ -41,9 +48,33 @@ impl Links {
 }
 
 impl Store {
+    // An AV identifier may point to shared storage or notebook storage. Never
+    // pick an arbitrary copy, or treat an attachment as an editable database.
+    pub(super) fn linked_file(&self, workspace: i64, target: &str) -> Result<Option<i64>> {
+        if target.is_empty()
+            || !target
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            return Ok(None);
+        }
+        let mut query = self.0.prepare_cached(
+            "SELECT id FROM resources WHERE workspace=?1 AND path IN
+                (SELECT ?2 UNION ALL SELECT source_path||'/'||?2 FROM books WHERE workspace=?1)
+                LIMIT 2",
+        )?;
+        let mut files = query.query(params![workspace, format!("storage/av/{target}.json")])?;
+        let Some(row) = files.next()? else {
+            return Ok(None);
+        };
+        let file = row.get(0)?;
+        Ok(files.next()?.is_none().then_some(file))
+    }
+
     pub(super) fn view_links(
         &self,
         workspace: i64,
+        source: i64,
         doc: &Value,
         columns: &[&Value],
     ) -> Result<Links> {
@@ -54,52 +85,49 @@ impl Store {
             .map(|key| (text(&key["id"]), text(&key["relation"]["avID"])))
             .collect();
         // A hidden relation may still supply a visible Count all column.
-        let mut targets: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
-        let mut show_labels = HashSet::new();
+        let mut targets: BTreeMap<&str, Requested> = BTreeMap::new();
         for column in columns {
             let key = &column["key"];
             let rollup = &key["rollup"];
             if key["type"] == "relation" {
                 let target = text(&key["relation"]["avID"]);
-                show_labels.insert(target);
-                targets.entry(target).or_default();
+                targets.entry(target).or_default().relations.push(key);
             } else if key["type"] == "rollup"
                 && rollup["calc"]["operator"] == "Count all"
                 && has_filters(rollup)
                 && let Some(target) = relations.get(text(&rollup["relationKeyID"]))
             {
-                targets.entry(target).or_default().push(key);
+                targets.entry(target).or_default().rollups.push(key);
             }
         }
         let mut links = Links::default();
         if targets.is_empty() {
             return Ok(links);
         }
-        let mut query = self.0.prepare(
-            "SELECT id FROM resources WHERE workspace=?1 AND path IN
-                (SELECT ?2 UNION ALL SELECT source_path||'/'||?2 FROM books WHERE workspace=?1)
-                LIMIT 2",
-        )?;
         let mut remaining = 1_000_000usize;
-        for (target, rollups) in targets {
-            if target.is_empty()
-                || !target
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            {
+        for (target, requested) in targets {
+            let Some(file) = self.linked_file(workspace, target)? else {
                 continue;
-            }
-            let mut files = query.query(params![workspace, format!("storage/av/{target}.json")])?;
-            let Some(row) = files.next()? else { continue };
-            let file = row.get(0)?;
-            if files.next()?.is_some() {
-                continue;
-            }
-            let linked = match self.av(file) {
-                Ok((_, _, linked)) if linked["id"] == target => linked,
-                Ok(_) | Err(crate::Error::Invalid(_)) => continue,
-                Err(e) => return Err(e),
             };
+            let loaded;
+            let linked = if file == source {
+                doc
+            } else {
+                loaded = match self.av(file) {
+                    Ok((_, _, linked)) => linked,
+                    Err(crate::Error::Invalid(_)) => continue,
+                    Err(e) => return Err(e),
+                };
+                &loaded
+            };
+            if linked["id"] != target {
+                continue;
+            }
+            for key in &requested.relations {
+                if super::relations::check_pair(doc, key, linked).is_ok() {
+                    links.editable.insert(text(&key["id"]).to_owned());
+                }
+            }
             let mut rows = 0;
             let mut labels = HashMap::new();
             for field in array(&linked["keyValues"])
@@ -107,7 +135,7 @@ impl Store {
                 .filter(|f| f["key"]["type"] == "block")
             {
                 rows += array(&field["values"]).len();
-                if !show_labels.contains(target) {
+                if requested.relations.is_empty() {
                     continue;
                 }
                 for entry in array(&field["values"]) {
@@ -118,12 +146,12 @@ impl Store {
                 }
             }
             // Bound the total number of target rows evaluated across rollups.
-            for key in rollups {
+            for key in requested.rollups {
                 let Some(left) = remaining.checked_sub(rows.max(1)) else {
                     continue;
                 };
                 remaining = left;
-                if let Ok(matched) = filter::evaluate(&linked, &key["rollup"]) {
+                if let Ok(matched) = filter::evaluate(linked, &key["rollup"]) {
                     links.matches.insert(text(&key["id"]).to_owned(), matched);
                 }
             }

@@ -94,6 +94,22 @@ enum Action {
         id: i64,
         view: String,
     },
+    RelationCandidates {
+        id: i64,
+        revision: i64,
+        field: String,
+        row: String,
+        keyword: String,
+        page: usize,
+    },
+    SetTableRelation {
+        id: i64,
+        revision: i64,
+        field: String,
+        row: String,
+        target_revision: i64,
+        items: Vec<String>,
+    },
     EditTableOption {
         id: i64,
         revision: i64,
@@ -490,6 +506,27 @@ fn run(
             duration_ms,
         } => json!(store.review_card(book, &card, &revision, &rating, duration_ms)?),
         Action::TableView { id, view } => json!(store.table_view(id, &view)?),
+        Action::RelationCandidates {
+            id,
+            revision,
+            field,
+            row,
+            keyword,
+            page,
+        } => {
+            json!(store.relation_candidates(id, revision, &field, &row, &keyword, page)?)
+        }
+        Action::SetTableRelation {
+            id,
+            revision,
+            field,
+            row,
+            target_revision,
+            items,
+        } => {
+            store.set_table_relation(id, revision, &field, &row, target_revision, items)?;
+            Value::Null
+        }
         Action::EditTableOption {
             id,
             revision,
@@ -1064,6 +1101,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_option_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_relation_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

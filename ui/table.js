@@ -4,6 +4,7 @@ import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
 import {filterControls} from "./av-filters.js";
 import {optionControls} from "./av-options.js";
+import {relationButton} from "./av-relations.js";
 const $ = id => document.getElementById(id);
 
 // The active view belongs to this window. Reopening a database should not
@@ -79,6 +80,7 @@ function renderTable(api, file, table, state = {}) {
         else selections.delete(file.id);
     }
     const changes = new Map();
+    let stale = false;
     let sort = table.columns.findIndex(c => c.id === state.sortKey);
     let direction = state.direction ?? 1;
     const collator = new Intl.Collator("zh-CN", {numeric: true});
@@ -129,6 +131,13 @@ function renderTable(api, file, table, state = {}) {
                 return;
             }
             const column = table.columns[index];
+            if (column.kind === "relation") {
+                const cellKey = {field:column.id, row:row.id};
+                td.append(relationButton(column,cell,ready,
+                    query => api("relation_candidates", {...identity,...cellKey,...query}),
+                    edit => saveSettings("set_table_relation", {...cellKey,...edit}, "关联")));
+                return;
+            }
             if (column.kind === "date" && cell.date) {
                 const editor = dateEditor(column,cell,(next,label,changed) => {
                     if (changed) changes.set(editor,{row:row.id,column:column.id,text:JSON.stringify(next)});
@@ -281,6 +290,10 @@ function renderTable(api, file, table, state = {}) {
     }
     function ready() {
         if (dialog.inert) return false;
+        if (stale) {
+            error.textContent = "数据已保存，请重新打开视图后再编辑。";
+            return false;
+        }
         if (hasDraft()) {
             error.textContent = "请先保存单元格修改，并完成或清空视图名称和新行标题。";
             return false;
@@ -292,10 +305,15 @@ function renderTable(api, file, table, state = {}) {
         if (!ready()) throw Error(error.textContent || "请稍后重试。");
         dialog.inert = true;
         try {
+            const scroller = gallery ? cards : $("tableScroll");
+            const top = scroller.scrollTop, left = scroller.scrollLeft;
             await api(operation, {...identity, ...payload});
             try {
                 await reload(active, viewState(flat));
+                scroller.scrollTop = top;
+                scroller.scrollLeft = left;
             } catch (reason) {
+                stale = true;
                 $("tableFilterOpen").disabled = true;
                 $("tableOptionsOpen").disabled = true;
                 error.textContent = label + "已保存，请重新打开视图。" + String(reason);

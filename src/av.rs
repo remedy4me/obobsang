@@ -27,6 +27,13 @@ mod filter_write;
 mod group_write;
 #[path = "av_links.rs"]
 mod links;
+#[path = "av_relation_candidates.rs"]
+mod relation_candidates;
+pub use relation_candidates::{RelationCandidates, RelationItem};
+#[path = "av_relation_cells.rs"]
+mod relation_cells;
+#[path = "av_relations.rs"]
+mod relations;
 use crate::{Error, Result, Store, blocks};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -643,7 +650,7 @@ impl Store {
                 ordered.push(field);
             }
         }
-        let links = self.view_links(workspace, &doc, &ordered)?;
+        let links = self.view_links(workspace, id, &doc, &ordered)?;
         for field in &ordered {
             let key = &field["key"];
             columns.push(Column::from_key(key));
@@ -688,6 +695,7 @@ impl Store {
                                 && ((cell["type"] == key["type"] && is_editable(cell))
                                     || primary.is_some_and(|key| cells.contains_key(&(key, row)))
                                         && (date.is_some()
+                                            || links.editable.contains(text(&key["id"]))
                                             || choices::editable(key, cell, catalogs[i].as_ref()))),
                             date,
                         }
