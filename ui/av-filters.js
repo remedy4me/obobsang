@@ -1,3 +1,5 @@
+import {dateEditor, dateSupported, describeDate} from "./av-filter-date.js";
+
 // The native filter tree is persisted per view. The keyword box in table.js
 // only narrows its result locally, and is never included in this payload.
 const empty = ["Is empty", "Is not empty"];
@@ -5,6 +7,7 @@ const text = ["Contains", "Does not contains", "=", "!=", "Starts with", "Ends w
 const operators = new Map([
     ...["block", "text", "url", "email", "phone"].map(type => [type, text]),
     ["number", ["=", "!=", ">", ">=", "<", "<=", ...empty]],
+    ["date", ["=", ">", ">=", "<", "<=", "Is between", ...empty]],
     ["select", ["=", "!=", ...empty]],
     ["mSelect", ["Contains", "Does not contains", ...empty]],
     ["checkbox", ["=", "!=", "Is true", "Is false"]]
@@ -12,11 +15,13 @@ const operators = new Map([
 const labels = {
     Contains:"包含", "Does not contains":"不包含", "=":"等于", "!=":"不等于",
     "Starts with":"开头是", "Ends with":"结尾是", "Is empty":"为空", "Is not empty":"不为空",
-    "Is true":"已勾选", "Is false":"未勾选"
+    "Is true":"已勾选", "Is false":"未勾选", "Is between":"介于"
 };
 const isChoice = kind => kind === "select" || kind === "mSelect";
 function available(kind, saved) {
     const ops = operators.get(kind);
+    // SiYuan accepts != through its API but omits it from the date picker.
+    if (kind === "date" && saved === "!=") return [...ops, saved];
     // Some older views use the other selection type's operator. Keep an
     // existing condition editable without offering it on newly added rows.
     if (isChoice(kind) && !ops.includes(saved) &&
@@ -30,10 +35,12 @@ const validText = value => typeof value === "string" && !!value.trim() && !/[\r\
     && new TextEncoder().encode(value).length <= 4096;
 
 function supported(rule, field) {
-    if (!field || !only(rule, ["column","operator","value","valueSource"]) ||
+    if (!field ||
         ![undefined, "", "stored"].includes(rule.valueSource) ||
         !available(field.kind,rule.operator).includes(rule.operator)) return false;
     const {kind, options = []} = field;
+    if (kind === "date") return dateSupported(rule,only);
+    if (!only(rule, ["column","operator","value","valueSource"])) return false;
     const {value, operator} = rule;
     const key = isChoice(kind) ? "mSelect" : kind;
     if (!only(value, ["type", key]) || value.type !== kind) return false;
@@ -202,17 +209,20 @@ function edit(fields, config, save) {
         field.setAttribute("aria-label","筛选字段");
         op.setAttribute("aria-label","比较方式");
         for (const item of choices) field.append(new Option(item.name || item.kind,item.id));
-        let collect, previous;
+        let collect, previous, date;
         function choose(initial) {
             const {kind} = fields.get(field.value);
             op.replaceChildren(...available(kind,initial?.operator).map(key => new Option(labels[key] || key,key)));
             if (initial) op.value = initial.operator;
             previous = op.value;
-            collect = valueEditor(value,fields.get(field.value),op.value,initial?.value);
+            date = kind === "date" ? dateEditor(value,initial) : null;
+            if (date) date.update(op.value);
+            else collect = valueEditor(value,fields.get(field.value),op.value,initial?.value);
         }
         field.onchange = () => choose();
         op.onchange = () => {
-            if (unary(previous) || unary(op.value)) collect = valueEditor(value,fields.get(field.value),op.value);
+            if (date) date.update(op.value);
+            else if (unary(previous) || unary(op.value)) collect = valueEditor(value,fields.get(field.value),op.value);
             previous = op.value;
         };
         remove.onclick = () => { rules.delete(row); row.remove(); update(); };
@@ -221,7 +231,8 @@ function edit(fields, config, save) {
         row.append(field,op,value,remove);
         list.append(row);
         rules.set(row, () => {
-            const leaf = {column:field.value,operator:op.value,value:{type:fields.get(field.value).kind,...collect()}};
+            const input = date ? date.read() : {value:{type:fields.get(field.value).kind,...collect()}};
+            const leaf = {column:field.value,operator:op.value,...input};
             if (rule?.valueSource !== undefined && field.value === rule.column) leaf.valueSource = rule.valueSource;
             return leaf;
         });
@@ -265,9 +276,11 @@ function brief(text) {
     return s.length <= 160 ? s : s.slice(0,160).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
-function describe({operator, value}) {
+function describe(rule) {
+    const {operator, value} = rule;
     const op = Object.hasOwn(labels, operator) ? labels[operator] : brief(operator);
     const unset = (op ? op + " " : "") + "（未设置，匹配全部行）";
+    if (value?.type === "date" || rule.relativeDate) return describeDate(rule,op,unset);
     if (!value) return unset;
     if (empty.includes(operator)) return op;
     if (value.type === "checkbox") {

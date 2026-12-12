@@ -1,6 +1,9 @@
 //! Evaluate stored SiYuan filters against the primary key rows. Compile
 //! each operand once, then visit its sparse column, including hidden fields.
 //! Every branch is validated even when its parent already has a result.
+#[path = "av_filter_date.rs"]
+mod dates;
+
 use crate::{Error, Result};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -17,6 +20,10 @@ pub(super) fn valid_operator(kind: &str, op: &str) -> bool {
         "block" | "text" | "url" | "email" | "phone" => matches!(
             op,
             "=" | "!=" | "Contains" | NOT_CONTAINS | "Starts with" | "Ends with" | EMPTY | FILLED
+        ),
+        "date" => matches!(
+            op,
+            "=" | "!=" | ">" | ">=" | "<" | "<=" | "Is between" | EMPTY | FILLED
         ),
         "number" => matches!(op, "=" | "!=" | ">" | ">=" | "<" | "<=" | EMPTY | FILLED),
         "select" | "mSelect" => {
@@ -101,6 +108,7 @@ enum Test<'a> {
     Equal(regex::Regex),
     Text(String),
     Number(f64),
+    Date(dates::Predicate),
     Choices(HashSet<&'a str>),
     Checked(bool),
 }
@@ -193,6 +201,9 @@ fn matches_cell(
     budget: &mut usize,
 ) -> Result<bool> {
     let value = payload(cell, kind)?;
+    if let Test::Date(rule) = test {
+        return rule.matches(op, value);
+    }
     let mut hit = false;
     let empty = match kind {
         "number" => {
@@ -255,6 +266,7 @@ fn matches_cell(
 }
 
 struct Filter<'a> {
+    today: chrono::NaiveDate,
     fields: HashMap<&'a str, &'a Value>,
     rows: HashMap<&'a str, usize>,
     nodes: usize,
@@ -293,17 +305,18 @@ impl Filter<'_> {
         let op = string(node, "operator")?;
         if !matches!(string(node, "valueSource")?, "" | "stored")
             || !string(node, "quantifier")?.is_empty()
-            || !node["relativeDate"].is_null()
-            || !node["relativeDate2"].is_null()
-            || !string(node, "dateEndpoint")?.is_empty()
         {
             return Err(UNSUPPORTED);
         }
+        let date_options = !node["relativeDate"].is_null()
+            || !node["relativeDate2"].is_null()
+            || !string(node, "dateEndpoint")?.is_empty();
         if !logic.is_empty() || !children.is_empty() {
             if depth > 3 {
                 return Err(COMPLEX);
             }
             if !matches!(logic, "" | "and" | "or")
+                || date_options
                 || !column.is_empty()
                 || !op.is_empty()
                 || !node["value"].is_null()
@@ -320,7 +333,17 @@ impl Filter<'_> {
             .get(column)
             .ok_or(Error::Invalid("筛选字段不存在"))?;
         let kind = id(&field["key"]["type"])?;
-        let test = predicate(kind, op, &node["value"])?;
+        let test = if kind == "date" {
+            if !valid_operator(kind, op) {
+                return Err(UNSUPPORTED);
+            }
+            Test::Date(dates::Predicate::compile(node, op, self.today)?)
+        } else {
+            if date_options {
+                return Err(UNSUPPORTED);
+            }
+            predicate(kind, op, &node["value"])?
+        };
         let default = matches_cell(&test, kind, op, &Value::Null, &mut self.bytes)?;
         let mut mask = vec![default; self.rows.len()];
         let cells = list(&field["values"])?;
@@ -371,6 +394,7 @@ pub(super) fn evaluate(doc: &Value, view: &Value) -> Result<HashSet<String>> {
         }
     }
     let mut filter = Filter {
+        today: chrono::Local::now().date_naive(),
         fields,
         rows,
         nodes: 256,

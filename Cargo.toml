@@ -12,6 +12,7 @@ default = ["desktop"]
 desktop = ["dep:dirs","dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
 html5ever = "0.40"
 web_atoms = "0.3"
 url = "2.5"

@@ -1,4 +1,5 @@
 import {choiceEditor} from "./av-choices.js";
+import {dateEditor} from "./av-date.js";
 import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
 import {filterControls} from "./av-filters.js";
@@ -127,6 +128,17 @@ function renderTable(api, file, table, state = {}) {
                 return;
             }
             const column = table.columns[index];
+            if (column.kind === "date" && cell.date) {
+                const editor = dateEditor(column,cell,(next,label,changed) => {
+                    if (changed) changes.set(editor,{row:row.id,column:column.id,text:JSON.stringify(next)});
+                    else changes.delete(editor);
+                    values[index] = label;
+                    cell.draftStart = next.start;
+                    $("tableSave").disabled = !changes.size;
+                });
+                td.append(editor);
+                return;
+            }
             if (column.kind === "select" || column.kind === "mSelect") {
                 const selected = cell.selected ?? [];
                 const choice = choiceEditor(column, {...cell, selected}, names => {
@@ -162,10 +174,17 @@ function renderTable(api, file, table, state = {}) {
         const matches = row => !term || row.values.some(v => v.toLocaleLowerCase().includes(term));
         let compare;
         if (sort !== -1) {
+            const date = table.columns[sort].kind === "date";
+            const start = cell => cell.draftStart === undefined ? cell.date?.start : cell.draftStart;
             const numeric = ["number", "rollup"].includes(table.columns[sort].kind);
             compare = (a,b) => {
                 const left = a.values[sort], right = b.values[sort];
                 if (!left || !right) return Number(!left) - Number(!right);
+                if (date) {
+                    const x = start(a.row.cells[sort]), y = start(b.row.cells[sort]);
+                    if (x == null || y == null) return Number(x == null) - Number(y == null);
+                    return direction * (x - y);
+                }
                 if (numeric && Number.isFinite(+left) && Number.isFinite(+right)) return direction * (+left - +right);
                 return direction * collator.compare(left, right);
             };

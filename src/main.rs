@@ -1011,6 +1011,9 @@ fn main() {
                     window
                         .eval(format!("window.testGuide={};", json!(path)))
                         .unwrap();
+                    if std::env::var_os("OBOBSANG_TEST_DATE").is_some() {
+                        window.eval("window.testDate=true").unwrap();
+                    }
                 }
                 if std::env::var_os("OBOBSANG_TEST_OCR").is_some() {
                     use base64::Engine;
@@ -1040,6 +1043,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_filter_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_date_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

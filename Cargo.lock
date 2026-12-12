@@ -2391,6 +2391,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.23.1",
+ "chrono",
  "dirs",
  "encoding_rs",
  "html5ever",

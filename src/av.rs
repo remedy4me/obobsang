@@ -10,6 +10,9 @@ mod groups;
 pub use groups::{Group, Grouping};
 #[path = "av_choices.rs"]
 mod choices;
+#[path = "av_date.rs"]
+mod date;
+pub use date::DateCell;
 #[path = "av_filter.rs"]
 mod filter;
 use filter::has_filters;
@@ -26,14 +29,29 @@ type Labels = HashMap<(String, String), String>;
 
 #[derive(Serialize, Debug)]
 pub struct Column {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date_format: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
     pub id: String,
     pub name: String,
     pub kind: String,
 }
+impl Column {
+    fn from_key(key: &Value) -> Self {
+        Self {
+            id: text(&key["id"]).into(),
+            name: text(&key["name"]).into(),
+            kind: text(&key["type"]).into(),
+            options: choices::options(key),
+            date_format: key["dateFormat"].as_str().map(str::to_owned),
+        }
+    }
+}
 #[derive(Serialize, Debug)]
 pub struct Cell {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub date: Option<Box<DateCell>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub selected: Vec<String>,
     pub text: String,
@@ -120,6 +138,7 @@ fn is_editable(cell: &Value) -> bool {
 fn cell_text(key: &Value, value: &Value, labels: &Labels) -> String {
     let kind = text(&key["type"]);
     match kind {
+        "date" => date::display(key, value),
         "relation" => array(&value["relation"]["blockIDs"])
             .iter()
             .map(|id| {
@@ -230,14 +249,30 @@ fn sort_cards(rows: &mut [Row], columns: &[Column], sorts: &[Value]) {
                 "ASC" => false,
                 _ => return None,
             };
-            Some((index, descending))
+            Some((index, descending, rule["dateEndpoint"] == "end"))
         })
         .collect();
     if rules.is_empty() {
         return;
     }
     rows.sort_by(|a, b| {
-        for &(index, desc) in &rules {
+        for &(index, desc, end) in &rules {
+            if columns[index].kind == "date" {
+                let timestamp = |row: &Row| {
+                    let d = row.cells[index].date.as_ref()?;
+                    if end { d.end.or(d.start) } else { d.start }
+                };
+                let cmp = match (timestamp(a), timestamp(b)) {
+                    (Some(x), Some(y)) => x.cmp(&y),
+                    (Some(_), None) => return std::cmp::Ordering::Less,
+                    (None, Some(_)) => return std::cmp::Ordering::Greater,
+                    (None, None) => continue,
+                };
+                if !cmp.is_eq() {
+                    return if desc { cmp.reverse() } else { cmp };
+                }
+                continue;
+            }
             let left = &a.cells[index].text;
             let right = &b.cells[index].text;
             let empty = left.is_empty().cmp(&right.is_empty());
@@ -246,7 +281,7 @@ fn sort_cards(rows: &mut [Row], columns: &[Column], sorts: &[Value]) {
             }
             let cmp = if matches!(
                 columns[index].kind.as_str(),
-                "number" | "rollup" | "date" | "created" | "updated"
+                "number" | "rollup" | "created" | "updated"
             ) {
                 match (left.parse::<f64>(), right.parse::<f64>()) {
                     (Ok(x), Ok(y)) => x.total_cmp(&y),
@@ -642,12 +677,7 @@ impl Store {
         }
         for field in &ordered {
             let key = &field["key"];
-            columns.push(Column {
-                options: choices::options(key),
-                id: text(&key["id"]).into(),
-                kind: text(&key["type"]).into(),
-                name: text(&key["name"]).into(),
-            });
+            columns.push(Column::from_key(key));
         }
         let primary = fields
             .iter()
@@ -680,13 +710,20 @@ impl Store {
                         } else {
                             cell_text(key, cell, &labels)
                         };
+                        let date = if key["type"] == "date" {
+                            date::read(key, cell).map(Box::new)
+                        } else {
+                            None
+                        };
                         Cell {
                             text: value,
                             selected: choices::selected(cell),
                             editable: !gallery
                                 && ((cell["type"] == key["type"] && is_editable(cell))
                                     || primary.is_some_and(|key| cells.contains_key(&(key, row)))
-                                        && choices::editable(key, cell, catalogs[i].as_ref())),
+                                        && (date.is_some()
+                                            || choices::editable(key, cell, catalogs[i].as_ref()))),
+                            date,
                         }
                     })
                     .collect();
@@ -827,7 +864,9 @@ impl Store {
             if edit.text.contains('\0') || edit.text.len() > 1024 * 1024 {
                 return Err(invalid());
             }
-            if choices::apply(&self.0, &mut doc, &edit, now)? {
+            if choices::apply(&self.0, &mut doc, &edit, now)?
+                || date::apply(&self.0, &mut doc, &edit, now)?
+            {
                 continue;
             }
             let field = doc["keyValues"]

@@ -38,3 +38,8 @@
     .av-filter-input{grid-column:1/-1}
     .av-filter-input:empty{display:none}
 }
+.av-filter-input:has(.av-filter-endpoint){display:grid;gap:6px;grid-template-columns:minmax(0,1fr)}
+.av-filter-relative-start,.av-filter-relative-end{display:flex;gap:4px}
+.av-filter-relative-start>*,.av-filter-relative-end>*{min-width:0;flex:1 1 0}
+#avFilterDialog .av-filter-count{padding-inline:3px;max-width:68px}
+.av-filter-input small.av-filter-date-to{margin:0;text-align:center;color:var(--muted)}
