@@ -1,0 +1,15 @@
+#insertAvDialog{width:min(500px,94vw);max-height:90vh;padding:20px 24px}
+#insertAvDialog form,#insertAvDialog section:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#insertAvDialog h3,#insertAvDialog p{margin:0}
+#insertAvDialog label:not([hidden]){display:grid;gap:6px;font-size:13px;color:var(--muted)}
+#insertAvDialog :is(input,select){min-width:0;width:100%;font:inherit;font-size:15px;padding:9px;border-radius:7px;border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+#insertAvCreate>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#insertAvDialog p{font-size:13px;color:var(--muted);line-height:1.6}
+#insertAvDialog section{padding-block:16px;border-block:1px solid var(--line)}
+#insertAvError{overflow-wrap:anywhere;color:#b04530}
+#insertAvError:empty{display:none}
+#insertAvCancel{margin-left:auto}
+#insertAvSubmit{padding-inline:18px;color:var(--paper);background:var(--accent)}
+#insertAvSubmit:disabled{opacity:.55}
+#tableRenameDatabase{color:var(--accent);font-size:13px;white-space:nowrap}
+#reader button[data-av-file],#tableName{overflow-wrap:anywhere;white-space:normal}

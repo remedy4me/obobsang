@@ -1,3 +1,4 @@
+import {renameDatabase} from "./av-create.js";
 import {drawVisual, visualControls} from "./av-visual.js";
 import {choiceEditor} from "./av-choices.js";
 import {dateEditor} from "./av-date.js";
@@ -256,6 +257,9 @@ function renderTable(api, file, table, state = {}) {
         return th;
     }));
     $("tableName").textContent = table.name || "未命名数据库";
+    for (const button of $("reader").querySelectorAll("button[data-av-file]")) {
+        if (button.dataset.avFile===String(file.id)) button.textContent = (table.name||"打开数据库")+" ↗";
+    }
     $("tableFilter").placeholder = "临时筛选关键词";
     $("tableFilter").value = state.filter ?? "";
     $("tableFilter").oninput = draw;
@@ -369,6 +373,9 @@ function renderTable(api, file, table, state = {}) {
         }
     }
     filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"));
+    $("tableRenameDatabase").onclick=()=>{
+        if (ready()) renameDatabase(table.name,name=>saveSettings("rename_database",{name},"数据库名称"));
+    };
     formulaControls(table, ready,
         edit => api("preview_table_formula",{...identity,view:active,edit}),
         edit => saveSettings("set_table_formula",{view:active,edit},"公式"));

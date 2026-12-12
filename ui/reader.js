@@ -123,7 +123,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
         outline.hidden = true;
         container.hidden = true;
     }
-    function render(doc, resources, toggle, titleNodes, headingNumbers = {}) {
+    function render(doc, resources, toggle, titleNodes, headingNumbers = {}, databases = {}) {
         reset();
         renderTitle(title,titleNodes,node => mark(node,jump));
         const session = generation;
@@ -223,7 +223,9 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
             if (["NodeImage","NodeAudio","NodeVideo"].includes(kind)) return media(node);
             if (kind === "NodeAttributeView") {
                 const btn = document.createElement("button");
-                btn.textContent = "打开数据库 ↗";
+                const database = databases[node.AttributeViewID];
+                if (database?.file) btn.dataset.avFile = String(database.file);
+                btn.textContent = database?.name ? database.name+" ↗" : "打开数据库 ↗";
                 if (node.ID) btn.dataset.block = node.ID;
                 btn.dataset.av = node.AttributeViewID || "";
                 btn.onclick = () => view(node.AttributeViewID, node.ID);

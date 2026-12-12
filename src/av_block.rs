@@ -21,7 +21,7 @@ pub struct DatabaseView {
     pub explicit: bool,
 }
 
-fn safe_key(id: &str) -> bool {
+pub(super) fn safe_key(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -62,7 +62,19 @@ fn target<'a>(root: &'a mut Value, block: &str) -> Result<&'a mut Value> {
     found.ok_or(INVALID)
 }
 
-fn resolve(file: i64, doc: &Value, node: &Value, requested: Option<&str>) -> Result<DatabaseView> {
+pub(super) fn openable(view: &Value) -> bool {
+    gallery_layout(view)
+        || table_layout(view)
+        || super::board_layout(view) && view["group"]["field"].is_string()
+        || super::calendar_layout(view) && view["calendar"]["settings"].is_object()
+}
+
+pub(super) fn resolve(
+    file: i64,
+    doc: &Value,
+    node: &Value,
+    requested: Option<&str>,
+) -> Result<DatabaseView> {
     let layouts = array(&doc["views"]);
     let mut ids = HashSet::new();
     for view in layouts {
@@ -86,11 +98,7 @@ fn resolve(file: i64, doc: &Value, node: &Value, requested: Option<&str>) -> Res
         view.unwrap_or(first)
     };
     let gallery = gallery_layout(view);
-    if !gallery
-        && !table_layout(view)
-        && !(super::board_layout(view) && view["group"]["field"].is_string()
-            || super::calendar_layout(view) && view["calendar"]["settings"].is_object())
-    {
+    if !openable(view) {
         return Err(Error::Invalid(
             "此数据库块的视图布局暂不支持，请从资源列表打开其他视图",
         ));
@@ -127,8 +135,7 @@ fn resolve(file: i64, doc: &Value, node: &Value, requested: Option<&str>) -> Res
 }
 
 impl Store {
-    fn block_database(&self, id: i64, node: &Value) -> Result<(i64, i64, Value)> {
-        let key = text(&node["AttributeViewID"]);
+    pub(super) fn block_file(&self, id: i64, key: &str) -> Result<i64> {
         if !safe_key(key) {
             return Err(INVALID);
         }
@@ -144,6 +151,11 @@ impl Store {
         if files.next()?.is_some() {
             return Err(INVALID);
         }
+        Ok(file)
+    }
+    fn block_database(&self, id: i64, node: &Value) -> Result<(i64, i64, Value)> {
+        let key = text(&node["AttributeViewID"]);
+        let file = self.block_file(id, key)?;
         let (_, revision, doc) = self.av(file)?;
         if doc["id"] != key {
             return Err(INVALID);

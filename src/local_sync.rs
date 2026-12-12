@@ -443,6 +443,8 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
             if local
                 && bytes.is_empty()
                 && (name == "storage/av/relations.msgpack"
+                    || name.ends_with(".json")
+                        && (name.starts_with("storage/av/") || name.contains("/storage/av/"))
                     || name.split_once('/').is_some_and(|(_, rest)| {
                         matches!(rest, ".siyuan/conf.json" | ".siyuan/boxDoc.json")
                     }))

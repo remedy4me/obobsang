@@ -95,6 +95,25 @@ enum Action {
         id: i64,
         revision: i64,
     },
+    DatabaseSlotCount {
+        id: i64,
+        revision: i64,
+    },
+    DatabaseCatalog {
+        id: i64,
+        revision: i64,
+    },
+    InsertDatabase {
+        id: i64,
+        revision: i64,
+        index: usize,
+        source: obobsang::av::DatabaseSource,
+    },
+    RenameDatabase {
+        id: i64,
+        revision: i64,
+        name: String,
+    },
     DatabaseView {
         id: i64,
         revision: i64,
@@ -1034,6 +1053,19 @@ fn run(
             note,
         } => json!(store.render_template_for(book, resource, note)?),
         Action::DynamicAnchors { id, revision } => json!(store.dynamic_anchors(id, revision)?),
+        Action::DatabaseSlotCount { id, revision } => {
+            json!(store.database_slot_count(id, revision)?)
+        }
+        Action::DatabaseCatalog { id, revision } => json!(store.database_catalog(id, revision)?),
+        Action::InsertDatabase {
+            id,
+            revision,
+            index,
+            source,
+        } => json!(store.insert_database(id, revision, index, source)?),
+        Action::RenameDatabase { id, revision, name } => {
+            json!(store.rename_database(id, revision, &name)?)
+        }
         Action::DatabaseView {
             id,
             revision,
@@ -1142,6 +1174,7 @@ fn run(
             let doc = store.display_document(id, revision)?;
             let numbers = obobsang::api::heading_numbers(&doc).unwrap_or_else(|_| json!({}));
             let mut view = json!({});
+            view["databases"] = store.database_labels(id, &doc);
             view["doc"] = doc;
             view["numbers"] = numbers;
             view
@@ -1790,6 +1823,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_fields_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_create_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_formula_desktop.js"))

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>obobsang</title><link rel="stylesheet" href="live-editor.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="av-visual.css"><link rel="stylesheet" href="av-groups.css"><link rel="stylesheet" href="av-filters.css"><link rel="stylesheet" href="av-choices.css"><link rel="stylesheet" href="av-options.css"><link rel="stylesheet" href="av-relations.css"><link rel="stylesheet" href="av-rollups.css"><link rel="stylesheet" href="av-fields.css"><link rel="stylesheet" href="av-formula.css"><link rel="stylesheet" href="av-date.css"><link rel="stylesheet" href="av-cover.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
+<title>obobsang</title><link rel="stylesheet" href="live-editor.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="av-visual.css"><link rel="stylesheet" href="av-groups.css"><link rel="stylesheet" href="av-filters.css"><link rel="stylesheet" href="av-choices.css"><link rel="stylesheet" href="av-options.css"><link rel="stylesheet" href="av-relations.css"><link rel="stylesheet" href="av-rollups.css"><link rel="stylesheet" href="av-fields.css"><link rel="stylesheet" href="av-formula.css"><link rel="stylesheet" href="av-create.css"><link rel="stylesheet" href="av-date.css"><link rel="stylesheet" href="av-cover.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
 <link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="launch.css"><link rel="stylesheet" href="references.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><link rel="stylesheet" href="ocr.css"><link rel="stylesheet" href="rich.css"><link rel="stylesheet" href="title-edit.css"><link rel="stylesheet" href="table-edit.css"><link rel="stylesheet" href="math.css"><link rel="stylesheet" href="inline-edit.css"><link rel="stylesheet" href="multiblock.css"><link rel="stylesheet" href="tag-manager.css">
 <link rel="stylesheet" href="editor-command.css">
 <link rel="stylesheet" href="pdf.css">
@@ -30,7 +30,7 @@
 <section hidden id="editor">
 <div id="richTitle" hidden></div>
 <input id="title" aria-label="笔记标题" placeholder="无标题" maxlength="1000">
-<div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button hidden id="liveOpen" title="也可双击正文中的段落或标题">直接编辑</button><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="attach">附件</button><button id="editTitle" hidden>标题格式</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
+<div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button hidden id="liveOpen" title="也可双击正文中的段落或标题">直接编辑</button><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="insertDatabase" aria-haspopup="dialog" hidden>插入数据库</button><button id="attach">附件</button><button id="editTitle" hidden>标题格式</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
 <div id="liveTools" title="Enter 分段 · Shift+Enter 换行 · 段首退格合并 · Esc 完成" role="toolbar" aria-label="正文编辑" hidden>
 <button data-style="strong" title="加粗 Ctrl / ⌘ + B"><strong>粗体</strong></button>
 <button data-style="em" title="斜体 Ctrl / ⌘ + I"><em>斜体</em></button>
@@ -82,7 +82,7 @@
 <div class="row"><small>切换块或调整结构时会自动保存</small><button id="blockSave">保存并退出</button></div>
 </dialog>
 <dialog id="database">
-<div class="row"><h3 id="tableName"></h3><button id="tableClose">关闭</button></div>
+<div class="row"><h3 id="tableName"></h3><button id="tableRenameDatabase" aria-haspopup="dialog">数据库改名</button><button id="tableClose">关闭</button></div>
 <div class="row" id="tableViewTools">
 <select id="tableView" aria-label="切换数据库视图"></select>
 <button id="tableVisualNew">＋ 看板 / 日历</button><button id="tableVisualSettings" hidden>视图设置</button>

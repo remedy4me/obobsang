@@ -23,6 +23,7 @@ import {openGraph} from "./graph.js";
 import {ocrDialog} from "./ocr.js";
 import {liveEditor} from "./live-editor.js";
 import {reader} from "./reader.js";
+import {insertDatabase} from "./av-create.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
@@ -36,7 +37,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify,restart));
 const bookChanges = new Set(["change_book","change_assets","workspace","import_package","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -236,6 +237,21 @@ const live = liveEditor({
     }
 });
 const openOCR = ocrDialog(api, () => refresh());
+async function openDatabaseBlock(block) {
+    const key = {...identity(), block};
+    const mapping = await api("database_view", key);
+    const remember = note.trash ? null : async (view, version) => {
+        if (note?.id !== key.id || dirty || live.dirty || note.revision !== key.revision) {
+            throw new Error("文档已变化，请重新打开数据库块。");
+        }
+        const revision = await api("set_database_view", {...key, file:mapping.file, file_revision:version, view});
+        note.revision = key.revision = revision;
+        $("status").textContent = "已保存此块的默认视图";
+        queue(() => refresh());
+    };
+    return openTable(api, {id:mapping.file, mapping, remember});
+}
+
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
     const id = await api("resolve", {id:note.id, target:targetId});
     if (!id) return notify("目标块尚未导入或已在回收站");
@@ -247,20 +263,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
     }
     focusBlock(targetId);
 }), (avId,block) => transition(async () => {
-    if (block) {
-        const key = {...identity(), block};
-        const mapping = await api("database_view", key);
-        const remember = note.trash ? null : async (view, version) => {
-            if (note?.id !== key.id || dirty || live.dirty || note.revision !== key.revision) {
-                throw new Error("文档已变化，请重新打开数据库块。");
-            }
-            const revision = await api("set_database_view", {...key, file:mapping.file, file_revision:version, view});
-            note.revision = key.revision = revision;
-            $("status").textContent = "已保存此块的默认视图";
-            queue(() => refresh());
-        };
-        return openTable(api, {id:mapping.file, mapping, remember});
-    }
+    if (block) return openDatabaseBlock(block);
     const resources = await api("resources", {book:note.book});
     const file = resources.find(r => ("/" + r.path).endsWith("/storage/av/" + avId + ".json"));
     if (file) await openTable(api,file);
@@ -348,12 +351,12 @@ async function show(id, snapshot) {
     $("title").hidden = false;
     if (note.structured) {
         try {
-            const [{doc, numbers}, assets] = await Promise.all([api("reader_document", identity()), api("assets", {id})]);
+            const [{doc, numbers, databases}, assets] = await Promise.all([api("reader_document", identity()), api("assets", {id})]);
             const titleNodes = doc.DocumentTitle ? JSON.parse(doc.DocumentTitle.content) : null;
             richTitle = Array.isArray(titleNodes);
             richTable = hasRichTable(doc);
             if (!note.trash) await resolveAnchors(doc,titleNodes);
-            const view = pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes, numbers);
+            const view = pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes, numbers, databases);
             if (!note.trash) live.bind(doc,view);
             $("richTitle").hidden = !richTitle;
             $("title").hidden = richTitle;
@@ -370,6 +373,7 @@ async function show(id, snapshot) {
     $("editTitle").hidden = note.trash || !note.structured || failed;
     $("flatten").hidden = note.trash || !note.structured || failed || richTable || richTitle;
     $("original").hidden = !note.imported;
+    $("insertDatabase").hidden = note.trash || failed || books.find(b=>b.id===note.book)?.workspace==null;
     $("attributes").hidden = $("blocks").hidden = $("attach").hidden = note.trash;
     $("graph").hidden = $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
@@ -1113,6 +1117,15 @@ $("flatten").onclick = () => {
 const openBlocks = blockEditor(api, async id => {
     await show(id);
     await refresh();
+});
+$("insertDatabase").onclick = () => transition(async () => {
+    const key=identity();
+    const result=await insertDatabase(api,key);
+    if (!result) return;
+    await show(key.id);
+    await refresh();
+    focusBlock(result.block);
+    await openDatabaseBlock(result.block);
 });
 $("blocks").onclick = () => transition(() => openBlocks(identity()));
 $("sy").onclick = () => transition(async () => notify("已导出至 " + await api("export_sy", identity())));
