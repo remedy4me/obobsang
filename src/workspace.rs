@@ -77,12 +77,12 @@ pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn config(path: &Path) -> Result<Value> {
+pub(crate) fn config(path: &Path) -> Result<Value> {
     let bytes = read(path, 16 * 1024 * 1024)?;
     serde_json::from_slice(&bytes).map_err(|_| Error::File(format!("无效配置 {}", path.display())))
 }
 
-fn directory(path: &Path) -> Result<bool> {
+pub(crate) fn directory(path: &Path) -> Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_symlink() => Err(Error::Invalid("工作空间内不支持符号链接")),
         Ok(m) => Ok(m.is_dir()),
@@ -310,6 +310,11 @@ impl Store {
             }
         }
         let report = loader.report;
+        crate::local_sync::record_source(&tx, report.workspace, &root)?;
+        tx.execute(
+            "INSERT INTO workspace_origins(workspace, full_import) VALUES(?,?)",
+            params![report.workspace, !single],
+        )?;
         tx.commit()?;
         Ok(report)
     }
@@ -366,7 +371,7 @@ impl Store {
             "SELECT source_path,CAST(source AS BLOB) FROM notes
     WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
-    AND NOT (path GLOB 'storage/riff/v2/writers/*/segments/*.json' AND length(data)=0 AND edited IS NOT NULL)",
+    AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json') AND length(data)=0 AND edited IS NOT NULL)",
         )?;
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {

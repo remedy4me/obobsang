@@ -90,6 +90,7 @@ export async function openCards(api, book, note, onSelect) {
     filter.onchange = due.onchange = browse;
     panel.append(row(node("h3", "块闪卡"), button("关闭", () => panel.close())));
     if (list.writable && note && note.book === book && !note.trash) {
+        if (list.initialize) footer.textContent = "首次制卡时将在本地副本创建思源 v2 闪卡库。";
         const identity = {id:note.id, revision:note.revision};
         const doc = await api("document", identity);
         const picker = node("select");
@@ -121,7 +122,7 @@ export async function openCards(api, book, note, onSelect) {
         picker.onchange = () => { add.disabled = !picker.value; };
         panel.append(row(picker, add));
     } else if (!list.writable) {
-        footer.textContent = "制卡需要导入已在思源启用 v2 闪卡库的完整工作空间。";
+        footer.textContent = "请导入完整工作空间。旧版卡库需先在思源中迁移到 v2。";
     }
     content.className = "cardList";
     panel.append(row(filter, label, preview), summary, content, footer);

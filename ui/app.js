@@ -1,3 +1,5 @@
+import {openAppearance} from "./appearance.js";
+import {openLocalSync} from "./local_sync.js";
 import {openCards} from "./cards.js";
 import {openSearch} from "./search.js";
 import {attributeEditor} from "./attributes.js";
@@ -160,7 +162,7 @@ async function show(id) {
 async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
     const selected = books.find(book => book.id === params.book);
-    $("cards").hidden = $("templates").hidden = !selected?.workspace || trash;
+    $("localSync").hidden = $("cards").hidden = $("templates").hidden = !selected?.workspace || trash;
     $("tools").hidden = !selected || trash;
     $("resources").textContent = selected?.workspace ? "资源与导出" : "导出";
     $("move").disabled = !note || note.book !== params.book;
@@ -676,3 +678,10 @@ $("repository").onclick = () => transition(() => {
 });
 
 $("cards").onclick = () => transition(() => openCards(api,selectedBook(),note,jumpToBlock));
+
+$("appearance").onclick = openAppearance;
+$("localSync").onclick = () => transition(() => openLocalSync(api, selectedBook(), async ids => {
+    changes.postMessage({subtree:true});
+    if (note && ids.includes(note.id) && !dirty) await show(note.id);
+    await refresh();
+}));

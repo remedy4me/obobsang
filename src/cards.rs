@@ -21,6 +21,7 @@ pub struct CardList {
     pub cards: Vec<Card>,
     pub sets: Vec<ReviewSet>,
     pub writable: bool,
+    pub initialize: bool,
     pub skipped: usize,
 }
 
@@ -120,6 +121,7 @@ struct Revision {
 }
 #[derive(Default)]
 struct Journal {
+    initialize: bool,
     active: bool,
     diverged: bool,
     entries: BTreeMap<(String, String), BTreeMap<String, Revision>>,
@@ -201,14 +203,15 @@ impl Journal {
         (!head.deleted && heads.next().is_none()).then_some(&head.payload)
     }
     fn writable(&self) -> bool {
-        self.active
-            && !self.diverged
-            && self
-                .get("cardSchema", SCHEMA)
-                .is_some_and(|s| s["builtinType"] == "block-flashcard")
-            && self
-                .get("cardTemplate", TEMPLATE)
-                .is_some_and(|t| t["enabled"] == true)
+        self.initialize
+            || self.active
+                && !self.diverged
+                && self
+                    .get("cardSchema", SCHEMA)
+                    .is_some_and(|s| s["builtinType"] == "block-flashcard")
+                && self
+                    .get("cardTemplate", TEMPLATE)
+                    .is_some_and(|t| t["enabled"] == true)
     }
 }
 
@@ -226,7 +229,7 @@ fn quick_segment(block: &str, at: i64) -> (String, String, Vec<u8>) {
             "entityType":kind,"entityID":entity,"revisionID":revision(kind,entity),"updatedAt":at,"deleted":false,"payload":payload
         }})
     };
-    let mut changes = json!([
+    let changes = json!([
         change(
             "cardSourceRef",
             &reference,
@@ -248,21 +251,113 @@ fn quick_segment(block: &str, at: i64) -> (String, String, Vec<u8>) {
             json!({"cardID":id,"state":"new","due":at,"stability":0,"difficulty":0,"elapsedDays":0,"scheduledDays":0,"reps":0,"lapses":0,"suspended":false,"stateRevisionID":revision("reviewState",&id)})
         )
     ]);
-    changes.sort_all_objects();
+    let (path, bytes) = seal(vec![(operation, changes)], at);
+    (id, path, bytes)
+}
+
+fn seal(operations: Vec<(String, Value)>, at: i64) -> (String, Vec<u8>) {
     let writer = Uuid::new_v4().to_string();
     let segment = Uuid::new_v4().to_string();
-    let mut batch = json!({"formatVersion":2,"batchID":Uuid::new_v4().to_string(),"operationID":operation,
-        "operationDigest":digest(&changes.to_string()),"deviceID":"obobsang","writerID":writer,
-        "sequence":1,"recordedAt":at,"changes":changes,"checksum":""});
-    batch.sort_all_objects();
-    batch["checksum"] = json!(digest(&batch.to_string()));
-    let mut data = json!({"formatVersion":2,"segmentID":segment,"writerID":writer,"startSequence":1,"endSequence":1,"sealed":true,"batches":[batch],"checksum":""});
+    let mut batches = Vec::with_capacity(operations.len());
+    for (operation, mut changes) in operations {
+        changes.sort_all_objects();
+        let mut batch = json!({"formatVersion":2,"batchID":Uuid::new_v4().to_string(),"operationID":operation,
+            "operationDigest":digest(&changes.to_string()),"deviceID":"obobsang","writerID":writer,
+            "sequence":batches.len()+1,"recordedAt":at,"changes":changes,"checksum":""});
+        batch.sort_all_objects();
+        batch["checksum"] = json!(digest(&batch.to_string()));
+        batches.push(batch);
+    }
+    let end = batches.len();
+    let mut data = json!({"formatVersion":2,"segmentID":segment,"writerID":writer,"startSequence":1,"endSequence":end,"sealed":true,"batches":batches,"checksum":""});
     data.sort_all_objects();
     data["checksum"] = json!(digest(&data.to_string()));
     let path = format!(
-        "storage/riff/v2/writers/{writer}/segments/00000000000000000001-00000000000000000001-{segment}.json"
+        "storage/riff/v2/writers/{writer}/segments/00000000000000000001-{end:020}-{segment}.json"
     );
-    (id, path, format!("{data}\n").into_bytes())
+    (path, format!("{data}\n").into_bytes())
+}
+
+fn canonical_digest(mut value: Value) -> String {
+    value.sort_all_objects();
+    digest(&value.to_string())
+}
+
+// kernel/flashcard/migration.go and migration_lifecycle.go. Reproduce only
+// the empty-input plan with the stock 3.9.0 preset, never migrate legacy files.
+fn bootstrap(at: i64) -> Result<(String, Vec<u8>)> {
+    let deck = "20230218211946-2kw8jgx";
+    let set = stable_id(&["legacy-review-set", deck]);
+    let preset_id = stable_id(&["builtin", "legacy-default-preset"]);
+    let preset = json!({
+        "id":preset_id,"name":"Default","schedulerVersion":"go-fsrs-v3.3.1-fsrs6",
+        "requestRetention":0.9,"maximumInterval":36500,"newLimit":20,"reviewLimit":200,
+        "buryNewSiblings":true,"buryReviewSiblings":true,"leechThreshold":8,"leechAction":"tag",
+        "weights":[0.40255,1.18385,3.173,15.69105,7.1949,0.5345,1.4604,0.0046,1.54575,
+                   0.1192,1.01925,1.9395,0.11,0.29605,2.2698,0.2315,2.9898,0.51655,0.6621]
+    });
+    let seed = canonical_digest(json!({"legacyFormat":1,"inputFiles":[],"emptyDeckID":deck,
+        "emptyDeckName":"Built-in Deck","preset":preset}));
+    let migration = stable_id(&["legacy-migration-v1", &seed]);
+    let prepare = format!("legacy-migration:{migration}:prepare");
+    let activate = format!("legacy-migration:{migration}:activate");
+    let entity = |kind: &str, id: &str, payload: Value| {
+        json!({"kind":"entityRevision","revision":{
+            "entityID":id,"entityType":kind,"updatedAt":0,"deleted":false,"payload":payload,
+            "revisionID":stable_id(&["entity-revision",&prepare,kind,id])
+        }})
+    };
+    let mut changes = vec![
+        entity(
+            "cardSchema",
+            SCHEMA,
+            json!({"id":SCHEMA,"createdAt":0,"updatedAt":0,
+            "name":"Block Flashcard","builtinType":"block-flashcard","templateIDs":[TEMPLATE],
+            "fields":[{"id":FIELD,"name":"Content","type":"block","required":true,"sort":0}]}),
+        ),
+        entity(
+            "cardTemplate",
+            TEMPLATE,
+            json!({"id":TEMPLATE,"name":"Block Flashcard","schemaID":SCHEMA,
+            "enabled":true,"answerMode":"auto","generationRule":{"mode":"static","variantKey":"legacy-quick"},
+            "frontSpec":{"side":"front","type":"block"},"backSpec":{"side":"back","type":"block"},
+            "contextPolicy":{"type":"block"}}),
+        ),
+        entity(
+            "reviewSet",
+            &set,
+            json!({"id":set,"name":"Built-in Deck","legacyDeckID":deck,
+            "defaultReviewMode":"normal","newLimit":20,"reviewLimit":200}),
+        ),
+        entity("schedulerPreset", &preset_id, preset),
+    ];
+    let record = canonical_digest(json!(changes));
+    // A drift in IDs, defaults or canonical encoding must not produce an
+    // incompatible initial migration with the same operation identity.
+    if record != "9779c0359d054302f6a3a772a7796a45784b2d9bbc626ba5edf6cdb5669c755b" {
+        return Err(Error::Invalid("默认闪卡配置与原版摘要不一致"));
+    }
+    let prepared = stable_id(&["migration-prepared-event", &migration]);
+    let activated = stable_id(&["migration-activated-event", &migration, &record]);
+    let event = |id: &str, kind: &str, payload: Value| {
+        json!({"kind":"event","event":{
+            "eventID":id,"entityID":migration,"eventType":kind,"occurredAt":0,"payload":payload
+        }})
+    };
+    changes.push(event(&prepared,"migrationPrepared",json!({"migrationID":migration,"legacyFormat":1,
+        "inputFiles":[],"recordDigest":record,"entityCount":4,"reviewEventCount":0,"minimumClient":"3.9.0",
+        "migrationAlgorithm":"legacy-quick-v1"})));
+    let activation = event(
+        &activated,
+        "migrationActivated",
+        json!({"migrationID":migration,
+        "preparedEventID":prepared,"inputFiles":null,"recordDigest":record,"formatVersion":2,
+        "minimumClient":"3.9.0","validationMethod":"authority-digest+sqlite-quick-check-v1"}),
+    );
+    Ok(seal(
+        vec![(prepare, json!(changes)), (activate, json!([activation]))],
+        at,
+    ))
 }
 
 fn find_block<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
@@ -298,8 +393,13 @@ fn text(node: &Value, out: &mut String) {
 impl Store {
     fn journal(&self, book: i64) -> Result<Journal> {
         let mut journal = Journal::default();
-        let manifest:Option<Vec<u8>>=self.0.query_row("SELECT data FROM resources JOIN books b USING(workspace) WHERE b.id=? AND path='storage/riff/v2/manifest.json'",[book],|row|row.get(0)).optional()?;
+        let manifest:Option<Vec<u8>>=self.0.query_row("SELECT coalesce(edited,data) FROM resources JOIN books b USING(workspace) WHERE b.id=? AND path='storage/riff/v2/manifest.json'",[book],|row|row.get(0)).optional()?;
         if manifest.is_none() {
+            journal.initialize=self.0.query_row(
+                "SELECT EXISTS(SELECT 1 FROM books b JOIN workspace_origins o USING(workspace)
+                 WHERE b.id=? AND o.full_import=1 AND NOT EXISTS(
+                 SELECT 1 FROM resources r WHERE r.workspace=b.workspace AND r.path GLOB 'storage/riff/*'))",
+                [book], |row|row.get(0))?;
             return Ok(journal);
         }
         if manifest.as_deref() != Some(MANIFEST.as_bytes()) {
@@ -356,8 +456,28 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
+        let append = |path: &str, bytes: &[u8]| -> Result<()> {
+            tx.execute(
+                "INSERT INTO resources(workspace,path,data,edited)
+                        SELECT workspace,?,x'',? FROM books WHERE id=?",
+                params![path, bytes, note.book],
+            )?;
+            Ok(())
+        };
+        if journal.initialize {
+            let (path, bytes) = bootstrap(at)?;
+            let mut check = Journal::default();
+            check.segment(std::str::from_utf8(&bytes).map_err(|_| invalid())?)?;
+            if !check.writable()
+                || tx.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))? != "ok"
+            {
+                return Err(invalid());
+            }
+            append("storage/riff/v2/manifest.json", MANIFEST.as_bytes())?;
+            append(&path, &bytes)?;
+        }
         let (card, path, bytes) = quick_segment(block, at);
-        tx.execute("INSERT INTO resources(workspace,path,data,edited) SELECT workspace,?,x'',? FROM books WHERE id=?",params![path,bytes,note.book])?;
+        append(&path, &bytes)?;
         tx.commit()?;
         Ok(card)
     }
@@ -368,6 +488,7 @@ impl Store {
             cards: vec![],
             sets: vec![],
             writable: journal.writable(),
+            initialize: journal.initialize,
             skipped: 0,
         };
         let mut memberships: BTreeMap<String, Vec<String>> = BTreeMap::new();

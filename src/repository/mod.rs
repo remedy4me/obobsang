@@ -1,5 +1,6 @@
 //! Offline SiYuan DejaVu snapshots. Never update an existing workspace or repository.
 mod codec;
+mod history;
 use crate::{
     Error, Result,
     chunker::{Chunker, MAX_SIZE},
@@ -8,6 +9,7 @@ use crate::{
 use aes_gcm::Aes256Gcm;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use codec::{compress, decompress, hash, key, open, random_id, seal};
+pub use history::{HistoryItem, create_from, list, restore_at};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -212,12 +214,17 @@ fn build(source: &Path, root: &Path, cipher: &Aes256Gcm) -> Result<Index> {
 }
 
 fn restore_latest(root: &Path, output: &Path, cipher: &Aes256Gcm) -> Result<Index> {
-    for sub in ["refs", "objects", "indexes"] {
-        directory(&root.join(sub))?;
-    }
+    directory(&root.join("refs"))?;
     let latest = String::from_utf8(read(&root.join("refs/latest"), 40)?).map_err(|_| invalid())?;
-    valid_id(&latest)?;
-    let packed = read(&root.join("indexes").join(&latest), INDEX_MAX)?;
+    let index = read_index(root, &latest, cipher)?;
+    checkout(root, output, cipher, index)
+}
+
+fn read_index(root: &Path, latest: &str, cipher: &Aes256Gcm) -> Result<Index> {
+    valid_id(latest)?;
+    directory(&root.join("objects"))?;
+    directory(&root.join("indexes"))?;
+    let packed = read(&root.join("indexes").join(latest), INDEX_MAX)?;
     let index: Index =
         serde_json::from_slice(&decompress(&packed, INDEX_MAX)?).map_err(|_| invalid())?;
     if index.id != latest
@@ -236,6 +243,10 @@ fn restore_latest(root: &Path, output: &Path, cipher: &Aes256Gcm) -> Result<Inde
     {
         return Err(invalid());
     }
+    Ok(index)
+}
+
+fn checkout(root: &Path, output: &Path, cipher: &Aes256Gcm, index: Index) -> Result<Index> {
     let mut total = 0u64;
     for id in &index.files {
         let file: Entry =
@@ -284,7 +295,7 @@ fn run(
     source: &Path,
     output: &Path,
     secret: &str,
-    operation: fn(&Path, &Path, &Aes256Gcm) -> Result<Index>,
+    operation: impl FnOnce(&Path, &Path, &Aes256Gcm) -> Result<Index>,
 ) -> Result<Snapshot> {
     directory(source)?;
     let source = source.canonicalize()?;

@@ -6,11 +6,15 @@ license = "AGPL-3.0-or-later"
 default-run = "obobsang"
 
 [features]
+server = ["dep:axum","dep:tokio","dep:subtle"]
 smoke = ["desktop"]
 default = ["desktop"]
 desktop = ["dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
+axum = {version="0.8",optional=true,default-features=false,features=["http1","tokio","json"]}
+tokio = {version="1",optional=true,features=["rt","net","time"]}
+subtle = {version="2",optional=true}
 regex = "1"
 sha2 = "0.11"
 uuid = {version="1",features=["v4","v5"]}

@@ -118,7 +118,7 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 
 选定笔记本后打开「加密仓库」。创建时将当前版本导出为临时明文数据，再按思源 DejaVu 格式写入新的本地仓库。正常退出操作后清理临时目录。独立笔记本只导出该本，导入的工作空间导出同批全部笔记本及支持的资源。回收站、编辑历史和未保存的草稿不在其中。当前 SQLite 库仍是明文。
 
-仅从可信仓库恢复。填写仓库目录及口令，或填写原版导出的 Base64 仓库密钥。使用 AES-256-GCM 保护对象，按原版规则压缩并分块。索引元数据公开且没有整体认证，无法防止回滚。当前仅恢复 refs/latest，生成独立的明文目录，不覆盖已有文件。可使用「工作空间」导入副本，与已导入文档 ID 冲突时请使用独立配置目录。
+仅从可信仓库恢复。填写仓库目录及口令，或填写原版导出的 Base64 仓库密钥。使用 AES-256-GCM 保护对象，按原版规则压缩并分块。索引元数据公开且没有整体认证，无法防止回滚。默认恢复 refs/latest，生成独立的明文目录，不覆盖已有文件。可使用「工作空间」导入副本，与已导入文档 ID 冲突时请使用独立配置目录。
 
 命令行工具从标准输入首行读取口令，不接受在终端直接回显输入。仅在可信设备上操作，用受保护的输入源传入。repo-create 递归读取指定目录的普通文件，空目录不会保留。它不会自动应用原版忽略规则。创建前请停止对源目录的写入。
 
@@ -133,8 +133,36 @@ python3 tests/dejavu.py target/debug/obobsang-cli
 
 ### 闪卡
 
-选择导入的笔记本后，点「闪卡」浏览 V2 内置块卡、到期状态和手动复习集。已启用且能完整解析 V2 日志时可制卡。翻面自测不会写入评分或调整到期时间。尚不支持旧版卡库迁移、全部快照压缩布局及动态复习集。使用下列命令运行原版创建、Rust 制卡、原版评分和 Rust 回读的兼容性测试。
+选择导入的笔记本后，点「闪卡」浏览 V2 内置块卡、到期状态和手动复习集。支持已有可解析 V2 日志的制卡。完整导入且没有旧卡文件时，首次制卡会在本地副本初始化 V2。翻面自测不会写入评分或调整到期时间。尚不支持旧版卡库迁移、全部快照压缩布局及动态复习集。使用下列命令运行原版创建、Rust 制卡、原版评分和 Rust 回读的兼容性测试。
 
 ```sh
 OBOBSANG_CARD_KERNEL=../.siyuan-dev/SiYuan-Kernel OBOBSANG_CARD_APP=../siyuanVIP/app cargo test --locked --no-default-features --test cards -- --include-ignored
 ```
+
+### 只读接口与命令行
+
+```sh
+cargo build --locked --no-default-features --features server --bin obobsang-cli
+printf '{}' | target/debug/obobsang-cli query /path/to/notes.sqlite /api/notebook/lsNotebooks
+target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
+```
+
+serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
+
+- `/api/notebook/lsNotebooks`
+- `/api/block/checkBlockExist`、`/api/block/checkBlocksExist`、`/api/block/getBlockInfo`
+- `/api/block/getBlockKramdown`、`/api/block/getBlockKramdowns`（仅常见块的 md 模式）
+- `/api/attr/getBlockAttrs`
+- `/api/filetree/getPathByID`、`/api/filetree/getHPathByID`、`/api/filetree/getFullHPathByID`
+
+查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。接口为原版的只读子集，部分参数和统计字段尚不支持。
+
+### 本地更新与历史快照
+
+「更新」核对手动指定的原始目录，预览同批笔记本的外部变化。仅应用可确认本地没有修改的已有文档，保留修改历史。新增、删除、移动、资源变化和本地冲突会列出，需另行处理。应用时重新校验，源文件不写回。旧版本导入的副本首次须核对完整原始快照并绑定目录。
+
+加密仓库恢复支持「读取历史」和按 ID 恢复。创建时选择保留历史，会把可验证的旧对象复制到新仓库并去重，需要完整的本地历史和足够磁盘空间。上一份仓库保持不变。命令行用 repo-list 查看索引，可给 repo-restore 追加快照 ID，或给 repo-create 追加旧仓库路径。三条命令都从标准输入首行读取同一口令。历史列表不能代替所有对象的完整性检查。
+
+### 编辑与外观
+
+块编辑可保存后继续编辑，以及撤销和重做已提交的块操作。文本框内保留原生撤销，保存和撤销共享 30 条历史，切换编辑文档或遇到外部版本变化后重置会话栈。「外观」可设置明暗模式、配色、字号、行距和宽度。导入 theme.css 只提取部分十六进制颜色，不运行主题代码。设置保存在本机 WebView，独立于笔记数据库。

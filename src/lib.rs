@@ -1,3 +1,4 @@
+pub mod api;
 pub mod assets;
 pub mod attributes;
 pub mod av;
@@ -8,6 +9,7 @@ mod chunker;
 mod export;
 mod format;
 pub mod graph;
+pub mod local_sync;
 pub mod markdown;
 pub mod md_import;
 pub mod organize;
@@ -90,6 +92,14 @@ fn check(d: &Draft) -> Result<()> {
     Ok(())
 }
 impl Store {
+    /// Open a current database for querying without creating or migrating it.
+    pub fn read_only(path: impl AsRef<Path>) -> Result<Self> {
+        let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+        backup::verify(&db)?;
+        Ok(Self(db))
+    }
+
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
@@ -128,6 +138,12 @@ impl Store {
                 PRAGMA user_version=6;",
             )?;
         }
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS workspace_origins(
+            workspace INTEGER PRIMARY KEY REFERENCES workspaces(id),
+            full_import INTEGER NOT NULL);
+            UPDATE books SET source_path=strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7))
+            WHERE workspace IS NULL AND source_path IS NULL;")?;
+        local_sync::init(&tx)?;
         tx.commit()?;
         Ok(Self(db))
     }
@@ -151,7 +167,7 @@ impl Store {
         }
         if self
             .0
-            .execute("INSERT OR IGNORE INTO books(name) VALUES(?)", [name])?
+            .execute("INSERT OR IGNORE INTO books(name,source_path) VALUES(?,strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7)))", [name])?
             == 0
         {
             return Err(Error::Invalid("笔记本名称已存在"));

@@ -1,32 +1,87 @@
+#[cfg(feature = "server")]
+mod server;
+use obobsang::Store;
 use obobsang::{backup, repository};
+use serde::Serialize;
 use std::io::{self, BufRead, IsTerminal, Read};
 use std::{env, path::Path, process::ExitCode};
 use zeroize::Zeroizing;
 
+fn secret() -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        return Err("请通过标准输入管道传入口令或令牌，避免在终端回显".into());
+    }
+    let mut secret = Zeroizing::new(String::new());
+    if stdin.lock().take(8193).read_line(&mut secret)? > 8192 {
+        return Err("输入过长".into());
+    }
+    while secret.ends_with(['\r', '\n']) {
+        secret.pop();
+    }
+    Ok(secret)
+}
+
+fn print_json(value: impl Serialize) -> Result<(), Box<dyn std::error::Error>> {
+    println!("{}", serde_json::to_string(&value)?);
+    Ok(())
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     match args.as_slice() {
+        #[cfg(feature = "server")]
+        [cmd, db, port] if cmd == "serve" => {
+            return server::serve(
+                Store::read_only(db)?,
+                port.to_str().ok_or("无效端口")?.parse()?,
+                secret()?,
+            );
+        }
+        [cmd, db, endpoint] if cmd == "query" => {
+            let mut data = Vec::new();
+            io::stdin().lock().take(65537).read_to_end(&mut data)?;
+            if data.len() > 65536 {
+                return Err("请求体不能超过 64 KiB".into());
+            }
+            let body = if data.is_empty() {
+                serde_json::json!({})
+            } else {
+                serde_json::from_slice(&data)?
+            };
+            if !body.is_object() {
+                return Err("请输入 JSON 对象".into());
+            }
+            return print_json(
+                Store::read_only(db)?.api(endpoint.to_str().ok_or("无效接口")?, &body),
+            );
+        }
+        [cmd, repo] if cmd == "repo-list" => {
+            return print_json(repository::list(Path::new(repo), &secret()?)?);
+        }
+        [cmd, repo, target, id] if cmd == "repo-restore" => {
+            return print_json(repository::restore_at(
+                Path::new(repo),
+                Path::new(target),
+                &secret()?,
+                id.to_str().ok_or("无效快照 ID")?,
+            )?);
+        }
+        [cmd, data, target, previous] if cmd == "repo-create" => {
+            return print_json(repository::create_from(
+                Path::new(data),
+                Path::new(target),
+                &secret()?,
+                Path::new(previous),
+            )?);
+        }
         [cmd, source, target] if cmd == "repo-create" || cmd == "repo-restore" => {
-            let stdin = io::stdin();
-            if stdin.is_terminal() {
-                return Err("请通过标准输入管道传入口令，避免在终端回显".into());
-            }
-            let mut secret = Zeroizing::new(String::new());
-            if stdin.lock().take(8193).read_line(&mut secret)? > 8192 {
-                return Err("口令过长".into());
-            }
             let op = if cmd == "repo-create" {
                 repository::create
             } else {
                 repository::restore
             };
-            let snapshot = op(
-                Path::new(source),
-                Path::new(target),
-                secret.trim_end_matches(['\n', '\r']),
-            )?;
-            println!("{}", serde_json::to_string(&snapshot)?);
-            return Ok(());
+            return print_json(op(Path::new(source), Path::new(target), &secret()?)?);
         }
         [cmd, file] if cmd == "check" => backup::check_file(Path::new(file))?,
         [cmd, source, target] if cmd == "backup" || cmd == "restore" => {
@@ -34,7 +89,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | repo-create 数据目录 新仓库 | repo-restore 仓库 新数据目录"
+                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | repo-create 数据目录 新仓库 [旧仓库] | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
                     .into(),
             );
         }

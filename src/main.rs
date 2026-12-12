@@ -17,11 +17,26 @@ enum Action {
         revision: i64,
         block: String,
     },
+    PreviewLocalSync {
+        book: i64,
+        path: std::path::PathBuf,
+    },
+    ApplyLocalSync {
+        book: i64,
+        path: std::path::PathBuf,
+        token: String,
+    },
+    RepoList {
+        path: std::path::PathBuf,
+        secret: String,
+    },
     RepoCreate {
+        previous: Option<std::path::PathBuf>,
         book: i64,
         secret: String,
     },
     RepoRestore {
+        id: Option<String>,
         path: std::path::PathBuf,
         secret: String,
     },
@@ -179,7 +194,18 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
-        Action::RepoCreate { book, secret } => {
+        Action::RepoList { path, secret } => {
+            let secret = zeroize::Zeroizing::new(secret);
+            if !path.is_absolute() {
+                return Err("需要可信仓库的绝对路径".into());
+            }
+            return Ok(json!(obobsang::repository::list(&path, &secret)?));
+        }
+        Action::RepoCreate {
+            book,
+            secret,
+            previous,
+        } => {
             let secret = zeroize::Zeroizing::new(secret);
             let dir = profile(app)?.join("repositories");
             fs::create_dir_all(&dir)?;
@@ -187,11 +213,17 @@ fn run(
             let staging = obobsang::repository::private_dir(&dir)?;
             let data = staging.path().join("data");
             lock()?.export_current(book, &data)?;
-            return Ok(json!(obobsang::repository::create(
-                &data, &output, &secret
-            )?));
+            let snap = if let Some(path) = previous {
+                if !path.is_absolute() {
+                    return Err("需要可信仓库的绝对路径".into());
+                }
+                obobsang::repository::create_from(&data, &output, &secret, &path)?
+            } else {
+                obobsang::repository::create(&data, &output, &secret)?
+            };
+            return Ok(json!(snap));
         }
-        Action::RepoRestore { path, secret } => {
+        Action::RepoRestore { path, secret, id } => {
             let secret = zeroize::Zeroizing::new(secret);
             if !path.is_absolute() {
                 return Err("需要可信仓库的绝对路径".into());
@@ -199,15 +231,24 @@ fn run(
             let dir = profile(app)?.join("restored");
             fs::create_dir_all(&dir)?;
             let output = dir.join(uuid::Uuid::new_v4().to_string());
-            return Ok(json!(obobsang::repository::restore(
-                &path, &output, &secret
-            )?));
+            let snap = if let Some(id) = id {
+                obobsang::repository::restore_at(&path, &output, &secret, &id)?
+            } else {
+                obobsang::repository::restore(&path, &output, &secret)?
+            };
+            return Ok(json!(snap));
         }
         other => other,
     };
     let mut store = lock()?;
     Ok(match action {
-        Action::RepoCreate { .. } | Action::RepoRestore { .. } => unreachable!(),
+        Action::PreviewLocalSync { book, path } => json!(store.preview_local_sync(book, &path)?),
+        Action::ApplyLocalSync { book, path, token } => {
+            json!(store.apply_local_sync(book, &path, &token)?)
+        }
+        Action::RepoList { .. } | Action::RepoCreate { .. } | Action::RepoRestore { .. } => {
+            unreachable!()
+        }
         Action::ImportText { book, files } => json!(store.import_text(book, files)?),
         Action::Search {
             book,

@@ -1,0 +1,35 @@
+:root[data-scheme="light"] {
+    color-scheme:light;
+    --paper:#fffefa;--side:#f2f2ea;--line:#dedfd5;--ink:#202e2b;
+    --muted:#58665f;--active:#dce8df;--accent:#205b50;--link:#226656
+}
+:root[data-scheme="dark"] {
+    color-scheme:dark;
+    --paper:#1b2120;--side:#151b1a;--line:#35403e;--ink:#e4ebe7;
+    --muted:#a0aea7;--active:#28473d;--accent:#206759;--link:#88d8bc
+}
+:root[data-palette="ocean"]{--accent:#255995;--active:#deebfb;--link:#20538a}
+:root[data-palette="plum"]{--accent:#75437c;--active:#f0e3f4;--link:#793580}
+:root[data-palette="amber"]{--accent:#924d1f;--active:#fae4cf;--link:#843e12}
+:root[data-scheme="dark"][data-palette="ocean"]{--active:#253d58;--link:#a5ceff}
+:root[data-scheme="dark"][data-palette="plum"]{--active:#46304e;--link:#e0afe8}
+:root[data-scheme="dark"][data-palette="amber"]{--active:#513522;--link:#fdc996}
+:root[data-palette="custom"]{--active:color-mix(in srgb,var(--accent) 16%,var(--paper));--link:var(--ink)}
+:root[data-scheme] input[type=range]{accent-color:var(--accent)}
+#reader .reference{color:var(--link)}
+#reader blockquote{border-left-color:var(--accent)}
+#editor{width:min(calc(100% - 48px),var(--editor-width,800px))}
+#body,#reader,#fields textarea,#appearanceSample{font-size:var(--editor-size,17px);line-height:var(--editor-line,1.9)}
+#appearanceDialog{width:min(94vw,520px);max-height:92vh;overflow:auto}
+#appearanceDialog label{display:flex;align-items:center;gap:12px;margin:7px 0}
+#appearanceDialog label>span{flex:0 0 110px}
+#appearanceDialog select,#appearanceDialog input{width:100%;flex:1;background:var(--side);padding:8px}
+#appearanceDialog output{min-width:64px;text-align:right;font-variant-numeric:tabular-nums}
+#appearanceDialog p{overflow-wrap:anywhere}
+#appearanceSample{white-space:pre-line;padding:8px 16px;border-left:3px solid var(--accent);background:var(--side)}
+#appearanceStatus,#appearanceHelp{font-size:13px;line-height:1.6;color:var(--muted)}
+#appearanceStatus:empty{display:none}
+#appearanceReset{margin-right:auto}
+#appearanceSave{background:var(--accent);color:white;padding:9px 18px}
+:root[data-scheme="dark"] :is(#dialogError,#blockError,#tableError,#repoError){color:#f8a193}
+:root[data-scheme="light"] #repoError{color:#b04530}

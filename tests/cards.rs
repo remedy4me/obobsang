@@ -16,10 +16,16 @@ fn seed(path: &Path) {
 }
 
 #[test]
-fn no_v2_journal_does_not_synthesize_scheduling_data() {
+fn legacy_files_and_isolated_notebooks_never_get_a_new_journal() {
     let root = tempdir().unwrap();
     let data = root.path().join("data");
     seed(&data);
+    let only = fs::read_dir(&data).unwrap().next().unwrap().unwrap().path();
+    let mut isolated = Store::open(":memory:").unwrap();
+    let imported = isolated.import_workspace(&only).unwrap();
+    assert!(!isolated.cards(imported.books[0]).unwrap().writable);
+    fs::create_dir_all(data.join("storage/riff")).unwrap();
+    fs::write(data.join("storage/riff/legacy.deck"), b"legacy").unwrap();
     let mut db = Store::open(":memory:").unwrap();
     let book = db.import_workspace(&data).unwrap().books[0];
     assert!(!db.cards(book).unwrap().writable);
@@ -101,13 +107,30 @@ with (work/'kernel.log').open('wb') as log:
 #[test]
 #[ignore = "requires OBOBSANG_CARD_KERNEL and OBOBSANG_CARD_APP"]
 fn original_kernel_replays_quick_card() {
+    roundtrip(true, true);
+}
+
+#[test]
+#[ignore = "requires OBOBSANG_CARD_KERNEL and OBOBSANG_CARD_APP"]
+fn original_kernel_replays_first_card_in_new_workspace() {
+    roundtrip(false, true);
+}
+
+#[test]
+fn first_card_is_only_written_to_current_export() {
+    roundtrip(false, false);
+}
+
+fn roundtrip(native_initialization: bool, native_review: bool) {
     let root = tempdir().unwrap();
     let input = root.path().join("input");
     let output = root.path().join("output");
     fs::create_dir(&input).unwrap();
     fs::create_dir(&output).unwrap();
     seed(&input.join("data"));
-    native_profile(&input, "");
+    if native_initialization {
+        native_profile(&input, "");
+    }
     let mut db = Store::open(":memory:").unwrap();
     let report = db.import_workspace(&input).unwrap();
     let book = report
@@ -117,6 +140,7 @@ fn original_kernel_replays_quick_card() {
         .unwrap();
     let list = db.cards(book).unwrap();
     assert!(list.writable);
+    assert_eq!(list.initialize, !native_initialization);
     assert!(list.cards.is_empty());
     let note = db
         .tree(book)
@@ -132,14 +156,25 @@ fn original_kernel_replays_quick_card() {
     assert!(db.create_card(note, 1, block).is_err());
     let list = db.cards(book).unwrap();
     assert_eq!(list.cards.len(), 1);
+    assert!(!list.initialize);
+    assert_eq!(list.sets.len(), 1);
     assert_eq!(list.cards[0].content, "Question and answer");
     assert_eq!(list.cards[0].id, card);
     let snapshot = root.path().join("old");
     db.export_snapshot(book, &snapshot).unwrap();
+    if !native_initialization {
+        assert!(!snapshot.join("storage/riff").exists());
+    }
     let mut before = Store::open(":memory:").unwrap();
     let old = before.import_workspace(&snapshot).unwrap().books[0];
     assert!(before.cards(old).unwrap().cards.is_empty());
     db.export_current(book, &output.join("data")).unwrap();
+    if !native_review {
+        let mut reopened = Store::open(":memory:").unwrap();
+        let b = reopened.import_workspace(&output).unwrap().books[0];
+        assert_eq!(reopened.cards(b).unwrap().cards[0].id, card);
+        return;
+    }
     native_profile(&output, &card);
     let reviewed: serde_json::Value =
         serde_json::from_slice(&fs::read(output.join("review.json")).unwrap()).unwrap();

@@ -263,7 +263,7 @@ fn join(node: &Value, separator: &str) -> String {
     out
 }
 
-fn render(node: &Value) -> String {
+pub(crate) fn render(node: &Value) -> String {
     match kind(node) {
         "NodeDocument" | "NodeSuperBlock" | "NodeTabItem" | "NodeTabs" => join(node, "\n\n"),
         "NodeHeading" => format!(

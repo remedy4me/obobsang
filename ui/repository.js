@@ -43,6 +43,16 @@ export function openRepository(api, book, bookName) {
     form.autocomplete = "off";
     form.noValidate = true;
     const path = field("repoPath", "可信的思源仓库目录绝对路径");
+    const previous = field("repoPrevious", "保留旧仓库的历史快照", "checkbox");
+    previous.label.id = "repoPreviousLabel";
+    previous.label.prepend(previous.input);
+    const historyHelp = element("p", "repoHistoryHelp",
+        "使用旧仓库的口令或密钥，将旧快照和本次快照一起保存到独立新仓库。原仓库保持不变。");
+    const list = button("repoList", "读取历史快照");
+    const picker = element("label", "repoPicker", "要恢复的快照");
+    const snapshots = element("select", "repoSnapshot");
+    const details = element("p", "repoDetails");
+    picker.append(snapshots);
     const secret = field("repoSecret", "口令或原版仓库密钥", "password");
     const confirm = field("repoConfirm", "再次输入口令或密钥", "password");
     const submit = element("button", "repoSubmit");
@@ -51,7 +61,8 @@ export function openRepository(api, book, bookName) {
     error.setAttribute("role", "alert");
     const status = element("p", "repoStatus");
     status.setAttribute("role", "status");
-    form.append(path.label, secret.label, confirm.label, error, submit);
+    form.append(previous.label, historyHelp, path.label, picker, details, secret.label, confirm.label,
+        list, error, submit);
     const result = element("div", "repoResult");
     const output = field("repoOutput", "输出目录");
     output.input.readOnly = true;
@@ -73,18 +84,60 @@ export function openRepository(api, book, bookName) {
         error.textContent = "";
         copy.textContent = "复制路径";
     }
+    let listedPath;
+    function resetHistory() {
+        listedPath = null;
+        snapshots.replaceChildren(new Option("自动选择最新快照", ""));
+        picker.hidden = true;
+        details.textContent = "";
+    }
+    function renderHistory(dir, rows) {
+        resetHistory();
+        listedPath = dir;
+        for (const row of rows) {
+            const label = (row.latest ? "最新 · " : "") +
+                new Date(row.created).toLocaleString("zh-CN") + " · " + row.id.slice(0,10);
+            const option = new Option(label, row.id);
+            option.dataset.latest = String(row.latest);
+            option.dataset.detail = row.files.toLocaleString() + " 个文件 · " +
+                row.bytes.toLocaleString() + " 字节 · " + row.id + (row.memo ? " · " + row.memo : "");
+            snapshots.append(option);
+        }
+        picker.hidden = !rows.length;
+        status.textContent = rows.length
+            ? "已读取 " + rows.length + " 个快照。请选定快照并重新输入口令或密钥。"
+            : "该仓库没有可恢复的快照。";
+    }
+    snapshots.onchange = () => {
+        resetResult();
+        details.textContent = snapshots.selectedOptions[0]?.dataset.detail || "";
+        submit.textContent = snapshots.value ? "恢复所选快照的明文副本" : "恢复最新明文副本";
+    };
+    path.input.oninput = () => {
+        resetResult();
+        resetHistory();
+        if (!creating) submit.textContent = "恢复最新明文副本";
+    };
     function lock(active) {
         busy = active;
         panel.setAttribute("aria-busy", String(active));
         close.disabled = restore.disabled = active;
         create.disabled = active || !book;
         submit.disabled = secret.input.disabled = active;
-        path.input.disabled = active || creating;
+        previous.input.disabled = active || !creating;
+        path.input.disabled = active || (creating && !previous.input.checked);
+        list.disabled = snapshots.disabled = active || creating;
         confirm.input.disabled = active || !creating;
     }
     function choose(mode) {
         if (busy) return;
+        if (creating !== mode) path.input.value = "";
         creating = mode;
+        resetHistory();
+        previous.input.checked = false;
+        previous.label.hidden = !creating;
+        historyHelp.hidden = true;
+        list.hidden = creating;
         clearSecrets();
         resetResult();
         create.setAttribute("aria-pressed", String(mode));
@@ -93,7 +146,7 @@ export function openRepository(api, book, bookName) {
         confirm.input.autocomplete = "new-password";
         path.label.hidden = mode;
         confirm.label.hidden = !mode;
-        submit.textContent = mode ? "创建新仓库" : "恢复明文副本";
+        submit.textContent = mode ? "创建新仓库" : "恢复最新明文副本";
         scope.textContent = mode
             ? "将「" + bookName + "」所在工作空间当前已保存的文档和资源导出到本机新仓库。独立笔记本仅导出所选本。快照不含回收站和编辑历史。"
             : (book ? "" : "创建快照请先选中一个笔记本。") +
@@ -101,31 +154,48 @@ export function openRepository(api, book, bookName) {
         lock(false);
         (mode ? secret.input : path.input).focus();
     }
+    previous.input.onchange = () => {
+        clearSecrets();
+        resetResult();
+        historyHelp.hidden = path.label.hidden = !previous.input.checked;
+        lock(false);
+        (previous.input.checked ? path.input : secret.input).focus();
+    };
     function fail(text, input) {
         error.textContent = text;
         input.focus();
         input.select();
     }
-    form.onsubmit = async event => {
-        event.preventDefault();
-        if (busy) return;
+    async function run(listing) {
+        if (busy || (creating && listing)) return;
         resetResult();
         const dir = path.input.value;
-        if (!creating && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(dir)) {
+        if ((!creating || previous.input.checked) && !/^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(dir)) {
             return fail("请输入仓库目录的绝对路径。", path.input);
         }
         if (!secret.input.value.trim()) return fail("请输入口令或仓库密钥。", secret.input);
         if (creating && secret.input.value !== confirm.input.value) {
             return fail("两次输入不一致，请重新确认。", confirm.input);
         }
+        if (!creating && snapshots.value && listedPath !== dir) {
+            resetHistory();
+            return fail("仓库路径已改变，请重新读取快照。", path.input);
+        }
         lock(true);
-        status.textContent = creating ? "正在创建加密快照…" : "正在恢复明文副本…";
+        status.textContent = listing ? "正在读取快照…" : creating ? "正在创建加密快照…" : "正在恢复明文副本…";
         try {
-            const request = creating
-                ? api("repo_create", {book, secret:secret.input.value})
-                : api("repo_restore", {path:dir, secret:secret.input.value});
+            const request = listing
+                ? api("repo_list", {path:dir, secret:secret.input.value})
+                : creating
+                    ? api("repo_create", {book, previous:previous.input.checked ? dir : null, secret:secret.input.value})
+                    : api("repo_restore", {path:dir, id:snapshots.value || null, secret:secret.input.value});
             clearSecrets();
             const data = await request;
+            if (listing) {
+                renderHistory(dir, data);
+                submit.textContent = "恢复最新明文副本";
+                return;
+            }
             status.textContent = (creating ? "已创建" : "已恢复") + " · " +
                 data.files.toLocaleString() + " 个文件 · " + data.bytes.toLocaleString() + " 字节";
             output.input.value = data.path;
@@ -141,8 +211,14 @@ export function openRepository(api, book, bookName) {
         } finally {
             clearSecrets();
             lock(false);
-            if (result.hidden) secret.input.focus();
+            if (listing && !error.textContent && !picker.hidden) snapshots.focus();
+            else if (result.hidden) secret.input.focus();
         }
+    }
+    list.onclick = () => run(true);
+    form.onsubmit = event => {
+        event.preventDefault();
+        return run(false);
     };
     copy.onclick = async () => {
         output.input.focus();

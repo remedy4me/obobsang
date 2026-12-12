@@ -34,6 +34,12 @@
             return;
         }
         if (el("editor").hidden) {
+            el("appearance").click();
+            await wait("appearance", () => el("appearanceDialog")?.open);
+            input("appearanceMode","dark");
+            input("appearancePalette","ocean");
+            el("appearanceSave").click();
+            await wait("dark", () => document.documentElement.dataset.scheme === "dark" && !el("appearanceDialog")?.open);
             el("new").click();
             await wait("created", () => !el("editor").hidden && !el("editor").inert);
             input("title", "测试笔记");
@@ -63,6 +69,7 @@
             await wait("version", () => el("body").value === "Rust 保存到磁盘");
         } else {
             await wait("restart", () => el("title").value === "测试笔记" && el("body").value === "Rust 保存到磁盘");
+            if (document.documentElement.dataset.palette !== "ocean") throw Error("appearance not persisted");
             const files = new DataTransfer();
             const docs = [
                 {ID: "test-a", Children: [{Type: "NodeTextMark", TextMarkBlockRefID: "test-b"}]},
@@ -96,6 +103,10 @@
             el("level").value = "2";
             el("up").click();
             await wait("heading", () => el("blockList").firstElementChild.textContent.includes("新增标题"));
+            el("blockUndo").click();
+            await wait("undo", () => !el("blockEditor").inert && !el("blockList").firstElementChild.textContent.includes("新增标题") && !el("blockRedo").disabled);
+            el("blockRedo").click();
+            await wait("redo", () => !el("blockEditor").inert && el("blockList").firstElementChild.textContent.includes("新增标题"));
             el("blockSave").click();
             await wait("block save", () => !el("blockEditor").open && el("body").value.startsWith("## 新增标题") && el("body").readOnly);
             await wait("render heading", () => el("reader").querySelector("h2")?.textContent === "新增标题");
@@ -201,8 +212,20 @@
             el("repoSubmit").click();
             await wait("create snapshot", () => el("repoOutput").value);
             const path = el("repoOutput").value;
-            el("repoRestore").click();
+            el("repoPrevious").click();
             input("repoPath",path);
+            input("repoSecret",key);
+            input("repoConfirm",key);
+            el("repoSubmit").click();
+            await wait("second generation", () => el("repoOutput").value && el("repoOutput").value !== path);
+            const nextPath = el("repoOutput").value;
+            el("repoRestore").click();
+            input("repoPath",nextPath);
+            input("repoSecret",key);
+            el("repoList").click();
+            await wait("history list", () => el("repoSnapshot").options.length === 3 && !el("repoSubmit").disabled);
+            el("repoSnapshot").value = el("repoSnapshot").querySelector('option[data-latest="false"]').value;
+            el("repoSnapshot").dispatchEvent(new Event("change"));
             input("repoSecret",key);
             el("repoSubmit").click();
             await wait("restore snapshot", () => el("repoOutput").value.includes("restored") && !el("repoSecret").value);
@@ -218,6 +241,20 @@
                 await wait("template preview", () => document.querySelector(".template-preview")?.innerText.includes("讨论事项"));
                 el("versions").querySelector("button").click();
                 await wait("template creation", () => el("title").value === "会议" && el("body").value.includes("讨论事项"));
+                el("cards").click();
+                await wait("flashcards", () => el("cardBrowser")?.open && el("cardBlock")?.options.length > 1);
+                el("cardBlock").selectedIndex = 1;
+                el("cardBlock").dispatchEvent(new Event("change"));
+                el("cardAdd").click();
+                await wait("first card", () => document.querySelector(".cardEntry")?.innerText.includes("讨论事项"));
+                document.querySelector(".cardEntry").click();
+                await wait("card jump", () => !el("cardBrowser")?.open && el("reader").innerText.includes("讨论事项"));
+                el("localSync").click();
+                await wait("local sync", () => el("localSyncDialog")?.open);
+                input("localSyncPath",window.testTemplates);
+                el("localSyncPreview").click();
+                await wait("preview", () => el("localSyncStatus").innerText.includes("未变化") && el("localSyncApply").disabled);
+                el("localSyncClose").click();
             }
             if (window.testGuide) {
                 el("workspace").click();

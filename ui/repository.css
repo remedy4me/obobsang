@@ -15,3 +15,8 @@
 #repoCopy{background:var(--active)}
 #repoDialog[aria-busy=true]{cursor:progress}
 @media(prefers-color-scheme:dark){#repoError{color:#f8a193}}
+#repoDialog #repoPreviousLabel{display:flex;align-items:center;gap:8px;cursor:pointer}
+#repoDialog #repoPrevious{margin:0;width:16px;height:16px;accent-color:var(--accent)}
+#repoDialog #repoHistoryHelp,#repoDialog #repoDetails{font-size:13px;color:var(--muted)}
+#repoDialog #repoSnapshot{display:block;margin-top:6px;width:100%;background:var(--side)}
+#repoList{background:var(--active);margin-bottom:12px;width:100%}

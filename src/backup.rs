@@ -3,7 +3,7 @@ use rusqlite::{Connection, OpenFlags, backup::Backup};
 use std::{path::Path, time::Duration};
 use tempfile::NamedTempFile;
 
-fn verify(db: &Connection) -> Result<()> {
+pub(crate) fn verify(db: &Connection) -> Result<()> {
     if db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? != 6 {
         return Err(Error::Invalid("只支持当前版本的 obobsang 数据库"));
     }
