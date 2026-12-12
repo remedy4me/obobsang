@@ -17,7 +17,9 @@ use std::collections::HashSet;
 
 use block_dom::read::renderer_image;
 mod history;
+mod movement;
 mod title;
+mod tree;
 const UNSUPPORTED: Error = Error::Invalid("不支持此编辑操作，请保留块属性和文档结构");
 const MAX_OPERATIONS: usize = 256;
 const MAX_BYTES: usize = 4 << 20;
@@ -38,6 +40,7 @@ struct Operation<'a> {
     prev: &'a str,
     next: &'a str,
     node: Option<Value>,
+    tail: Vec<Value>,
     response: Value,
 }
 
@@ -72,7 +75,8 @@ impl<'a> Operation<'a> {
             for (k, v) in ctx {
                 let v = v.as_str().ok_or(BAD)?;
                 if !match k.as_str() {
-                    "undoFocusId" | "undoFocusEndId" => native(v).is_ok(),
+                    "undoFocusId" | "undoFocusEndId" | "moveGroupID" => native(v).is_ok(),
+                    "ignoreProcess" | "undoFocusCollapseToEnd" => matches!(v, "true" | "false"),
                     "undoFocusStartAtEnd" | "undoFocusIgnoreZWSP" => matches!(v, "true" | "false"),
                     "undoFocusIndex" | "undoFocusStart" | "undoFocusEnd" | "undoFocusEndIndex" => {
                         v.parse::<u32>().is_ok()
@@ -84,10 +88,23 @@ impl<'a> Operation<'a> {
             }
             response["context"] = op["context"].clone();
         }
+        let mut tail = vec![];
         let node = match action {
             "update" | "insert" => {
                 let data = required_string(op, "data")?;
-                let parsed = block_dom::read::renderer_block(data)?;
+                let parsed = match block_dom::read::renderer_block(data) {
+                    Ok(node) => node,
+                    Err(_) if action == "insert" => {
+                        let mut roots = block_dom::read::renderer_edit::forest(data)?.into_iter();
+                        let first = roots.next().ok_or(BAD)?;
+                        for n in roots {
+                            docs::check_links(&n)?;
+                            tail.push(n);
+                        }
+                        first
+                    }
+                    Err(e) => return Err(e),
+                };
                 if id(&parsed) != key {
                     return Err(BAD);
                 }
@@ -95,7 +112,12 @@ impl<'a> Operation<'a> {
                 response["data"] = json!(data);
                 Some(parsed)
             }
-            "delete" if op["data"].is_null() => {
+            "setAttrs" if op["data"].is_string() => {
+                movement::fold_value(&op["data"])?;
+                response["data"] = op["data"].clone();
+                None
+            }
+            "delete" | "move" | "foldHeading" | "unfoldHeading" if op["data"].is_null() => {
                 response["data"] = Value::Null;
                 None
             }
@@ -108,6 +130,7 @@ impl<'a> Operation<'a> {
             next,
             parent,
             node,
+            tail,
             response,
         })
     }
@@ -144,8 +167,17 @@ fn update(old: &mut Value, mut incoming: Value, now: &str) -> Result<bool> {
     if before == incoming {
         return Ok(false);
     }
-    if children(old).iter().any(|c| c.get("Properties").is_some()) {
-        return Err(UNSUPPORTED);
+    // A style is editable only when both the mark and its paired IAL
+    // survive the projection exactly. Unknown mark metadata is read-only.
+    for (i, c) in children(old).iter().enumerate() {
+        if c.get("Properties").is_some()
+            && (children(&before).get(i) != Some(c)
+                || children(old).get(i + 1).is_none_or(|n| {
+                    n["Type"] != "NodeKramdownSpanIAL" || children(&before).get(i + 1) != Some(n)
+                }))
+        {
+            return Err(UNSUPPORTED);
+        }
     }
     block_dom::write::overlay(old, &before, &incoming, now)?;
     Ok(true)
@@ -200,16 +232,13 @@ fn parent_path(db: &Connection, root: &Value, row: i64, op: &Operation<'_>) -> R
                 Some("NodeList" | "NodeListItem" | "NodeBlockquote")
             )
             || item != inside_list
-            || owner(db, id(n))? != row
+            || !tree::unique(db, row, id(n))?
             || p.siblings
                 .get(p.at + 1)
                 .is_some_and(|n| n["Type"] == "NodeKramdownBlockIAL")
         {
             return Err(UNSUPPORTED);
         }
-    }
-    if chain.last().is_some_and(|p| p.node()["Type"] == "NodeList") {
-        return Err(UNSUPPORTED);
     }
     Ok(chain.into_iter().map(|p| p.at).collect())
 }
@@ -221,8 +250,13 @@ fn apply(
     mut op: Operation<'_>,
     known: &mut HashSet<String>,
 ) -> Result<(Value, bool)> {
-    if let Some(node) = op.node.as_ref() {
-        crate::renderer_media::check_images(db, row, node)?;
+    for node in op.node.iter().chain(&op.tail) {
+        crate::renderer_media::check_images(db,row,node)?;
+    }
+    match op.action {
+        "move" => return movement::relocate(db, root, op),
+        "setAttrs" | "foldHeading" | "unfoldHeading" => return movement::fold(db, root, op),
+        _ => (),
     }
     let indices = parent_path(db, root, row, &op)?;
     let mut parent = &mut *root;
@@ -230,9 +264,22 @@ fn apply(
         parent = &mut parent["Children"][index];
     }
     let doc = id(parent);
+    let mut inserted = vec![];
     if op.action == "insert" {
         op.response["parentID"] = json!(doc);
-        op.response["data"] = json!(renderer_image::render(op.node.as_ref().ok_or(BAD)?)?);
+        inserted.push(op.node.take().ok_or(BAD)?);
+        inserted.append(&mut op.tail);
+        let node = &inserted[0];
+        if inserted.iter().any(|n| !movement::compatible(parent, n)) {
+            return Err(UNSUPPORTED);
+        }
+        op.response["data"] = if inserted.len() > 1 {
+            json!(block_dom::render_many(&inserted)?)
+        } else if node["Type"] == "NodeList" && children(node).is_empty() {
+            json!(block_dom::read::renderer_edit::empty_list(node)?)
+        } else {
+            json!(renderer_image::render(node)?)
+        };
     }
     if !op.parent.is_empty() && op.parent != doc {
         return Err(UNSUPPORTED);
@@ -254,14 +301,20 @@ fn apply(
     }));
     let position = |key: &str| list.iter().position(|n| id(n) == key).ok_or(NOT_FOUND);
     let changed = if op.action == "insert" {
-        if !known.insert(op.key.to_owned()) {
-            return Err(DUPLICATE);
+        for node in &mut inserted {
+            let mut stack = vec![&*node];
+            while let Some(part) = stack.pop() {
+                if protected(part) {
+                    return Err(UNSUPPORTED);
+                }
+                if !id(part).is_empty() && !known.insert(id(part).to_owned()) {
+                    return Err(DUPLICATE);
+                }
+                stack.extend(children(part));
+            }
+            let date = tree::timestamp(node)?;
+            block_dom::write::fresh(db, std::slice::from_mut(node), &date)?;
         }
-        let mut node = op.node.take().ok_or(BAD)?;
-        if protected(&node) {
-            return Err(UNSUPPORTED);
-        }
-        block_dom::write::fresh(db, std::slice::from_mut(&mut node), &stamp)?;
         let at = if !op.prev.is_empty() {
             position(op.prev)? + 1
         } else if !op.next.is_empty() {
@@ -279,7 +332,7 @@ fn apply(
         {
             return Err(UNSUPPORTED);
         }
-        list.insert(at, node);
+        list.splice(at..at, inserted);
         true
     } else {
         let at = position(op.key)?;
@@ -295,11 +348,23 @@ fn apply(
             if !indices.is_empty() && list.len() <= start + 1 {
                 return Err(UNSUPPORTED);
             }
-            deletable(&list[at])?;
+            if tree::container(&list[at]) {
+                tree::delete(db, row, &mut list[at])?;
+            } else {
+                deletable(&list[at])?
+            }
             list.remove(at);
             true
         } else {
-            update(&mut list[at], op.node.take().ok_or(BAD)?, &stamp)?
+            let incoming = op.node.take().ok_or(BAD)?;
+            if tree::container(&list[at])
+                || tree::container(&incoming)
+                || list[at]["Type"] != incoming["Type"]
+            {
+                tree::replace(db, row, &mut list[at], incoming, known)?
+            } else {
+                update(&mut list[at], incoming, &stamp)?
+            }
         }
     };
     if changed && !indices.is_empty() {
@@ -310,6 +375,22 @@ fn apply(
         }
     }
     Ok((op.response, changed))
+}
+
+// An unfold request can expand into much more markup than its input.
+// Bound all generated reply fragments across a whole dispatch or replay.
+fn charge(remaining: &mut usize, response: &Value) -> Result<()> {
+    for k in ["retData", "blockIDs"] {
+        let bytes = match &response[k] {
+            Value::String(s) => s.len(),
+            Value::Array(items) => items.len() * 25,
+            _ => 0,
+        };
+        *remaining = remaining
+            .checked_sub(bytes)
+            .ok_or(Error::Invalid("展开或拖动的内容过大"))?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -397,12 +478,20 @@ impl Store {
         let mut result = Vec::new();
         let mut changed = false;
         let mut checked = HashSet::new();
+        let mut remaining = MAX_BYTES * 2;
         for (ops, undo) in batch {
-            let new: HashSet<_> = ops
-                .iter()
-                .filter(|op| op.action == "insert")
-                .map(|op| op.key)
-                .collect();
+            let mut new = HashSet::new();
+            for op in &ops {
+                for node in op.node.iter().chain(&op.tail) {
+                    let mut scan = vec![node];
+                    while let Some(block) = scan.pop() {
+                        if !id(block).is_empty() && (op.action == "insert" || id(block) != op.key) {
+                            new.insert(id(block).to_owned());
+                        }
+                        scan.extend(children(block));
+                    }
+                }
+            }
             for op in ops.iter().chain(undo.iter().flatten()) {
                 let other = op.response["rootID"].as_str().ok_or(BAD)?;
                 if !other.is_empty() && other != id(&root) {
@@ -412,7 +501,7 @@ impl Store {
                     if !key.is_empty() && !known.contains(key) && !new.contains(key) {
                         return Err(NOT_FOUND);
                     }
-                    if known.contains(key) && checked.insert(key) && owner(&tx, key)? != row {
+                    if known.contains(key) && checked.insert(key) && !tree::unique(&tx, row, key)? {
                         return Err(DUPLICATE);
                     }
                 }
@@ -423,10 +512,21 @@ impl Store {
                     checked.insert(op.key);
                 }
                 let (response, edited) = apply(&tx, &mut root, row, op, &mut known)?;
+                charge(&mut remaining, &response)?;
                 changed |= edited;
                 done.push(response);
             }
-            let undo = undo.map(|ops| ops.into_iter().map(|op| op.response).collect::<Vec<_>>());
+            let mut undo =
+                undo.map(|ops| ops.into_iter().map(|op| op.response).collect::<Vec<_>>());
+            if let Some(ops) = undo.as_mut() {
+                movement::group_ids(&done, ops)
+            }
+            if done
+                .iter()
+                .any(|v| v["action"] == "move" || v["action"] == "insert")
+            {
+                tree::validate(&root)?
+            }
             result.push(json!({"timestamp":ts,"doOperations":done,"undoOperations":undo}));
         }
         let mut revision = expected;

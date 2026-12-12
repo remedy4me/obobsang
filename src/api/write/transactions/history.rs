@@ -159,9 +159,14 @@ impl Store {
         let mut restore = || -> Result<i64> {
             if actions[0]["action"] != "setDocTitle" {
                 let mut known = HashSet::new();
+                let mut remaining = MAX_BYTES * 2;
                 for action in &mut actions {
-                    let parsed = Operation::parse(action)?;
+                    let group = action["blockIDs"].take();
+                    action["retData"] = Value::Null;
+                    let mut parsed = Operation::parse(action)?;
+                    parsed.response["blockIDs"] = group;
                     let (reply, _) = apply(&tx, &mut doc, row, parsed, &mut known)?;
+                    charge(&mut remaining, &reply)?;
                     *action = reply;
                 }
             }
@@ -205,7 +210,12 @@ fn verify(a: &Value, b: &Value) -> Result<()> {
     if a == b {
         return Ok(());
     }
-    if id(a) != id(b) || a["Type"] != b["Type"] {
+    if id(a) != id(b)
+        || a["Type"] != b["Type"]
+        || a["Properties"]["fold"] != b["Properties"]["fold"]
+        || a["ListData"]["Num"] != b["ListData"]["Num"]
+        || a["TaskListItemChecked"] != b["TaskListItemChecked"]
+    {
         return Err(BAD);
     }
     if matches!(a["Type"].as_str(), Some("NodeParagraph" | "NodeHeading")) {

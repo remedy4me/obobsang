@@ -423,6 +423,8 @@ pub fn parse(dom: &str) -> Result<Vec<Value>> {
     Ok(blocks)
 }
 
+pub(crate) mod renderer_edit;
+
 /// Protyle serializes the live editing flag and spellcheck preference.
 /// Normalize only editor chrome, then require the usual exact DOM roundtrip.
 /// This lenience is not used by external DOM imports or HTTP block writes.
@@ -431,41 +433,13 @@ pub(crate) fn renderer_block(dom: &str) -> Result<Value> {
     let [e] = roots.as_mut_slice() else {
         return Err(INVALID);
     };
-    if e.attrs
-        .get("data-editing")
-        .is_some_and(|s| matches!(s.as_str(), "true" | "false"))
-    {
-        e.attrs.remove("data-editing");
-    }
     if let Some(eof) = e.attrs.remove("data-eof")
         && !matches!(eof.as_str(), "1" | "2")
     {
         return Err(INVALID);
     }
-    if let Some(class) = e.attrs.get_mut("class") {
-        *class = class
-            .split_ascii_whitespace()
-            .filter(|name| *name != "protyle-wysiwyg--select")
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
-    if !matches!(e.get("data-type")?, "NodeParagraph" | "NodeHeading") {
-        return Err(INVALID);
-    }
-    if let Some(editable) = e.children.first_mut() {
-        renderer_image::normalize(editable)?;
-        if let Some(s) = editable.attrs.get_mut("spellcheck")
-            && s == "true"
-        {
-            *s = "false".into();
-        }
-        // Chromium inserts NBSP while typing spaces. Lute converts it in
-        // paragraph text, but preserves even a lone ZWSP from genEmptyBlock.
-        for text in editable.children.iter_mut().filter(|e| e.tag.is_empty()) {
-            if text.text.contains('\u{a0}') {
-                text.text = text.text.replace('\u{a0}', " ");
-            }
-        }
+    if let Some(container) = renderer_edit::prepare(e)? {
+        return Ok(container);
     }
     if let Some(count) = e.attrs.remove("refcount") {
         if count.parse::<usize>().ok().is_none_or(|v| v == 0) {
