@@ -10,8 +10,11 @@ const host = read("src/plugin_host.js");
 const code = read("examples/editor-plugin/index.js");
 const options = JSON.stringify({name:"example",i18n:JSON.parse(read("examples/editor-plugin/i18n/zh_CN.json"))});
 async function run(selected,selection,source=code) {
-    const invoke=vm.runInNewContext(host,Object.create(null));
-    return JSON.parse(await invoke(source,options,selected,"{}",selection));
+    const ctx=vm.createContext(Object.create(null));
+    const invoke=vm.runInContext(host,ctx);
+    const settingsHost=vm.runInContext(read("src/plugin_settings.js"),ctx);
+    const panelHost=vm.runInContext(read("src/plugin_panel.js"),ctx);
+    return JSON.parse(await invoke(source,options,selected,"{}",selection,{settingsHost,panelHost}));
 }
 (async()=>{
     const list=await run(null,null);

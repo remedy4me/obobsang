@@ -1,6 +1,6 @@
 // Compiled into the QuickJS worker, never evaluated in the WebView. Storage
 // names are logical keys only. The parent owns the installation and version.
-(async function run(source, options, selected, snapshot, selection, settings, settingsHost) {
+(async function run(source, options, selected, snapshot, selection, {settings, settingsHost, panel, panelHost}) {
     const form = settingsHost(settings);
     if (settings != null) {
         if (selected != null || selection != null) throw Error("Conflicting actions");
@@ -14,6 +14,15 @@
     const parse = JSON.parse;
     const opts = parse(options);
     const files = Object.assign(Object.create(null), parse(snapshot));
+    // Only an explicit final click may propose data changes. Initialization,
+    // reconstructed previous clicks and cleanup have no persistence grant.
+    const proposed=panel==null ? null : Object.assign(Object.create(null),parse(snapshot));
+    let recording=false;
+    const ui=panelHost(opts.name,panel,value=>{recording=value;if(value)messages.length=0;});
+    if(panel!=null){
+        if(selected!=null || selection!=null || settings!=null) throw Error("Conflicting actions");
+        globalThis.document=ui.document;
+    }
     const keys = Object.keys;
     const entries = Object.entries;
     let disposed = false;
@@ -112,18 +121,26 @@
             if (next > 262144) throw error(400,"Plugin data quota exceeded");
             this.data[name] = data;
             files[path] = raw;
+            if(recording)proposed[path]=raw;
             size = next;
             return ok();
         }
         async removeData(name) {
             const path = keyFor(name);
             delete this.data[name];
+            if(recording)delete proposed[path];
             if (files[path] !== undefined) {
                 size -= bytes(path) + bytes(files[path]);
                 delete files[path];
             }
             return ok();
         }
+        addTopBar(options) { return ui.addTopBar(options); }
+        removeTopBar(id) { return ui.removeTopBar(id); }
+        addTab(options) { return ui.addTab(options); }
+        addDock(options) { return ui.addDock(options); }
+        removeDock(id) { return ui.removeDock(id); }
+        addIcons() {} // Never expose plugin-supplied SVG.
         addCommand(command) {
             if (disposed) return;
             const key = command.langKey;
@@ -167,7 +184,7 @@
         if (replacement.length > 65536) throw Error("Editor output too large");
         return {status:"inserted"};
     };
-    const api = Object.freeze({Plugin,Setting:form.Setting,showMessage,getFrontend:() => "desktop",
+    const api = Object.freeze({Plugin,Setting:form.Setting,Menu:ui.Menu,openTab:ui.openTab,showMessage,getFrontend:() => "desktop",
         getActiveEditor:() => allowed ? editor : undefined,insertContent});
     if (selection !== null && selection !== undefined) {
         const text = () => allowed && replacement === null ? selection : "";
@@ -230,7 +247,7 @@
     }
     const list = [];
     let action;
-    if(settings==null) for (const item of commands) {
+    if(settings==null && panel==null) for (const item of commands) {
         const {key,editor,generic,command}=item;
         const chosen = key===selected;
         // Editor-only predicates are deferred until an authorized invocation.
@@ -259,7 +276,8 @@
             await callback.call(plugin,general);
         }
     }
+    const screen=await ui.run();
     await plugin.onunload?.();
     disposed = true;
-    return output({__proto__:null,commands:list,messages,files,replacement,settings:fields});
+    return output({__proto__:null,commands:list,messages,files:proposed || files,replacement,settings:fields,panel:screen});
 })

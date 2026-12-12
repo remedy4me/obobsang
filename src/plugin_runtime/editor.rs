@@ -227,7 +227,7 @@ impl Sessions {
             pending: Pending { origin, result },
         } = output;
         result.check(origin.command.as_deref())?;
-        if origin.settings.is_some() || result.settings.is_some() {
+        if origin.settings.is_some() || result.settings.is_some() || result.panel.is_some() {
             return Err(FAILURE);
         }
         if !result

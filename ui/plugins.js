@@ -1,3 +1,5 @@
+import {mountEntries, reconcileEntries, syncEntry} from "./plugin-panels.js";
+
 function element(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -24,7 +26,7 @@ export async function openPlugins(api) {
     header.append(heading, close);
 
     const help = element("p", "plugin-help",
-        "支持简单思源命令和基础设置表单。插件不能使用 Node.js，不能访问文件或网络。编辑器命令仅能读取你单独授权的选区。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
+        "支持思源命令、基础设置和受限插件面板。插件不能使用 Node.js，不能访问文件或网络。编辑器命令仅能读取你单独授权的选区。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
     const warning = element("p", "plugin-warning",
         "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」及查看设置会执行初始化代码并丢弃数据变更。在此执行的普通命令成功后会保存插件数据。选区命令不保存插件数据。");
     const form = element("form", "row");
@@ -102,10 +104,13 @@ export async function openPlugins(api) {
         const clear = button("plugin-clear","清空数据");
         const settings = button("plugin-settings","设置");
         settings.disabled = !enabled;
-        controls.append(state,load,settings,clear,remove);
+        const entries = button("plugin-panel-load","加载入口");
+        entries.disabled = !enabled;
+        controls.append(state,load,settings,entries,clear,remove);
         const usage = element("p","plugin-usage");
         function showUsage(storage) {
             plugin.storage = storage;
+            syncEntry(name,enabled?storage.token:null);
             usage.textContent = "本地数据 · " + storage.keys + " 项 · " + storage.bytes + " 字节";
             clear.hidden = !storage.keys;
         }
@@ -171,16 +176,24 @@ export async function openPlugins(api) {
             if (busy) return;
             dismiss();
             const clearing = action === clear;
-            question.textContent = clearing
+            const loading = action===entries;
+            question.textContent = loading
+                ? "在当前窗口为「"+name+"」运行初始化并显示插件按钮？插件可读取自己的数据，不能访问笔记、文件或网络。点击入口将重新运行插件，修改私有数据需另行确认。"
+                : clearing
                 ? "清空「" + name + "」的全部本地数据？此操作无法撤销。"
                 : "移除已安装的「" + name + "」副本及其全部本地数据？原始目录会保留。";
-            accept.textContent = clearing ? "确认清空" : "确认移除";
+            accept.textContent = loading ? "授权加载" : clearing ? "确认清空" : "确认移除";
             cancel.onclick = () => {
                 dismiss();
                 action.focus();
             };
             accept.onclick = () => {
                 if (confirmation !== confirm) return;
+                if (loading) return perform("正在读取插件入口…", async () => {
+                    const response=await mountEntries(api,plugin);
+                    messages.replaceChildren(...response.messages.map(text=>element("p","",text)));
+                    return response.screen.entries.length ? "已加载。关闭此窗口即可在左上方使用插件入口。" : "没有可用的插件入口。";
+                });
                 return perform(clearing ? "正在清空数据…" : "正在移除插件副本…", async () => {
                     await api(clearing ? "clear_plugin_data" : "remove_plugin",{name,token:plugin.storage.token});
                     await reload();
@@ -191,6 +204,7 @@ export async function openPlugins(api) {
             confirm.hidden = false;
             cancel.focus();
         }
+        entries.onclick = () => ask(entries);
         remove.onclick = () => ask(remove);
         clear.onclick = () => ask(clear);
         return box;
@@ -198,6 +212,7 @@ export async function openPlugins(api) {
 
     async function reload() {
         const plugins = await api("plugins");
+        reconcileEntries(plugins);
         list.replaceChildren(...plugins.map(card));
         if (!plugins.length) list.append(element("p","plugin-empty","尚未安装本地插件"));
         return "已安装 " + plugins.length + " 个插件";

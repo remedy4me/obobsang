@@ -2,7 +2,10 @@
 use obobsang::{
     Draft, Store,
     launch::{Inbox, Launch},
-    plugin_runtime::editor::{Selection, Sessions},
+    plugin_runtime::{
+        editor::{Selection, Sessions},
+        panel::{Panels, Step},
+    },
     spaces::{self, Space},
 };
 use serde::Deserialize;
@@ -356,6 +359,17 @@ enum Action {
         receipt: String,
     },
     CancelEditorCommand {
+        receipt: String,
+    },
+    PluginPanel {
+        name: String,
+        token: String,
+        steps: Vec<Step>,
+    },
+    ApplyPluginPanel {
+        receipt: String,
+    },
+    CancelPluginPanel {
         receipt: String,
     },
     PluginSettings {
@@ -789,6 +803,26 @@ fn run(
             app.state::<Sessions>().cancel(window, &receipt);
             return Ok(Value::Null);
         }
+        Action::PluginPanel { name, token, steps } => {
+            let request = lock()?.prepare_plugin_panel(&name, &token, &steps)?;
+            let output = request.run()?;
+            return Ok(json!(app.state::<Panels>().preview(
+                &*lock()?,
+                window,
+                output
+            )?));
+        }
+        Action::ApplyPluginPanel { receipt } => {
+            return Ok(json!(app.state::<Panels>().apply(
+                &*lock()?,
+                window,
+                &receipt
+            )?));
+        }
+        Action::CancelPluginPanel { receipt } => {
+            app.state::<Panels>().cancel(window, &receipt);
+            return Ok(Value::Null);
+        }
         Action::PluginSettings {
             name,
             token,
@@ -1112,6 +1146,9 @@ fn run(
         | Action::PreviewEditorCommand { .. }
         | Action::ApplyEditorCommand { .. }
         | Action::CancelEditorCommand { .. }
+        | Action::PluginPanel { .. }
+        | Action::ApplyPluginPanel { .. }
+        | Action::CancelPluginPanel { .. }
         | Action::PluginSettings { .. }
         | Action::RunPlugin { .. }
         | Action::Transfer { .. }
@@ -1718,10 +1755,12 @@ fn main() {
     let builder = tauri::Builder::default()
         .manage(Inbox::new(startup))
         .manage(Sessions::default())
+        .manage(Panels::default())
         .manage(obobsang::search::Sessions::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window.state::<Sessions>().close(window.label());
+                window.state::<Panels>().close(window.label());
                 window
                     .state::<obobsang::search::Sessions>()
                     .close(window.label());
@@ -1767,6 +1806,17 @@ fn main() {
                             .unwrap();
                         window
                             .eval(include_str!("../tests/package_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_PLUGIN_PANEL") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.panelFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/plugin_panel_desktop.js"))
                             .unwrap();
                     }
                     return;

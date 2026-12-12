@@ -1,0 +1,10 @@
+{
+  "name": "obobsang-reading",
+  "author": "obobsang",
+  "version": "1.0.0",
+  "minAppVersion": "3.9.0",
+  "backends": ["all"],
+  "frontends": ["desktop"],
+  "displayName": {"default": "Reading counter", "zh_CN": "阅读计数"},
+  "description": {"default": "Track reading sessions from a menu, tab or dock.", "zh_CN": "从顶栏、菜单或侧栏记录阅读次数，仅使用本插件的本地数据。"}
+}

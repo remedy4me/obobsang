@@ -1,0 +1,11 @@
+{
+  "title": "Reading counter",
+  "status": "Show count",
+  "dock": "Reading dock",
+  "details": "Reading details",
+  "add": "Record a session",
+  "subtract": "Subtract one",
+  "quick": "Quick actions",
+  "reset": "Reset count",
+  "total": "Reading sessions: {n}"
+}

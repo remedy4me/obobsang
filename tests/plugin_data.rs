@@ -214,6 +214,8 @@ fn concurrent_windows() {
 
 #[path = "support/editor_commands.rs"]
 mod editor_commands;
+#[path = "support/plugin_panels.rs"]
+mod plugin_panels;
 #[path = "support/plugin_settings.rs"]
 mod plugin_settings;
 fn main() {
@@ -228,7 +230,8 @@ fn main() {
     concurrent_windows();
     editor_commands::verify();
     plugin_settings::verify();
+    plugin_panels::verify();
     println!(
-        "plugin_data: isolated SDK, restart, rollback, limits, stale windows, reinstall, settings and command predicates passed"
+        "plugin_data: isolated SDK, restart, rollback, limits, stale windows, reinstall, settings, command predicates and panel receipts passed"
     );
 }

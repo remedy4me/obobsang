@@ -8,11 +8,11 @@
 
 参考原版 `app/src/plugin/Setting.ts` 和 `app/src/plugin/commandAdapter.ts`。
 
-- 从 `require("siyuan")` 导入 `Plugin` 和 `Setting`，设置 `this.setting = new Setting({confirmCallback, destroyCallback})`，使用 `addItem({title, description, createActionElement})`。建议在工厂函数中创建控件，便于同一插件兼容普通命令、选区命令和设置。也支持在设置阶段构造 `actionElement`，以及自定义 `openSetting()` 调用 `Setting.open()`。仅设置阶段提供模拟的 `document.createElement`。
+- 从 `require("siyuan")` 导入 `Plugin` 和 `Setting`，设置 `this.setting = new Setting({confirmCallback, destroyCallback})`，使用 `addItem({title, description, createActionElement})`。建议在工厂函数中创建控件，便于同一插件兼容普通命令、选区命令和设置。也支持在设置阶段构造 `actionElement`，以及自定义 `openSetting()` 调用 `Setting.open()`。设置阶段提供模拟的 `document.createElement` 创建表单控件。[插件面板](plugin-panels.md)中的同名接口使用独立的文字和按钮模型。
 - 支持单行文本、复选框、多行文本、单选下拉框。用 `document.createElement("option")` 或 `new Option(label,value)` 创建选项，以 `appendChild`、`append` 或 `add` 添加。通过 `value`、`checked` 取值。设置需有确认回调，暂不支持自动保存、动态联动表单、窗口控制、HTML、自定义 DOM、密码或文件控件。
 - 宿主使用固定的原生表单元素，标题和说明按纯文本展示。每次打开设置重新初始化脚本，只读取表单并丢弃该次数据变更。取消不会再次执行脚本。保存时重新生成表单并核对各字段，包括初始值和选项。先填入全部新值，再逐项触发发生变化的控件的 `input` 和 `change` 处理器，按顺序等待确认回调、销毁回调和插件卸载。任一步失败均放弃本次写入。动态生成的随机字段或当前时间等初始值可能导致校验失败。
 - 多窗口使用安装副本的数据版本作并发校验。数据变化、清空、重新启用或重新安装都会使原表单失效。遇到版本错误，请取消，刷新插件列表后重新打开设置。
-- 命令名称依次取 `langText`、`this.i18n[langKey]` 和 `langKey`。沿用本地安装时复制的语言文件。支持 `when(context)` 控制显示，`enabled(context)` 控制可用性，需同步返回布尔值，直接执行时重新校验。普通命令传入 `source="commandPanel"` 和 `focus="global"`，支持 `callback`、`globalCallback` 和未绑定特定界面的 `execute`。具备多种实现时优先 `execute`。不支持文件树、停靠栏和全局快捷键。
+- 命令名称依次取 `langText`、`this.i18n[langKey]` 和 `langKey`。沿用本地安装时复制的语言文件。支持 `when(context)` 控制显示，`enabled(context)` 控制可用性，需同步返回布尔值，直接执行时重新校验。普通命令传入 `source="commandPanel"` 和 `focus="global"`，支持 `callback`、`globalCallback` 和未绑定特定界面的 `execute`。具备多种实现时优先 `execute`。不支持文件树命令、停靠栏专用命令回调和全局快捷键。
 - 选区命令仍需显式授权。只有在授权的对应命令执行阶段才检查编辑器条件，条件中可以判断 `range.collapsed`，不能获取选中文字、插入内容或读取文档。原有选区回调仍仅能访问已授权的片段，替换需用户预览确认，插件数据变更不保存。
 
 ## 限制和验证

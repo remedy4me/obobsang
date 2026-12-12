@@ -1,6 +1,7 @@
 //! Each explicit command gets a new QuickJS runtime in a short-lived child.
 //! No host functions, module loader, Tauri window or SQLite handle are exposed.
 pub mod editor;
+pub mod panel;
 pub mod settings;
 use crate::{
     Error, Result, Store,
@@ -28,6 +29,7 @@ struct Request {
     snapshot: String,
     selection: Option<String>,
     settings: Option<String>,
+    panel: Option<String>,
 }
 
 struct Origin {
@@ -56,6 +58,7 @@ struct WorkerOutput {
     files: Files,
     replacement: Option<String>,
     settings: Option<Vec<settings::Field>>,
+    panel: Option<panel::Screen>,
 }
 
 #[derive(Serialize, Debug)]
@@ -155,6 +158,7 @@ impl Store {
                 selected,
                 snapshot,
                 selection: None,
+                panel: None,
                 settings: None,
             },
         })
@@ -163,7 +167,8 @@ impl Store {
     pub fn finish_plugin(&self, pending: Pending) -> Result<PluginOutput> {
         let Pending { origin, result } = pending;
         result.check(origin.command.as_deref())?;
-        if result.replacement.is_some()
+        if result.panel.is_some()
+            || result.replacement.is_some()
             || origin.command.as_ref().is_some_and(|key| {
                 !result
                     .commands
@@ -262,14 +267,19 @@ impl Request {
             .with(|ctx| -> rquickjs::Result<String> {
                 let runner: Function = ctx.eval(include_str!("plugin_host.js"))?;
                 let controls: Function = ctx.eval(include_str!("plugin_settings.js"))?;
+                let panel: Function = ctx.eval(include_str!("plugin_panel.js"))?;
+                let hosts = rquickjs::Object::new(ctx.clone())?;
+                hosts.set("settingsHost", controls)?;
+                hosts.set("settings", self.settings)?;
+                hosts.set("panelHost", panel)?;
+                hosts.set("panel", self.panel)?;
                 let promise: Promise = runner.call((
                     self.source,
                     self.options,
                     self.selected,
                     self.snapshot,
                     self.selection,
-                    self.settings,
-                    controls,
+                    hosts,
                 ))?;
                 promise.finish()
             })
@@ -302,6 +312,7 @@ mod tests {
     fn run(src: &str, selected: Option<&str>) -> Result<WorkerOutput> {
         Request {
             snapshot: "{}".into(),
+            panel: None,
             selection: None,
             settings: None,
             source: src.to_owned(),
