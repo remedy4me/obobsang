@@ -39,6 +39,8 @@ jobs:
         run: node renderer/editor-session.test.cjs
       - name: Check editor saves and close acknowledgements
         run: node renderer/saves.test.cjs
+      - name: Check the self-hosted WebDAV menu's read-only contract
+        run: node renderer/webdav.test.cjs
       - name: Install Rust and rustfmt
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --no-self-update
       - name: Check Rust formatting
@@ -137,6 +139,18 @@ jobs:
         with:
           go-version: '1.26.11'
           cache: false
+      - name: Test native read-only WebDAV against a disposable loopback service
+        if: ${{ !cancelled() && steps.desktop_host.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          LC_ALL: C.UTF-8
+          GDK_SCALE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
+            sh -ec 'exec python3 -B tests/renderer_webdav_desktop.py --binary "$1" --private-display "$DISPLAY"' \
+            sh "$PWD/target/debug/obobsang-siyuan"
       - name: Build the unmodified reference kernel from the renderer pin
         id: reference_build
         if: ${{ !cancelled() && steps.reference_go.outcome == 'success' }}

@@ -285,7 +285,8 @@ impl Workspaces {
         let state = self.state.try_lock().map_err(|_| BUSY)?;
         Ok(
             json!({"current":self.current,"entries":state.index.entries,"restart":!self.cli,"recovery":self.recovery,
-                "backup":cfg!(target_os = "linux"),"export":cfg!(target_os = "linux")}),
+                "backup":cfg!(target_os = "linux"),"export":cfg!(target_os = "linux"),
+                "webdav":cfg!(target_os = "linux")}),
         )
     }
 

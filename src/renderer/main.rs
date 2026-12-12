@@ -6,6 +6,7 @@ mod close;
 mod media;
 mod prefs;
 mod recovery;
+mod webdav;
 mod window;
 mod workspace;
 use obobsang::{
@@ -238,6 +239,7 @@ fn main() {
             clipboard::renderer_paste_image,
             window::renderer_window,
             workspace::renderer_workspace,
+            webdav::renderer_webdav_head,
             close::renderer_close
         ])
         .run(tauri::generate_context!("renderer/tauri.conf.json"))
