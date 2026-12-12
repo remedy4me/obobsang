@@ -212,7 +212,8 @@ enum Action {
         book: i64,
         sid: String,
     },
-    RoundAction {
+    #[serde(rename = "round_action")]
+    UpdateRound {
         book: i64,
         sid: String,
         token: String,
@@ -950,7 +951,7 @@ fn run(
             json!(store.start_round(book, &scope, &token)?)
         }
         Action::StudyRound { book, sid } => json!(store.study_round(book, &sid)?),
-        Action::RoundAction {
+        Action::UpdateRound {
             book,
             sid,
             token,
