@@ -1493,6 +1493,14 @@ fn main() {
                         .unwrap();
                     return;
                 }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_S3") {
+                    let source = fs::read_to_string(path).unwrap();
+                    window
+                        .eval(format!("window.testBucketJSON={};", json!(source)))
+                        .unwrap();
+                    window.eval(include_str!("../tests/s3_desktop.js")).unwrap();
+                    return;
+                }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_TRANSFERS") {
                     // Only synthetic, per-run loopback fixtures in a smoke profile.
                     let source = fs::read_to_string(path).unwrap();

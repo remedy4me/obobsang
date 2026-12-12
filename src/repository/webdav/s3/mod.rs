@@ -42,6 +42,12 @@ impl Remote {
     }
 }
 
+impl From<Remote> for super::Remote {
+    fn from(remote: Remote) -> Self {
+        remote.0
+    }
+}
+
 impl Deref for Remote {
     type Target = super::Remote;
     fn deref(&self) -> &Self::Target {

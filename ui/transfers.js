@@ -7,7 +7,7 @@ const texts = {
     decrypt: ["解密", "核对来源", "创建明文副本"]
 };
 
-export function openTransfer(api, notebook, downloads) {
+export function openTransfer(api, notebook, downloads, s3 = false) {
     if (document.querySelector("#transferDialog[open]")) return;
     const dialog = document.createElement("dialog");
     dialog.id = "transferDialog";
@@ -31,7 +31,7 @@ export function openTransfer(api, notebook, downloads) {
     const modes = get("Modes");
     const notify = get("Notice");
     const controls = new Map();
-    get("Title").textContent = notebook ? "原版笔记本转换" : "WebDAV 加密快照";
+    get("Title").textContent = notebook ? "原版笔记本转换" : s3 ? "S3 加密快照" : "WebDAV 加密快照";
     const choices = notebook ? ["encrypt","decrypt"] : downloads ? ["download","upload"] : ["upload"];
     let kind, busy = false, pending = null;
 
@@ -51,8 +51,22 @@ export function openTransfer(api, notebook, downloads) {
         fields.append(label);
         controls.set(name, input);
     }
-    function forget() {
+    function addStyle() {
+        const label = document.createElement("label");
+        label.textContent = "桶的访问方式";
+        const select = document.createElement("select");
+        select.id = "transferStyle";
+        select.append(new Option("路径式 · 端点/桶名/repo/", "path"),
+            new Option("虚拟主机式 · 桶名.域名/repo/", "virtual"));
+        label.append(select);
+        fields.append(label);
+        controls.set("Style", select);
+    }
+    function clearPasswords() {
         for (const input of controls.values()) if (input.type === "password") input.value = "";
+    }
+    function forget() {
+        clearPasswords();
         pending = null;
     }
     function refresh() {
@@ -91,11 +105,22 @@ export function openTransfer(api, notebook, downloads) {
             add("Key", encrypt ? "新主密码" : "笔记本主密码", "", true);
             if (encrypt) add("Repeat", "再次输入新主密码", "", true);
         } else {
-            notify.textContent = "仅连接可信站点，检查时会发送用户名及专用密码。同步目录下会自动追加 siyuan/repo。仓库口令仅在本机使用，快照索引未加密。";
-            add("Endpoint", "WebDAV 根地址", "https://example.com/dav");
-            add("Directory", "相对同步目录", "例如 notes");
-            add("Username", "用户名");
-            add("Password", "WebDAV 专用密码", "", true);
+            if (s3) {
+                notify.textContent = "请使用已创建的专用桶。仅向可信端点发送签名请求和临时令牌。桶内固定使用 repo/，索引未加密，仓库口令仅在本机使用。";
+                add("Endpoint", "S3 服务端点", "https://s3.example.com");
+                add("Region", "区域", "如 us-east-1");
+                add("Bucket", "桶名称", "如 notes-backup");
+                addStyle();
+                add("AccessKey", "访问密钥 ID", "", true);
+                add("Password", "签名密钥", "", true);
+                add("SessionToken", "临时会话令牌（可选）", "临时凭据需要填写", true);
+            } else {
+                notify.textContent = "仅连接可信站点，检查时会发送用户名及专用密码。同步目录下会自动追加 siyuan/repo。仓库口令仅在本机使用，快照索引未加密。";
+                add("Endpoint", "WebDAV 根地址", "https://example.com/dav");
+                add("Directory", "相对同步目录", "例如 notes");
+                add("Username", "用户名");
+                add("Password", "WebDAV 专用密码", "", true);
+            }
             if (kind === "upload") {
                 add("Source", "本地加密仓库绝对路径", "/…/repositories/…");
                 add("Expected", "上次下载或发布的版本", "仅首次发布到空目录时留空");
@@ -135,6 +160,7 @@ export function openTransfer(api, notebook, downloads) {
     }
     function showHead(target, head) {
         line(target, head.latest ? "远端快照 " + head.latest + " · 历史列表 " + head.indexes + " 项" : "远端为空");
+        if (head.sequence_current === false) line(target, "S3 序号与主版本不一致。请暂停新版本发布，核对主版本和序号引用。");
         if (!head.catalog_current) line(target, "远端历史列表尚未更新。请核对当前快照并重新发布同一版本进行修复。");
     }
     function summary(data) {
@@ -146,7 +172,8 @@ export function openTransfer(api, notebook, downloads) {
         } else if (kind === "upload") {
             const report = data.report;
             line(result, "已发布 " + report.latest + " · 上传 " + report.uploaded + " 个对象，复用 " + report.reused + " 个");
-            if (!report.catalog_current) line(result, "主版本已发布，历史列表未更新。请使用相同仓库和新版本号修复历史列表。");
+            if (report.sequence_current === false) line(result, "主版本已发布，S3 序号更新未确认。请核对远端后用同一快照修复。");
+            else if (!report.catalog_current) line(result, "主版本已发布，历史列表未更新。请使用相同仓库和新版本号修复历史列表。");
             if (!report.lease_released) line(result, "写入锁释放未确认，请稍后查询远端。");
             if (data.token) output("Token", "请保留此版本供下次发布使用", data.token);
             else line(result, "无法确认该版本仍为最新，请先重新下载并核对远端内容。");
@@ -163,7 +190,7 @@ export function openTransfer(api, notebook, downloads) {
     function read() {
         const val = name => controls.get(name)?.value || "";
         for (const [name, input] of controls) {
-            if (name === "Expected" || name === "Backup" || (kind === "download" && name === "Key")) continue;
+            if (name === "Expected" || name === "Backup" || name === "SessionToken" || (kind === "download" && name === "Key")) continue;
             if (!input.value.trim()) {
                 input.focus();
                 throw Error("请补全" + input.parentElement.firstChild.textContent + "。");
@@ -179,7 +206,11 @@ export function openTransfer(api, notebook, downloads) {
             return {kind,source,key};
         }
         if (kind === "decrypt") return {kind,source,key,backup:val("Backup") || null};
-        const site = {endpoint:val("Endpoint"),directory:val("Directory"),username:val("Username"),password:val("Password")};
+        const site = s3 ? {
+            provider:"s3",endpoint:val("Endpoint"),region:val("Region"),bucket:val("Bucket"),
+            path_style:val("Style") === "path",access_key:val("AccessKey"),secret_key:val("Password"),
+            session_token:val("SessionToken") || null
+        } : {provider:"webdav",endpoint:val("Endpoint"),directory:val("Directory"),username:val("Username"),password:val("Password")};
         if (kind === "upload") return {kind,site,source,key,expected:val("Expected").trim() || "empty"};
         return {kind,site,key};
     }
@@ -204,7 +235,7 @@ export function openTransfer(api, notebook, downloads) {
             const head = await act({kind:"head",site});
             if (!head.latest || !request.key) {
                 showHead(result, head);
-                if (head.latest) line(result, "只检查了远端版本。要下载，请重新输入专用密码和仓库口令。");
+                if (head.latest) line(result, "只检查了远端版本。要下载，请重新输入服务凭据和仓库口令。");
                 result.hidden = false;
                 return;
             }
@@ -212,7 +243,10 @@ export function openTransfer(api, notebook, downloads) {
             line(review, "仅下载最新加密快照到本地新仓库。");
             pending = {...request,expected:head.token};
         }
-        line(review, site.endpoint.replace(/\/$/, "") + "/" + site.directory + "/siyuan/repo");
+        if (s3) {
+            line(review, "端点 " + site.endpoint + " · 区域 " + site.region);
+            line(review, "桶 " + site.bucket + " · 目录 repo/ · " + (site.path_style ? "路径式" : "虚拟主机式"));
+        } else line(review, site.endpoint.replace(/\/$/, "") + "/" + site.directory + "/siyuan/repo");
     }
     async function execute() {
         if (busy) return;
@@ -225,6 +259,7 @@ export function openTransfer(api, notebook, downloads) {
             return;
         }
         const confirmed = Boolean(pending);
+        clearPasswords();
         busy = true;
         refresh();
         status.textContent = confirmed ? "正在" + texts[kind][0] + "，请保持窗口打开…" : "正在核对…";
@@ -247,7 +282,7 @@ export function openTransfer(api, notebook, downloads) {
             refresh();
             if (pending) reset.focus();
             else if (!result.hidden) result.querySelector("input")?.focus();
-            else (controls.get("Password") || controls.get("Key")).focus();
+            else (controls.get("AccessKey") || controls.get("Password") || controls.get("Key")).focus();
         }
     }
     reset.onclick = () => {
@@ -255,7 +290,7 @@ export function openTransfer(api, notebook, downloads) {
         forget();
         clear();
         refresh();
-        (controls.get("Password") || controls.get("Key")).focus();
+        (controls.get("AccessKey") || controls.get("Password") || controls.get("Key")).focus();
     };
     form.onsubmit = event => {
         event.preventDefault();

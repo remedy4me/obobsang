@@ -68,3 +68,4 @@
 #mergeReview .row:last-child{margin-top:10px}
 @media(max-width:680px){#mergeDialog .mergeColumns{grid-template-columns:1fr}}
 @media(prefers-color-scheme:dark){#mergeError{color:#f8a193}}
+#transferStyle{display:block;width:100%;margin-top:5px}

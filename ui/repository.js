@@ -38,20 +38,21 @@ export function openRepository(api, book, bookName) {
     const create = button("repoCreate", "创建加密快照");
     const restore = button("repoRestore", "恢复到新目录");
     const dav = button("repoWebdav", "WebDAV");
+    const s3 = button("repoS3", "S3");
     const notebook = button("repoNotebook", "笔记本转换");
     const merge = button("repoMerge", "合并快照");
-    merge.hidden = notebook.hidden = dav.hidden = true;
-    modes.append(create, restore, dav, merge, notebook);
+    merge.hidden = notebook.hidden = s3.hidden = dav.hidden = true;
+    modes.append(create, restore, dav, s3, merge, notebook);
     api("transfer", {request:{kind:"supported"}}).then(support => {
-        dav.hidden = false;
+        s3.hidden = dav.hidden = false;
         notebook.hidden = !support.notebooks;
         merge.hidden = !support.merge;
-        for (const item of [dav, notebook, merge]) item.onclick = () => {
+        for (const item of [dav, s3, notebook, merge]) item.onclick = () => {
             if (busy || !panel.open) return;
             clearSecrets();
             panel.close();
             if (item === merge) openMerge(api);
-            else openTransfer(api, item === notebook, support.downloads);
+            else openTransfer(api, item === notebook, support.downloads, item === s3);
         };
     }).catch(() => {});
 
@@ -140,7 +141,7 @@ export function openRepository(api, book, bookName) {
     function lock(active) {
         busy = active;
         panel.setAttribute("aria-busy", String(active));
-        merge.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
+        merge.disabled = s3.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
         create.disabled = active || !book;
         submit.disabled = secret.input.disabled = active;
         previous.input.disabled = active || !creating;

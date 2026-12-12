@@ -24,22 +24,53 @@ impl Drop for Secret {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Site {
-    endpoint: String,
-    directory: String,
-    username: Secret,
-    password: Secret,
+#[serde(tag = "provider", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Site {
+    Webdav {
+        endpoint: String,
+        directory: String,
+        username: Secret,
+        password: Secret,
+    },
+    S3 {
+        endpoint: String,
+        region: String,
+        bucket: String,
+        path_style: bool,
+        access_key: Secret,
+        secret_key: Secret,
+        session_token: Option<Secret>,
+    },
 }
 
 impl Site {
     fn connect(&self) -> Result<Remote> {
-        Remote::new(
-            &self.endpoint,
-            &self.directory,
-            &self.username.0,
-            &self.password.0,
-        )
+        match self {
+            Site::Webdav {
+                endpoint,
+                directory,
+                username,
+                password,
+            } => Remote::new(endpoint, directory, &username.0, &password.0),
+            Site::S3 {
+                endpoint,
+                region,
+                bucket,
+                path_style,
+                access_key,
+                secret_key,
+                session_token,
+            } => obobsang::repository::s3::Remote::new(
+                endpoint,
+                region,
+                bucket,
+                *path_style,
+                &access_key.0,
+                &secret_key.0,
+                session_token.as_ref().map(|token| token.0.as_str()),
+            )
+            .map(Into::into),
+        }
     }
 }
 
