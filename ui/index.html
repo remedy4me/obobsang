@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="editor-command.css">
 <link rel="stylesheet" href="pdf.css">
 <link rel="stylesheet" href="book-state.css"><link rel="stylesheet" href="native-history.css">
+<link rel="stylesheet" href="dock.css">
 <script type="module" src="app.js"></script></head>
 <body>
 <aside>
@@ -22,6 +23,7 @@
 <input id="files" type="file" accept=".sy,.md,.markdown,.txt" multiple hidden>
 </aside>
 <main>
+<div id="documentDock" role="group" aria-label="文档导航" hidden></div>
 <div class="bar"><span id="status" role="status">正在读取…</span>
 <div id="actions" hidden>
 <button id="pop" title="在新窗口打开 Ctrl / ⌘ + Shift + N">新窗口</button><button id="copy" hidden>另存副本</button><button id="history">历史</button><button id="export">导出 MD</button><button id="links">引用</button><button id="graph">关系图</button><button id="original">导出原文</button><button id="remove">移到回收站</button>

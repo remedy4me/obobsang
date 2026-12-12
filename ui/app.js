@@ -1,3 +1,4 @@
+import {documentDock} from "./dock.js";
 import {readingPosition,restartController,restoreReading} from "./reopen.js";
 import {manageBooks} from "./book-state.js";
 import {editorCommand} from "./editor-command.js";
@@ -63,6 +64,7 @@ async function api(op, args = {}) {
         id:op === "rename_book" || op === "ensure_notebook_document" || op === "restore_native_history" ? result : args.id,
         subtree:["move","apply_tags","undo_tags"].includes(op), books:bookChanges.has(op) || !!rootTitle
     });
+    if (["trash","move","apply_sync_selection","apply_tags","undo_tags"].includes(op)) await dock.reconcile();
     if (rootTitle) {
         // A failed sidebar refresh must not turn a committed write into a retry.
         try { await loadBooks(); }
@@ -164,6 +166,7 @@ async function save(drain = true) {
 }
 
 function savedLocally() {
+    dock.saved();
     restart?.touch();
     $("status").textContent = "已保存到本机";
     $("copy").hidden = true;
@@ -211,6 +214,7 @@ async function loadBooks(selected) {
     for (const id of ["new","begin","daily","import"]) $(id).disabled = !books.length;
     $("book").options[0].textContent = books.length ? "全部笔记" : "无打开的笔记本";
     if (note) updateMeta();
+    await dock.reconcile();
     $("renameBook").hidden = !selectedBook();
 }
 
@@ -252,6 +256,21 @@ const live = liveEditor({
         });
     }
 });
+const dock = documentDock({
+    api, notify, transition, books:()=>books, current:()=>note, area:scrollingArea,
+    changed:()=>dirty || live.dirty, composing:()=>live.composing,
+    cancelSearch:()=>clearTimeout(searchTimer),
+    async open(next,route,scope) {
+        resetView();
+        if (next) {
+            $("book").value = scope?.book && books.some(b=>b.id===next.book) ? next.book : "";
+            treeMode = !!scope?.tree;
+        }
+        await show(next?.id,next,route);
+        if (!next && books.length) $("empty").querySelector("h1").textContent="请选择一篇笔记";
+        await refresh();
+    }
+});
 const openOCR = ocrDialog(api, () => refresh());
 async function openDatabaseBlock(block) {
     const key = {...identity(), block};
@@ -269,6 +288,7 @@ async function openDatabaseBlock(block) {
 }
 
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
+    const from = dock.capture();
     const id = await api("resolve", {id:note.id, target:targetId});
     if (!id) return notify("目标块尚未导入或已在回收站");
     if (id !== note.id) {
@@ -277,7 +297,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
         await show(id);
         await refresh();
     }
-    focusBlock(targetId);
+    focusBlock(targetId,from);
 }), (avId,block) => transition(async () => {
     if (block) return openDatabaseBlock(block);
     const resources = await api("resources", {book:note.book});
@@ -335,11 +355,13 @@ function toggleTask(block, checked) {
     });
 }
 
-async function show(id, snapshot) {
+async function show(id, snapshot, route) {
+    const from = dock.capture();
     finder.reset();
     note = id ? snapshot ?? await api("get", {id}) : null;
     restart?.touch();
     live.reset();
+    const restore = dock.arrive(note,from,route);
     $("copy").hidden = true;
     updateWindowTitle();
     pages.reset();
@@ -349,6 +371,7 @@ async function show(id, snapshot) {
     $("status").textContent = note ? "已保存到本机" : "本地工作区";
     if (!note) {
         displayed = null;
+        $("body").value = $("title").value = $("meta").textContent = "";
         $("empty").querySelector("h1").textContent = !books.length ? "暂无打开的笔记本" :
             trash ? "回收站为空" : $("search").value ? "没有找到笔记" : "从一条笔记开始";
         const hint = $("empty").querySelector("p");
@@ -398,6 +421,7 @@ async function show(id, snapshot) {
     updateMeta();
     updateCount();
     preview.sync();
+    dock.restore(restore);
 }
 
 function updateMeta() {
@@ -424,6 +448,7 @@ function updateMove(book) {
 
 async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
+    if (!reset) dock.scope(params.book,treeMode);
     const selected = books.find(book => book.id === params.book);
     $("localSync").hidden = $("cards").hidden = $("templates").hidden = !selected?.workspace || trash;
     $("tools").hidden = !selected || trash;
@@ -432,7 +457,7 @@ async function refresh(reset = false) {
     $("outline").textContent = treeMode ? "最近编辑" : "目录";
     if (treeMode && selected && !trash && !params.query) {
         const rows = await api("tree", {book: params.book});
-        if (reset) await show(rows.find(row => !row.parent)?.id);
+        if (reset) { await show(rows.find(row => !row.parent)?.id); dock.scope(params.book,treeMode); }
         updateMove(params.book);
         $("items").replaceChildren(tree(rows, row => transition(async () => {
             await show(row.id);
@@ -447,7 +472,7 @@ async function refresh(reset = false) {
         rows.push(...batch);
         if (batch.length < 100) break;
     }
-    if (reset) await show(rows[0]?.id);
+    if (reset) { await show(rows[0]?.id); dock.scope(params.book,treeMode); }
     updateMove(params.book);
     const nodes = rows.map(row => {
         const button = item(row.title, row.preview.trim() || date(row.updated), () =>
@@ -482,6 +507,7 @@ function changed() {
     scheduleSave();
 }
 function scheduleSave() {
+    dock.mark();
     $("status").textContent = "尚未保存";
     updateCount();
     clearTimeout(timer);
@@ -500,6 +526,7 @@ $("copy").onclick = () => queue(async () => {
         const id = await api("create", {book: note.book, draft: data});
         await show(id);
         dirty = false;
+        dock.mark();
         resumeLaunch?.();
         $("copy").hidden = true;
         $("message").hidden = true;
@@ -540,11 +567,7 @@ $("search").onkeydown = event => {
     clearTimeout(searchTimer);
     transition(async () => {
         const target = await api("open_link", {link});
-        resetView();
-        await show(target.id);
-        if (selectedBook() && selectedBook() !== note.book) $("book").value = "";
-        await refresh();
-        focusBlock(target.block);
+        await navigateToBlock(target.id,target.block);
     });
 };
 $("book").onchange = () => {
@@ -1087,12 +1110,13 @@ $("resources").onclick = () => transition(async () => {
         queue(() => assetReport(api, book, (id,block) => {
             $("dialog").close();
             transition(async () => {
+                const from = dock.capture();
                 resetView();
                 await show(id);
                 trash = note.trash;
                 if (selectedBook() !== note.book) $("book").value = "";
                 await refresh();
-                if (block) focusBlock(block);
+                if (block) focusBlock(block,from);
             });
         }, () => {
             panel.close();
@@ -1168,6 +1192,7 @@ $("attachment").onchange = () => {
 
 $("pop").onclick = () => transition(() => window.__TAURI__.core.invoke("open_note", {id:note.id}));
 changes.onmessage = event => queue(async () => {
+    if (!event.data.books) await dock.reconcile(event.data.subtree ? null : event.data.id);
     if (event.data.books) {
         await reconcileBooks();
         if (inactiveNote() || !event.data.id) return;
@@ -1193,7 +1218,7 @@ changes.onmessage = event => queue(async () => {
     await refresh();
 });
 
-function focusBlock(targetId) {
+function focusBlock(targetId,from) {
     const block = Array.from($("reader").querySelectorAll("[data-block]")).find(el => el.dataset.block === targetId);
     if (block?.tagName === "ARTICLE") {
         $("reader").scrollTop = 0;
@@ -1201,6 +1226,7 @@ function focusBlock(targetId) {
         block.scrollIntoView({block:"center"});
         block.animate([{backgroundColor:"#ed995566"}, {backgroundColor:"transparent"}], 1800);
     }
+    if (block) dock.jump(from);
 }
 
 const today = new Date();
@@ -1235,12 +1261,7 @@ for (const key of ["bookmarks", "tags"]) {
         for (const row of rows) {
             $("versions").append(item(row.label, row.title || "无标题", () => {
                 $("dialog").close();
-                transition(async () => {
-                    resetView();
-                    await show(row.note);
-                    await refresh();
-                    focusBlock(row.block);
-                });
+                jumpToBlock(row.note,row.block);
             }));
         }
     });
@@ -1255,12 +1276,13 @@ $("editTitle").onclick = () => transition(() => openTitle(identity()));
 const openAttributes = attributeEditor(api, async id => { await show(id); await refresh(); });
 $("attributes").onclick = () => transition(() => openAttributes(identity()));
 async function navigateToBlock(id, block) {
+    const from = dock.capture();
     clearTimeout(searchTimer);
     resetView();
     await show(id);
     if (selectedBook() && selectedBook() !== note.book) $("book").value = "";
     await refresh();
-    if (block) focusBlock(block);
+    if (block) focusBlock(block,from);
 }
 function jumpToBlock(id, block) {
     return transition(() => navigateToBlock(id, block));

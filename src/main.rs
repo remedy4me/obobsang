@@ -574,6 +574,9 @@ enum Action {
         query: String,
         offset: u32,
     },
+    TabHeads {
+        ids: Vec<i64>,
+    },
     Get {
         id: i64,
     },
@@ -1307,6 +1310,7 @@ fn run(
             query,
             offset,
         } => json!(store.list(book, trash, &query, offset)?),
+        Action::TabHeads { ids } => json!(store.tab_heads(&ids)?),
         Action::Get { id } => json!(store.get(id)?),
         Action::Create { book, draft } => json!(store.create(book, draft)?),
         Action::Save {
@@ -1659,6 +1663,17 @@ fn main() {
                     if window.label() == "main" {
                         window
                             .eval(include_str!("../tests/book_state_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(fixture) = std::env::var("OBOBSANG_TEST_DOCK") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.dockFixture={};", json!(fixture)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/dock_desktop.js"))
                             .unwrap();
                     }
                     return;

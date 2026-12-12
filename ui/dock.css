@@ -1,0 +1,26 @@
+#documentDock{display:flex;align-items:center;gap:2px;height:41px;flex:none;min-width:0;padding:4px 10px 0;background:var(--side);border-bottom:1px solid var(--line)}
+#documentDock svg{width:17px;height:17px;display:block;flex:none;stroke:currentColor;stroke-width:1.7;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#documentDock button,#dockMore{display:flex;align-items:center;justify-content:center;flex:none;height:28px;width:28px;padding:0;color:var(--muted);border-radius:6px}
+#documentDock>button:disabled{opacity:.34}
+#documentDock>button:disabled:hover{background:transparent}
+#dockTabs{display:flex;min-width:0;flex:1;gap:2px;overflow:auto hidden;scrollbar-width:none;align-self:stretch;padding:0 2px;margin:0 4px}
+#dockTabs::-webkit-scrollbar{display:none}
+#dockMore{position:relative;overflow:hidden}
+#dockMore:is(:hover,:focus-within){background:var(--active)}
+#dockPicker{position:absolute;inset:0;opacity:0;width:100%;height:100%}
+.dock-item{display:flex;align-items:center;flex:0 0 clamp(132px,14vw,204px);border-radius:8px 8px 0 0;min-width:0;padding:0 4px 0 0;border:1px solid transparent;border-bottom:0;position:relative}
+.dock-item:not(.active):hover{background:var(--active)}
+.dock-item.active{background:var(--paper);border-color:var(--line);box-shadow:inset 0 2px 0 var(--accent)}
+#documentDock button[role=tab]{flex:1;justify-content:flex-start;width:auto;height:100%;gap:7px;padding:0 3px 0 10px;font-size:13px;background:transparent;min-width:0}
+#documentDock [role=tab] span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;unicode-bidi:isolate}
+#documentDock [role=tab] svg{width:14px;height:14px}
+#documentDock [aria-selected=true]{color:var(--ink);font-weight:600}
+#documentDock [aria-selected=true] svg{color:var(--link,var(--accent))}
+#documentDock .draft [role=tab] svg{display:none}
+#documentDock .draft [role=tab]::before{content:"";width:7px;height:7px;margin:0 3px 0 4px;flex:none;background:#c28236;border-radius:50%}
+#documentDock .dock-close{width:22px;height:22px;opacity:.58}
+#documentDock .dock-close svg{width:14px;height:14px}
+#documentDock .dock-close:hover{background:var(--line);opacity:1;color:var(--ink)}
+#documentDock[aria-busy=true]{cursor:progress}
+@media(max-width:840px){#documentDock{padding-inline:4px}.dock-item{flex-basis:116px}}
+@media(max-height:680px){#documentDock{height:34px;padding-top:2px}}
