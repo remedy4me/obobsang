@@ -130,6 +130,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
         const assets = new Map();
         for (const item of resources) if (!assets.has(item.path)) assets.set(item.path, item);
         const headings = [];
+        const hosts = new WeakMap();
         const loading = new WeakMap();
         observer = new IntersectionObserver(entries => {
             for (const entry of entries) {
@@ -269,6 +270,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
             if (node.Children?.length) {
                 for (const child of node.Children) el.append(build(child));
             } else if (node.Data && !["td","th","br","hr"].includes(tag)) el.textContent = node.Data;
+            if (kind === "NodeHeading" || kind === "NodeParagraph") hosts.set(node,el);
             if (kind === "NodeHeading") {
                 // Generated numbers stay outside the text copied or searched.
                 const number = node.ID && headingNumbers?.[node.ID];
@@ -294,6 +296,11 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
                 outline.value = "";
             };
         }
+        return {hosts,updateHeading(el) {
+            const option = outline.options[headings.indexOf(el)+1];
+            const prefix = el.dataset.headingNumber ? el.dataset.headingNumber + " " : "";
+            if (option) option.text = prefix + el.textContent.slice(0,80);
+        }};
     }
     return {reset,render};
 }

@@ -16,6 +16,7 @@ pub mod graph;
 #[cfg(target_os = "linux")]
 pub mod instance;
 pub mod launch;
+pub mod live;
 pub mod local_sync;
 pub mod markdown;
 pub mod math;

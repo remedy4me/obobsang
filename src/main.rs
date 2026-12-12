@@ -380,6 +380,12 @@ enum Action {
         id: i64,
         revision: i64,
     },
+    EditLive {
+        id: i64,
+        revision: i64,
+        edits: Vec<obobsang::blocks::Edit>,
+        lines: Vec<obobsang::live::Line>,
+    },
     Edit {
         id: i64,
         revision: i64,
@@ -880,6 +886,12 @@ fn run(
             view["numbers"] = numbers;
             view
         }
+        Action::EditLive {
+            id,
+            revision,
+            edits,
+            lines,
+        } => json!(store.edit_live(id, revision, edits, lines)?),
         Action::Edit {
             id,
             revision,
@@ -1372,6 +1384,15 @@ fn main() {
                         json!(include_str!("../tests/fixtures/nested.sy")),
                         include_str!("../tests/nested_desktop.js")
                     ))
+                    .unwrap();
+                window
+                    .eval(format!(
+                        "window.testLive={};",
+                        include_str!("../tests/fixtures/live.sy")
+                    ))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/live_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/table_spans_desktop.js"))

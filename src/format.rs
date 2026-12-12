@@ -49,6 +49,10 @@ fn leaf(node: &Value) -> bool {
         })
 }
 
+pub(crate) fn editable(node: &Value) -> bool {
+    Span::read(std::slice::from_ref(node), 0, 0, None).is_ok()
+}
+
 struct Span<'a> {
     node: &'a Value,
     ial: Option<&'a Value>,

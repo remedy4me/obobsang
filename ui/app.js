@@ -18,6 +18,7 @@ import {openRepository} from "./repository.js";
 import {openReferences} from "./references.js";
 import {openGraph} from "./graph.js";
 import {ocrDialog} from "./ocr.js";
+import {liveEditor} from "./live-editor.js";
 import {reader} from "./reader.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
@@ -32,7 +33,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
 const bookChanges = new Set(["change_book","workspace","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -89,7 +90,8 @@ function queue(fn) {
             $("dialogError").hidden = false;
             $("dialogError").textContent = String(error);
         } else notify(String(error));
-        if (dirty) {
+        if (live.dirty) live.failed(String(error));
+        if (dirty || live.dirty) {
             $("status").textContent = "保存失败";
             $("copy").hidden = false;
         }
@@ -97,10 +99,25 @@ function queue(fn) {
     return work;
 }
 
-async function save() {
+async function save(drain = true) {
     clearTimeout(timer);
-    while (dirty) {
+    while (dirty || live.dirty) {
         if (inactiveNote()) throw Error("当前笔记本已关闭或移入回收站。草稿已保留，请在「管理」里还原并打开后保存。");
+        if (live.composing) return;
+        if (!dirty) {
+            $("status").textContent = "保存中…";
+            const saved = await live.flush();
+            note.revision = saved.revision;
+            note.body = saved.body;
+            $("body").value = saved.body;
+            displayed.body = $("body").value;
+            updateCount();
+            if (!dirty && !live.dirty && !live.composing) savedLocally();
+            // Background saves take one immutable batch. Keystrokes received
+            // during IPC have their own timer. Navigation drains everything.
+            if (!drain) break;
+            continue;
+        }
         const values = formValues();
         const snapshot = draft(values);
         $("status").textContent = "保存中…";
@@ -110,20 +127,26 @@ async function save() {
         updateWindowTitle();
         displayed = values;
         dirty = displayed.title !== $("title").value || displayed.body !== $("body").value;
-        if (!dirty) {
-            $("status").textContent = "已保存到本机";
-            $("copy").hidden = true;
-            resumeLaunch?.();
-        }
+        live.clearHistory();
+        if (!dirty && !live.dirty && !live.composing) savedLocally();
     }
+}
+
+function savedLocally() {
+    $("status").textContent = "已保存到本机";
+    $("copy").hidden = true;
+    $("liveFailure").hidden = true;
+    resumeLaunch?.();
 }
 
 // 切换笔记时暂停输入，确保异步读取不会覆盖刚输入的内容。
 function transition(fn) {
     return queue(async () => {
+        if (live.composing) return notify("请先完成输入法选字。");
         $("editor").inert = true;
         try {
             await save();
+            live.stop();
             await fn();
         } finally {
             $("editor").inert = false;
@@ -161,6 +184,42 @@ async function loadBooks(selected) {
 
 const preview = installPreview(api);
 const finder = documentFind();
+const live = liveEditor({
+    api,note:() => note,notify,
+    changed:() => {
+        finder.reset();
+        if (!dirty && !live.dirty) savedLocally();
+        else scheduleSave();
+    },
+    finish:() => transition(() => refresh()),
+    replay:back => {
+        let resume;
+        transition(async () => {
+            const top = $("reader").scrollTop;
+            resume = await live.restore(back,async id => {
+                await show(id);
+                $("reader").scrollTop = top;
+            });
+            await refresh();
+        }).then(() => resume?.());
+    },
+    reload:() => {
+        const id = note?.id;
+        if (!id || live.composing || !confirm("放弃此笔记的未保存正文和标题，重新加载磁盘中的版本？")) return;
+        const generation = live.generation, title = $("title").value;
+        queue(async () => {
+            if (note?.id !== id || live.composing || live.generation !== generation || $("title").value !== title) return;
+            $("editor").inert = true;
+            try {
+                const current = await api("get",{id});
+                dirty = false;
+                clearTimeout(timer);
+                await show(id,current);
+                await refresh();
+            } finally { $("editor").inert = false; }
+        });
+    }
+});
 const openOCR = ocrDialog(api, () => refresh());
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
     const id = await api("resolve", {id:note.id, target:targetId});
@@ -177,7 +236,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
         const key = {...identity(), block};
         const mapping = await api("database_view", key);
         const remember = note.trash ? null : async (view, version) => {
-            if (note?.id !== key.id || dirty || note.revision !== key.revision) {
+            if (note?.id !== key.id || dirty || live.dirty || note.revision !== key.revision) {
                 throw new Error("文档已变化，请重新打开数据库块。");
             }
             const revision = await api("set_database_view", {...key, file:mapping.file, file_revision:version, view});
@@ -245,6 +304,8 @@ function toggleTask(block, checked) {
 async function show(id, snapshot) {
     finder.reset();
     note = id ? snapshot ?? await api("get", {id}) : null;
+    live.reset();
+    $("copy").hidden = true;
     updateWindowTitle();
     pages.reset();
     $("body").hidden = false;
@@ -276,7 +337,8 @@ async function show(id, snapshot) {
             richTitle = Array.isArray(titleNodes);
             richTable = hasRichTable(doc);
             if (!note.trash) await resolveAnchors(doc,titleNodes);
-            pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes, numbers);
+            const view = pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes, numbers);
+            if (!note.trash) live.bind(doc,view);
             $("richTitle").hidden = !richTitle;
             $("title").hidden = richTitle;
             $("body").hidden = true;
@@ -309,7 +371,7 @@ function updateMeta() {
 
 async function showRenamedRoot(current) {
     if (current.revision === note.revision) return;
-    if (dirty) return notify("笔记本的根文档已更新。未保存的编辑已保留。");
+    if (dirty || live.dirty || live.composing) return notify("笔记本的根文档已更新。未保存的编辑已保留。");
     const readerTop = $("reader").scrollTop, bodyTop = $("body").scrollTop;
     const {selectionStart,selectionEnd,selectionDirection} = $("body");
     await show(current.id,current);
@@ -380,18 +442,23 @@ function create() {
 
 function changed() {
     dirty = true;
+    scheduleSave();
+}
+function scheduleSave() {
     $("status").textContent = "尚未保存";
     updateCount();
     clearTimeout(timer);
-    timer = setTimeout(() => queue(async () => {await save(); await refresh();}), 650);
+    timer = setTimeout(() => queue(async () => {await save(false); await refresh();}), 650);
 }
 
 $("copy").onclick = () => queue(async () => {
-    if (!dirty) return;
+    if ((!dirty && !live.dirty) || live.composing) return;
+    if (live.dirty && !confirm("将当前可见正文另存为纯文本副本？副本不含块格式、引用关系和附件。原笔记保持不变。")) return;
     clearTimeout(timer);
     $("editor").inert = true;
     try {
         const data = draft();
+        if (live.dirty) data.body = $("reader").innerText;
         data.title = (data.title || "无标题") + "（副本）";
         const id = await api("create", {book: note.book, draft: data});
         await show(id);
@@ -562,7 +629,7 @@ function bookDialog(mode) {
 async function reconcileBooks() {
     await loadBooks();
     if (inactiveNote()) {
-        if (dirty || document.querySelector('dialog[open]:not(#bookManager)')) {
+        if (dirty || live.dirty || live.composing || document.querySelector('dialog[open]:not(#bookManager)')) {
             clearTimeout(timer);
             $("status").textContent = "笔记本不可用，请还原并打开";
             notify("笔记本已关闭或移入回收站。未保存的编辑已保留。");
@@ -573,10 +640,12 @@ async function reconcileBooks() {
 // Keep management reachable when another window closes a book with a draft.
 $("manageBooks").onclick = () => queue(async () => {
     clearTimeout(searchTimer);
-    if (dirty) {
+    if (live.composing) return notify("请先完成输入法选字。");
+    if (dirty || live.dirty) {
         await loadBooks();
         if (!inactiveNote()) await save();
     }
+    live.stop();
     await manageBooks(api, reconcileBooks);
 });
 $("add").onclick = () => bookDialog("add");
@@ -630,7 +699,7 @@ for (const key of ["original", "export"]) {
     });
 }
 document.addEventListener("keydown", event => {
-    if ((!event.ctrlKey && !event.metaKey) || document.querySelector("dialog[open]")) return;
+    if (live.composing || event.isComposing || (!event.ctrlKey && !event.metaKey) || document.querySelector("dialog[open]")) return;
     const key = event.key.toLowerCase();
     if (key === "f" && event.shiftKey) {
         event.preventDefault();
@@ -932,8 +1001,10 @@ $("resources").onclick = () => transition(async () => {
 });
 
 $("flatten").onclick = () => {
+    if (live.dirty || live.composing) return notify("请先完成并保存正文编辑。");
     if (!confirm("修改纯文本后，当前版本将不再保留块 ID、格式和引用。可通过历史版本恢复。继续编辑纯文本？")) return;
     finder.reset();
+    live.reset();
     pages.reset();
     $("body").hidden = false;
     $("body").readOnly = false;
@@ -977,7 +1048,7 @@ changes.onmessage = event => queue(async () => {
     if (note && (note.id === event.data.id || event.data.subtree)) {
         const current = await api("get", {id:note.id});
         if (current.revision !== note.revision) {
-            if (dirty || document.querySelector("dialog[open]")) {
+            if (dirty || live.dirty || live.composing || document.querySelector("dialog[open]")) {
                 notify("其他窗口已更新当前笔记。未保存的编辑已保留。");
             } else {
                 $("editor").inert = true;
@@ -1020,7 +1091,7 @@ $("manageTags").onclick = () => transition(async () => {
     await openTagManager({
         api, book, scope, rows, jump:jumpToBlock,
         refresh:async () => {
-            if (note && !dirty) {
+            if (note && !dirty && !live.dirty && !live.composing) {
                 const current = await api("get", {id:note.id});
                 if (current.revision !== note.revision) await show(note.id);
             }
@@ -1088,7 +1159,7 @@ $("cards").onclick = () => transition(() => openCards(api,selectedBook(),note,ju
 $("appearance").onclick = openAppearance;
 $("localSync").onclick = () => transition(() => openLocalSync(api, selectedBook(), async ids => {
     changes.postMessage({subtree:true});
-    if (note && ids.includes(note.id) && !dirty) await show(note.id);
+    if (note && ids.includes(note.id) && !dirty && !live.dirty && !live.composing) await show(note.id);
     await refresh();
 }));
 

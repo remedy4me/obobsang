@@ -1,0 +1,15 @@
+#liveOpen,#liveDone{background:var(--accent);color:white}
+#liveTools,#liveFailure{display:flex;align-items:center;gap:3px;flex-wrap:wrap;padding:5px;border:1px solid var(--line);background:var(--side);border-radius:10px;font-size:13px;margin:0 0 8px}
+#liveTools button,#liveFailure button{padding:5px 8px}
+#liveDone{margin-left:auto}
+#liveFailure{color:var(--ink);border-color:#c26b48;max-height:25vh;overflow:auto}
+#liveReason{flex:1 1 160px;overflow-wrap:anywhere}
+#reader [data-live-line]{cursor:text;min-height:1.2em}
+#reader [data-live-line]:hover{box-shadow:inset 2px 0 var(--line)}
+#reader .liveLine{white-space:pre-wrap;tab-size:4}
+#reader [contenteditable=true]{outline:none;background:color-mix(in srgb,var(--active) 35%,transparent);box-shadow:inset 2px 0 var(--accent);caret-color:var(--accent)}
+#reader .liveToken{white-space:normal;cursor:default}
+#reader .liveGap{display:inline-block;min-width:2px;height:1em;vertical-align:text-bottom}
+#reader .liveLine [data-live-run]{overflow-wrap:anywhere}
+@media(max-width:720px){#liveTools{font-size:12px;gap:1px}#liveTools button{padding:4px 6px}}
+#liveTools [aria-pressed=true]{background:var(--active);color:var(--accent)}

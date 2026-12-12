@@ -1,0 +1,180 @@
+import {format, join, prediction, replace, runs, split} from "./live-model.js";
+
+const containers = new Set(["NodeDocument","NodeList","NodeListItem","NodeBlockquote","NodeSuperBlock","NodeCallout"]);
+const basicBlock = node => ["NodeParagraph","NodeHeading"].includes(node.Type);
+const same = (a,b) => a.length === b.length && a.every((v,i) => v === b[i]);
+const fresh = (path,host) => ({type:"NodeParagraph",path,host,nodes:[],runs:runs([]),created:true,captured:true});
+
+// Paths include the real marker/attribute slots. The rendered order alone
+// cannot distinguish two adjacent list items or separate super blocks.
+export function collectRows(doc, hosts) {
+    const rows = [];
+    function walk(parent,path) {
+        if (!containers.has(parent.Type) || parent.Properties?.fold === "1" || path.length > 62) return;
+        for (const [i,node] of (parent.Children || []).entries()) {
+            if ((parent.Type === "NodeList") !== (node.Type === "NodeListItem")) continue;
+            if (!basicBlock(node)) {
+                if (node.ID) walk(node,[...path,i]);
+                continue;
+            }
+            const host = hosts.get(node), nodes = node.Children ?? [];
+            if (!host || !Array.isArray(nodes) || node.Properties?.fold === "1" || !nodes.length && node.Data ||
+                nodes.some(n => n.Type === "NodeKramdownBlockIAL" || basicBlock(n))) continue;
+            const extra = Object.keys(node).some(k => !["Type","ID","Properties","Children"].includes(k)) ||
+                Object.keys(node.Properties ?? {}).some(k => !["id","updated"].includes(k));
+            rows.push({host,path:[...path,i],type:node.Type,id:node.ID,nodes,protected:extra});
+        }
+    }
+    walk(doc,[]);
+    return rows;
+}
+
+export function prepare(row) {
+    row.runs ??= runs(row.nodes);
+    return row;
+}
+
+function requireId(row) {
+    if (!row?.id && !row?.created) throw Error("此段没有独立块 ID，不能拆分或合并。");
+}
+
+function splitLines(row, selection, lines, makeHost) {
+    const out = [], edits = [];
+    let current = row, sel = selection;
+    for (const [i,line] of lines.entries()) {
+        if (line || lines.length === 1) {
+            const result = replace(current,sel,line);
+            current = {...current,nodes:result.nodes,runs:runs(result.nodes)};
+            edits.push(...result.edits);
+            sel = {start:result.offset,end:result.offset,bias:result.bias};
+        }
+        if (i < lines.length-1) {
+            requireId(current);
+            const result = split(current,sel);
+            out.push(result.nodes);
+            edits.push(...result.edits);
+            const path = [...current.path];
+            path[path.length-1]++;
+            current = {...fresh(path,null),nodes:result.right,runs:runs(result.right)};
+            sel = {start:0,end:0};
+        }
+    }
+    out.push(current.nodes);
+    const after = out.map((nodes,i) => {
+        const path = [...row.path];
+        path[path.length-1] += i;
+        return {row:i ? fresh(path,makeHost()) : row,nodes};
+    });
+    return {after,edits,offset:sel.end,bias:sel.bias};
+}
+
+// Frames retain immutable leaf arrays only for the changed blocks. Text input
+// coalesces until the next save starts. Never rewrite an in-flight operation.
+export function session(rows, {makeHost,render,changed}) {
+    let pending = [], redo = [], sent = 0;
+    function apply(frame, forward) {
+        const [from,to,point] = forward ? [frame.before,frame.after,frame.end] : [frame.after,frame.before,frame.start];
+        const at = rows.indexOf(from[0].row);
+        const delta = to.length - from.length;
+        if (delta) {
+            const base = from[0].row.path;
+            const depth = base.length-1;
+            for (let j = at+from.length;j < rows.length;j++) {
+                const row = rows[j];
+                if (!same(row.path.slice(0,depth),base.slice(0,depth))) break;
+                row.path = [...row.path];
+                row.path[depth] += delta;
+            }
+            rows.splice(at,from.length,...to.map(item => item.row));
+        }
+        for (const {row,nodes} of to) {
+            row.nodes = nodes;
+            row.runs = runs(nodes);
+        }
+        render(from,to,point);
+        changed();
+    }
+    function submit(before, result, sel, coalesce) {
+        if (!result.edits.length) return false;
+        const row = before[0];
+        const after = result.after ?? [{row,nodes:result.nodes}];
+        const frame = {
+            before:before.map(row => ({row,nodes:row.nodes})),after,edits:result.edits,
+            start:{row:before.at(-1),path:before.at(-1).path,offset:sel.start,bias:sel.bias},
+            end:{row:after.at(-1).row,offset:result.offset,bias:result.bias}
+        };
+        const last = pending.length > sent && pending.at(-1);
+        if (coalesce && last?.typing && last.end.row === row && last.edits.length === 1 &&
+            frame.edits.length === 1 && frame.edits[0].kind === "text" &&
+            last.edits[0].kind === "text" && same(last.edits[0].path,frame.edits[0].path)) {
+            frame.before = last.before;
+            frame.start = last.start;
+            pending.pop();
+        }
+        frame.typing = coalesce;
+        pending.push(frame);
+        redo = [];
+        apply(frame,true);
+        return true;
+    }
+    function type(row,sel,value,multiline = false,typingStyles = []) {
+        const lines = multiline ? value.replace(/\r\n?/g,"\n").split("\n",257) : [value];
+        if (lines.length > 256 || value.length > 1048576) throw Error("单次粘贴最多 256 行、100 万字符。");
+        const result = splitLines(row,sel,lines,makeHost);
+        // Applying an armed style to the first typed candidate uses the
+        // same range commands as formatting already-selected text.
+        if (typingStyles.length && lines.length === 1 && value && sel.start === sel.end) {
+            const after = result.after[0];
+            const selected = {start:sel.start,end:result.offset};
+            for (const style of typingStyles) {
+                const styled = format({...row,nodes:after.nodes,runs:runs(after.nodes)},selected,style);
+                result.edits.push(...styled.edits);
+                after.nodes = styled.nodes;
+            }
+            result.bias = runs(after.nodes).find(p => p.start < result.offset && p.end >= result.offset)?.index;
+        }
+        return submit([row],result,sel,lines.length === 1 && sel.start === sel.end && !typingStyles.length);
+    }
+    function combine(left,right) {
+        if (!left || !right) throw Error("这里没有相邻的段落。");
+        requireId(left);
+        requireId(right);
+        submit([left,right],join(prepare(left),prepare(right)),{start:0},false);
+    }
+    function replay(back) {
+        if (sent) return false;
+        const frame = (back ? pending : redo).pop();
+        if (!frame) return false;
+        (back ? redo : pending).push(frame);
+        apply(frame,!back);
+        return true;
+    }
+    async function flush(send) {
+        if (!pending.length || sent) return;
+        sent = pending.length;
+        const batch = [...pending];
+        const changed = new Set(batch.flatMap(frame => frame.after.map(item => item.row)));
+        const targets = rows.filter(row => changed.has(row));
+        const edits = batch.flatMap(frame => frame.edits);
+        const first = batch[0].start;
+        const point = {path:first.path,offset:first.offset,bias:first.bias};
+        try {
+            const saved = await send({edits,lines:targets.map(prediction)});
+            pending.splice(0,sent);
+            targets.forEach((row,i) => {
+                row.id = saved.ids[i];
+                if (row.id) row.host.dataset.block = row.id;
+            });
+            return {saved,point};
+        } finally {
+            sent = 0;
+        }
+    }
+    return {
+        rows,type,combine,flush,replay,
+        style:(row,sel,style) => submit([row],format(row,sel,style),sel,false),
+        get dirty() { return !!pending.length; },
+        get redo() { return !!redo.length; },
+        get busy() { return !!sent; }
+    };
+}

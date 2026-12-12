@@ -101,6 +101,11 @@ pub enum Edit {
         path: Vec<usize>,
         text: String,
     },
+    InsertInline {
+        parent: Vec<usize>,
+        index: usize,
+        text: String,
+    },
     Insert {
         index: usize,
         text: String,
@@ -387,6 +392,17 @@ impl Store {
         Ok(root)
     }
     pub fn edit(&self, id: i64, revision: i64, edits: Vec<Edit>) -> Result<i64> {
+        self.edit_with(id, revision, edits, false, |_, _| Ok(()))
+            .map(|(version, _)| version)
+    }
+    pub(crate) fn edit_with<T>(
+        &self,
+        id: i64,
+        revision: i64,
+        edits: Vec<Edit>,
+        live: bool,
+        verify: impl FnOnce(&Value, &str) -> Result<T>,
+    ) -> Result<(i64, T)> {
         if edits.is_empty() || edits.len() > 4096 {
             return Err(invalid());
         }
@@ -404,9 +420,10 @@ impl Store {
                     .ok_or(Error::Invalid("每批最多新建 5 万个表格单元格"))?;
             }
         }
-        if edits
-            .iter()
-            .any(|edit| matches!(edit, Edit::ToggleTask { .. } | Edit::Table { .. }))
+        if live
+            || edits
+                .iter()
+                .any(|edit| matches!(edit, Edit::ToggleTask { .. } | Edit::Table { .. }))
         {
             let (current, trash, structured): (i64, bool, bool) = self.0.query_row(
                 "SELECT revision,trash,structure IS NOT NULL FROM notes WHERE id=?",
@@ -436,11 +453,19 @@ impl Store {
         touch(&mut root, &now)?;
         let mut table_cache = None;
         for edit in edits {
+            if live {
+                crate::live::check(&root, &edit)?;
+            }
             if !matches!(edit, Edit::Table { .. }) {
                 table_cache = None;
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::InsertInline {
+                    parent,
+                    index,
+                    text,
+                } => crate::live::insert(&mut root, &parent, index, text, &now)?,
                 Edit::Math { edit } => crate::math_edit::apply(&self.0, &mut root, edit, &now)?,
                 Edit::FormatBlocks {
                     first,
@@ -603,10 +628,11 @@ impl Store {
         }
         let raw = serde_json::to_string(&root).map_err(|_| invalid())?;
         let (_, draft) = siyuan::parse(&raw)?;
+        let verified = verify(&root, &draft.body)?;
         let next = self.write_revision(id, revision, draft, Some(raw))?;
         check_unlinked(&tx, id, &joined)?;
         tx.commit()?;
-        Ok(next)
+        Ok((next, verified))
     }
     pub(crate) fn write_revision(
         &self,

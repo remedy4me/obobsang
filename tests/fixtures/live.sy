@@ -1,0 +1,96 @@
+{
+  "Type": "NodeDocument",
+  "ID": "20261218000000-live000",
+  "Properties": {
+    "id": "20261218000000-live000",
+    "updated": "20261218000000",
+    "title": "原位写作验证"
+  },
+  "Children": [
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261218000001-live001",
+      "Properties": {
+        "id": "20261218000001-live001",
+        "updated": "20261218000001"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "首段"
+        },
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "strong",
+          "TextMarkTextContent": "样式"
+        }
+      ]
+    },
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261218000002-live002",
+      "Properties": {
+        "id": "20261218000002-live002",
+        "updated": "20261218000002"
+      },
+      "Children": [
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "block-ref",
+          "TextMarkBlockRefID": "20261218000001-live001",
+          "TextMarkBlockRefSubtype": "s",
+          "TextMarkTextContent": "链接"
+        },
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "inline-math",
+          "TextMarkInlineMathContent": "x^2"
+        }
+      ]
+    },
+    {
+      "Type": "NodeHeading",
+      "ID": "20261218000003-live003",
+      "Properties": {
+        "id": "20261218000003-live003",
+        "updated": "20261218000003"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "第三段"
+        }
+      ],
+      "HeadingLevel": 2
+    },
+    {
+      "Type": "NodeBlockquote",
+      "ID": "20261218000004-live004",
+      "Properties": {
+        "id": "20261218000004-live004",
+        "updated": "20261218000004"
+      },
+      "Children": [
+        {
+          "Type": "NodeBlockquoteMarker",
+          "Data": ">"
+        },
+        {
+          "Type": "NodeParagraph",
+          "ID": "20261218000005-live005",
+          "Properties": {
+            "id": "20261218000005-live005",
+            "updated": "20261218000005"
+          },
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "引述"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "Spec": "2"
+}
