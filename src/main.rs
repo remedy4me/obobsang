@@ -9,6 +9,13 @@ use tauri::{Manager, State};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Assets {
+        id: i64,
+    },
+    Resolve {
+        id: i64,
+        target: String,
+    },
     Table {
         id: i64,
     },
@@ -166,6 +173,8 @@ fn run(
             store.save_table(id, revision, edits)?;
             Value::Null
         }
+        Action::Assets { id } => json!(store.assets(id)?),
+        Action::Resolve { id, target } => json!(store.resolve_block(id, &target)?),
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),
         Action::List {
@@ -218,6 +227,18 @@ fn run(
 }
 
 #[tauri::command]
+async fn asset(app: tauri::AppHandle, id: i64) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state: State<'_, Mutex<Store>> = app.state();
+        let db = state.lock().map_err(|_| "数据库已锁定")?;
+        db.asset_bytes(id)
+            .map(tauri::ipc::Response::new)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+#[tauri::command]
 async fn dispatch(app: tauri::AppHandle, action: Action) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state: State<'_, Mutex<Store>> = app.state();
@@ -254,9 +275,9 @@ fn main() {
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }
         })
-        .invoke_handler(tauri::generate_handler![dispatch, finish]);
+        .invoke_handler(tauri::generate_handler![dispatch, asset, finish]);
     #[cfg(not(feature = "smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![dispatch]);
+    let builder = builder.invoke_handler(tauri::generate_handler![dispatch, asset]);
     builder
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

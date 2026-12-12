@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod av;
 pub mod blocks;
 mod export;

@@ -74,3 +74,16 @@ button:disabled{opacity:.45;cursor:default}
 #database #tableFilter{width:240px}
 #tableSave{background:var(--accent);color:white;padding:9px 15px}
 #tableError{color:#b04530}
+#reader{overflow:auto;flex:1;line-height:1.85;font-size:16px;overflow-wrap:anywhere;padding-right:10px}
+#reader h1,#reader h2,#reader h3{line-height:1.35;margin:1.25em 0 .5em}
+#reader p{margin:.5em 0}
+#reader blockquote{margin:14px 0;border-left:3px solid #82a89c;padding:5px 16px;background:var(--side)}
+#reader pre,#reader code,#reader kbd{background:var(--side);border-radius:4px;font-size:.92em;padding:2px 5px}
+#reader pre{overflow:auto;padding:14px}
+#reader table{display:block;overflow:auto;border-collapse:collapse}
+#reader td,#reader th{border:1px solid var(--line);padding:7px 12px}
+#reader img,#reader video,#reader audio{max-width:100%;height:auto}
+#reader audio{height:48px}
+#reader .reference{padding:0;font-size:inherit;color:#438c7a;text-decoration:underline;text-underline-offset:3px}
+#headings{max-width:132px;text-overflow:ellipsis}
+#editor>.row{flex-wrap:wrap}

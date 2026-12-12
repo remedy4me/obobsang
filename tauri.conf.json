@@ -6,7 +6,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [{"title":"obobsang", "width":1120, "height":760, "minWidth":760, "minHeight":480, "dragDropEnabled":false}],
-    "security": {"csp":"default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'"}
+    "security": {"csp":"default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'"}
   },
   "bundle": {"active":false}
 }

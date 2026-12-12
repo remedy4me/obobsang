@@ -154,3 +154,38 @@ fn native_book_export_reuses_ids() {
     assert_eq!(r.notes, 1);
     assert!(other.import_workspace(&root.path().join("second")).is_err());
 }
+
+#[test]
+fn assets_stay_in_scope_and_prefer_the_document_copy() {
+    let root = fixture();
+    let data = root.path().join("data");
+    for (folder, bytes) in [("assets", "global"), ("book/assets", "book")] {
+        fs::create_dir_all(data.join(folder)).unwrap();
+        fs::write(data.join(folder).join("demo.bin"), bytes).unwrap();
+    }
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(root.path()).unwrap().books[0];
+    let tree = db.tree(book).unwrap();
+    let items = db.assets(tree[0].id).unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0].path, "assets/demo.bin");
+    assert_eq!(db.asset_bytes(items[0].id).unwrap(), [0, 1, 255]);
+    assert_eq!(
+        db.asset_bytes(db.assets(tree[1].id).unwrap()[0].id)
+            .unwrap(),
+        b"book"
+    );
+    let conf = db
+        .resources(book)
+        .unwrap()
+        .into_iter()
+        .find(|item| item.path.ends_with("conf.json"))
+        .unwrap();
+    assert!(db.asset_bytes(conf.id).is_err());
+    assert_eq!(
+        db.resolve_block(tree[1].id, "parent").unwrap(),
+        Some(tree[0].id)
+    );
+    db.trash(tree[0].id, 1, true).unwrap();
+    assert_eq!(db.resolve_block(tree[1].id, "parent").unwrap(), None);
+}

@@ -1,3 +1,4 @@
+import {reader} from "./reader.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
@@ -83,8 +84,31 @@ async function loadBooks(selected) {
     $("book").value = selected || "";
 }
 
+const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
+    const id = await api("resolve", {id:note.id, target:targetId});
+    if (!id) return notify("目标块尚未导入或已在回收站");
+    if (id !== note.id) {
+        resetView();
+        $("book").value = "";
+        await show(id);
+        await refresh();
+    }
+    const block = Array.from($("reader").querySelectorAll("[data-block]")).find(el => el.dataset.block === targetId);
+    if (block) {
+        block.scrollIntoView({block:"center"});
+        block.animate([{backgroundColor:"#ed995566"}, {backgroundColor:"transparent"}], 1800);
+    }
+}), avId => queue(async () => {
+    const resources = await api("resources", {book:note.book});
+    const file = resources.find(r => ("/" + r.path).endsWith("/storage/av/" + avId + ".json"));
+    if (file) await openTable(api,file);
+    else notify("此工作空间中缺少对应数据库文件");
+}));
+
 async function show(id) {
     note = id ? await api("get", {id}) : null;
+    pages.reset();
+    $("body").hidden = false;
     $("empty").hidden = !!note;
     $("actions").hidden = $("editor").hidden = !note;
     $("status").textContent = note ? "已保存到本机" : "本地工作区";
@@ -97,6 +121,16 @@ async function show(id) {
     $("title").value = note.title;
     $("body").value = note.body;
     $("body").scrollTop = 0;
+    if (note.structured) {
+        try {
+            const [doc, assets] = await Promise.all([api("document", identity()), api("assets", {id})]);
+            pages.render(doc, assets);
+            $("body").hidden = true;
+        } catch (error) {
+            pages.reset();
+            notify("无法显示块结构，已显示纯文本 · " + String(error));
+        }
+    }
     $("title").readOnly = note.trash;
     $("body").readOnly = note.trash || note.structured;
     $("flatten").hidden = note.trash || !note.structured;
@@ -441,6 +475,8 @@ $("resources").onclick = () => transition(async () => {
 
 $("flatten").onclick = () => {
     if (!confirm("修改纯文本后，当前版本将不再保留块 ID、格式和引用。可通过历史版本恢复。继续编辑纯文本？")) return;
+    pages.reset();
+    $("body").hidden = false;
     $("body").readOnly = false;
     $("flatten").hidden = true;
     $("body").focus();

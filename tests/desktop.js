@@ -67,6 +67,7 @@
             await wait("heading", () => el("blockList").firstElementChild.textContent.includes("新增标题"));
             el("blockSave").click();
             await wait("block save", () => !el("blockEditor").open && el("body").value.startsWith("## 新增标题") && el("body").readOnly);
+            await wait("render heading", () => el("reader").querySelector("h2")?.textContent === "新增标题");
             el("book").value = "1";
             el("book").dispatchEvent(new Event("change"));
             await wait("book", () => !el("tools").hidden);
@@ -98,6 +99,12 @@
                     [...el("tableRows").querySelectorAll("input")].some(i => i.value === "桌面端验证"));
                 el("tableClose").click();
                 el("cancel").click();
+                const icons = [...el("items").querySelectorAll("button")].find(b => b.textContent === "图标");
+                icons.click();
+                await wait("open icon note", () => el("title").value === "图标" && el("reader").querySelector("article"));
+                const image = [...el("reader").querySelectorAll("span")].find(s => s.textContent.includes("assets/custom-icon1"));
+                image?.scrollIntoView();
+                await wait("local image", () => [...el("reader").querySelectorAll("img")].some(img => img.naturalWidth > 0));
             }
         }
         await finish("");
