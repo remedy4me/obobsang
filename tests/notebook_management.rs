@@ -227,7 +227,11 @@ fn unsafe_config_is_not_rewritten_and_does_not_change_the_display_name() {
 const BOX: &str = "20251017081234-abc1234";
 const META: &str = ".siyuan/boxDoc.json";
 
-fn notebook_document(title: &str, rich: bool) -> (tempfile::TempDir, Store, i64, i64) {
+fn notebook_document(
+    title: &str,
+    rich: bool,
+    hidden: bool,
+) -> (tempfile::TempDir, Store, i64, i64) {
     let tmp = tempdir().unwrap();
     let folder = tmp.path().join(BOX);
     fs::create_dir_all(folder.join(".siyuan")).unwrap();
@@ -237,13 +241,16 @@ fn notebook_document(title: &str, rich: bool) -> (tempfile::TempDir, Store, i64,
     let mut doc = json!({"ID":BOX,"Type":"NodeDocument","Spec":"7",
         "Properties":{"title":title,"id":BOX,"custom-keep":"原属性"},
         "Children":[{"ID":"20251017081235-abc1235","Type":"NodeParagraph","Children":[{"Type":"NodeText","Data":"完整正文"}]}]});
+    if hidden {
+        doc["Properties"]["custom-hidden"] = json!("true");
+    }
     if rich {
         let nodes =
             json!([{"Type":"NodeTextMark","TextMarkType":"strong","TextMarkTextContent":title}]);
         doc["DocumentTitle"] = json!({"spec":1,"format":"inline-ast","content":nodes.to_string()});
     }
     fs::write(folder.join(format!("{BOX}.sy")), doc.to_string()).unwrap();
-    let mut db = Store::open(":memory:").unwrap();
+    let mut db = Store::open(tmp.path().join("profile.sqlite")).unwrap();
     let book = db.import_workspace(tmp.path()).unwrap().books[0];
     let note = db.tree(book).unwrap()[0].id;
     (tmp, db, book, note)
@@ -251,7 +258,7 @@ fn notebook_document(title: &str, rich: bool) -> (tempfile::TempDir, Store, i64,
 
 #[test]
 fn matching_notebook_document_gets_one_title_revision_and_keeps_its_body() {
-    let (tmp, db, book, note) = notebook_document("原本", false);
+    let (tmp, db, book, note) = notebook_document("原本", false, true);
     let before = db.get(note).unwrap();
     assert!(before.body.contains("完整正文"));
     assert_eq!(
@@ -298,14 +305,21 @@ fn matching_notebook_document_gets_one_title_revision_and_keeps_its_body() {
 
 #[test]
 fn divergent_trashed_or_rich_notebook_document_blocks_partial_rename() {
-    for (title, rich, trash) in [
-        ("不同步", false, false),
-        ("原本", true, false),
-        ("原本", false, true),
+    for (title, rich, trash, hidden) in [
+        ("不同步", false, false, true),
+        ("原本", true, false, true),
+        ("原本", false, true, true),
+        ("原本", false, false, false),
     ] {
-        let (tmp, db, book, note) = notebook_document(title, rich);
+        let (tmp, db, book, note) = notebook_document(title, rich, hidden);
         if trash {
-            db.trash(note, 1, true).unwrap();
+            assert!(db.trash(note, 1, true).is_err());
+            // A profile written by an older release may already have a
+            // notebook document in the trash.
+            rusqlite::Connection::open(tmp.path().join("profile.sqlite"))
+                .unwrap()
+                .execute("UPDATE notes SET trash=1 WHERE id=?", [note])
+                .unwrap();
         }
         let before = db.get(note).unwrap();
         assert!(

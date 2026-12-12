@@ -22,13 +22,21 @@ const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
 const bookChanges = new Set(["workspace","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
+    // Block undo/redo and history restoration both use restore.
+    const rootTitle = note?.notebook_document && args.id === note.id &&
+        (op === "edit_title" || op === "restore" || (op === "save" && args.draft.title !== note.title));
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({
-        id:op === "rename_book" ? result : args.id,
-        subtree:["move","apply_tags","undo_tags"].includes(op), books:bookChanges.has(op)
+        id:op === "rename_book" || op === "ensure_notebook_document" ? result : args.id,
+        subtree:["move","apply_tags","undo_tags"].includes(op), books:bookChanges.has(op) || !!rootTitle
     });
+    if (rootTitle) {
+        // A failed sidebar refresh must not turn a committed write into a retry.
+        try { await loadBooks(); }
+        catch (error) { notify("标题已保存，笔记本列表刷新失败。" + String(error)); }
+    }
     return result;
 }
 function updateWindowTitle() {
@@ -257,6 +265,8 @@ async function show(id, snapshot) {
     $("attributes").hidden = $("blocks").hidden = $("attach").hidden = note.trash;
     $("graph").hidden = $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
+    $("remove").disabled = !!note.notebook_document && !note.trash;
+    $("remove").title = $("remove").disabled ? "笔记本文档不能移到回收站" : "";
     updateMeta();
     updateCount();
     preview.sync();
@@ -264,7 +274,8 @@ async function show(id, snapshot) {
 
 function updateMeta() {
     $("meta").textContent = books.find(b => b.id === note.book)?.name +
-        (note.structured ? "　/　块文档" : "　/　Markdown");
+        (note.structured ? "　/　块文档" : "　/　Markdown") +
+        (note.notebook_document ? "　/　笔记本文档 · 修改标题会同步更改笔记本名称" : "");
 }
 
 async function showRenamedRoot(current) {
@@ -278,19 +289,23 @@ async function showRenamedRoot(current) {
     $("reader").scrollTop = readerTop;
 }
 
+function updateMove(book) {
+    $("move").disabled = !note || note.book !== book || !!note.notebook_document;
+    $("move").title = note?.notebook_document ? "笔记本文档不能移动" : "";
+}
+
 async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
     const selected = books.find(book => book.id === params.book);
     $("localSync").hidden = $("cards").hidden = $("templates").hidden = !selected?.workspace || trash;
     $("tools").hidden = !selected || trash;
     $("renameBook").hidden = !selected;
-    $("resources").textContent = selected?.workspace ? "资源与导出" : "导出";
-    $("move").disabled = !note || note.book !== params.book;
+    updateMove(params.book);
     $("outline").textContent = treeMode ? "最近编辑" : "目录";
     if (treeMode && selected && !trash && !params.query) {
         const rows = await api("tree", {book: params.book});
         if (reset) await show(rows.find(row => !row.parent)?.id);
-        $("move").disabled = !note;
+        updateMove(params.book);
         $("items").replaceChildren(tree(rows, row => transition(async () => {
             await show(row.id);
             await refresh();
@@ -305,7 +320,7 @@ async function refresh(reset = false) {
         if (batch.length < 100) break;
     }
     if (reset) await show(rows[0]?.id);
-    $("move").disabled = !note || note.book !== params.book;
+    updateMove(params.book);
     const nodes = rows.map(row => {
         const button = item(row.title, row.preview.trim() || date(row.updated), () =>
             transition(async () => { await show(row.id); await refresh(); }));
@@ -705,6 +720,7 @@ $("outline").onclick = () => transition(async () => {
     await refresh();
 });
 $("move").onclick = () => transition(async () => {
+    if (!note || note.notebook_document) return;
     const source = books.find(b => b.id === note.book);
     const picker = document.createElement("select");
     picker.id = "moveBook";
@@ -731,7 +747,10 @@ $("move").onclick = () => transition(async () => {
                 await refresh();
             });
         };
-        targets.append(item("笔记本根目录", "", () => move(null)), tree(rows, move));
+        const root = rows.find(row => row.notebook_document);
+        const destinations = root ? rows.filter(row => row !== root).map(row =>
+            row.parent === root.id ? {...row,parent:null} : row) : rows;
+        targets.append(item("笔记本根目录", "", () => move(null)), tree(destinations, move));
     };
     picker.onchange = () => queue(render);
     await render();
@@ -777,7 +796,7 @@ $("resources").onclick = () => transition(async () => {
     const book = selectedBook();
     const files = await api("resources", {book});
     if (!dialog(true)) return;
-    $("heading").textContent = "导入的资源 · " + files.length;
+    $("heading").textContent = "笔记本资源与导出 · " + files.length;
     const imported = books.find(b => b.id === book)?.workspace;
     $("versions").append(item("导出当前版本", imported ? "包含同批全部笔记本，排除回收站" : "以思源格式导出所选笔记本", () => {
         $("dialog").close();
@@ -787,6 +806,29 @@ $("resources").onclick = () => transition(async () => {
         $("dialog").close();
         queue(async () => notify("已导出至 " + await api("snapshot", {book, current: false})));
     }));
+    const root = item("打开笔记本文档", imported
+        ? "不存在时仅在工作空间副本中创建，保留原始目录和文件。修改标题会同步更改笔记本名称。"
+        : "不存在时在本地创建。修改标题会同步更改笔记本名称。", () => {
+        if (!panel.open || panel.inert || !root.isConnected) return;
+        panel.inert = true;
+        panel.setAttribute("aria-busy","true");
+        $("dialogError").hidden = true;
+        clearTimeout(searchTimer);
+        transition(async () => {
+            if (selectedBook() !== book) throw Error("所选笔记本已切换，请重新打开资源与导出。");
+            const id = await api("ensure_notebook_document",{book});
+            const current = await api("get",{id});
+            resetView();
+            await show(id,current);
+            await refresh();
+            panel.close();
+        }).finally(() => {
+            panel.inert = false;
+            panel.setAttribute("aria-busy","false");
+        });
+    });
+    root.id = "notebookDocument";
+    $("versions").append(root);
     const inspect = item("检查附件引用", "仅分析本地副本，包含回收站和历史记录", () =>
         queue(() => assetReport(api, book, id => {
             $("dialog").close();

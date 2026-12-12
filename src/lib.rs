@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod md_import;
 pub mod navigation;
 mod notebook;
+mod notebook_document;
 pub mod ocr;
 pub mod ocr_cache;
 pub mod ocr_engine;
@@ -42,7 +43,7 @@ pub mod title_edit;
 mod unique_json;
 mod worker;
 pub mod workspace;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -91,6 +92,7 @@ pub struct Note {
     pub trash: bool,
     pub imported: bool,
     pub structured: bool,
+    pub notebook_document: bool,
 }
 #[derive(Serialize, Debug)]
 pub struct Summary {
@@ -263,7 +265,8 @@ impl Store {
     }
     pub fn get(&self, id: i64) -> Result<Note> {
         Ok(self.0.query_row(
-            "SELECT id,book,title,body,revision,trash,source_id IS NOT NULL, structure IS NOT NULL FROM notes WHERE id=?",
+            concat!("SELECT n.id,n.book,n.title,n.body,n.revision,n.trash,n.source_id IS NOT NULL,n.structure IS NOT NULL,",
+               include_str!("notebook_document.sql"), " FROM notes n JOIN books b ON b.id=n.book WHERE n.id=?"),
             [id],
             |r| {
                 Ok(Note {
@@ -275,6 +278,7 @@ impl Store {
                     trash: r.get(5)?,
                     imported: r.get(6)?,
                     structured:r.get(7)?,
+                    notebook_document: r.get(8)?,
                 })
             },
         )?)
@@ -339,16 +343,26 @@ impl Store {
     }
     pub fn save(&self, id: i64, revision: i64, d: Draft) -> Result<i64> {
         check(&d)?;
-        let (same, mut structure): (bool, Option<String>) = self.0.query_row(
-            "SELECT body=?,structure FROM notes WHERE id=?",
-            params![d.body, id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
         )?;
+        let (same, mut structure, changed): (bool, Option<String>, bool) = tx
+            .query_row(
+                "SELECT body=?,structure,title<>? FROM notes WHERE id=? AND revision=? AND trash=0",
+                params![d.body, d.title, id, revision],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or(Error::Conflict)?;
         if let Some(raw) = structure.as_ref() {
             let mut root: serde_json::Value =
                 serde_json::from_str(raw.trim_start_matches('\u{feff}'))
                     .map_err(|_| Error::Invalid("文档结构无效"))?;
             siyuan::write_title(&mut root, &d.title)?;
+            if changed {
+                self.sync_notebook_title(id, revision, &d.title, &mut root)?;
+            }
             let now = blocks::stamp(&self.0)?;
             blocks::touch(&mut root, &now)?;
             if !same {
@@ -368,10 +382,19 @@ impl Store {
             }
             structure = Some(root.to_string());
         }
-        self.write_revision(id, revision, d, structure)
+        let next = self.write_revision(id, revision, d, structure)?;
+        tx.commit()?;
+        Ok(next)
     }
     pub fn trash(&self, id: i64, revision: i64, trash: bool) -> Result<()> {
-        let changed = self.0.execute(
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if trash && notebook::document_book(&tx, id)?.is_some() {
+            return Err(Error::Invalid("笔记本文档不能移到回收站"));
+        }
+        let changed = tx.execute(
             "UPDATE notes SET trash=?,revision=revision+1,updated=unixepoch()
              WHERE id=? AND revision=? AND trash<>?",
             params![trash, id, revision, trash],
@@ -379,6 +402,7 @@ impl Store {
         if changed == 0 {
             return Err(Error::Conflict);
         }
+        tx.commit()?;
         Ok(())
     }
     pub fn history(&self, id: i64) -> Result<Vec<Version>> {
@@ -402,7 +426,7 @@ impl Store {
     }
     // A tag batch may restore several notes in the same outer transaction.
     fn restore_revision(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
-        let (mut d, structure): (Draft, Option<String>) = self.0.query_row(
+        let (mut d, mut structure): (Draft, Option<String>) = self.0.query_row(
             "SELECT title,body,structure FROM history WHERE note=? AND revision=?",
             params![id, version],
             |r| {
@@ -419,6 +443,15 @@ impl Store {
             && let Some(body) = siyuan::upgraded_body(raw, &d.body)
         {
             d.body = body;
+        }
+        if notebook::document_book(&self.0, id)?.is_some() {
+            let raw = structure
+                .as_deref()
+                .ok_or(Error::Invalid("历史版本缺少笔记本文档结构"))?;
+            let mut root = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+                .map_err(|_| Error::Invalid("历史文档结构无效"))?;
+            self.sync_notebook_title(id, revision, &d.title, &mut root)?;
+            structure = Some(root.to_string());
         }
         let removed = blocks::removed_ids(&self.0, id, structure.as_deref().unwrap_or("{}"))?;
         let next = self.write_revision(id, revision, d, structure)?;

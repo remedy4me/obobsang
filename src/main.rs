@@ -343,6 +343,9 @@ enum Action {
     Links {
         id: i64,
     },
+    EnsureNotebookDocument {
+        book: i64,
+    },
     AddWorkspaceBook {
         workspace: i64,
         name: String,
@@ -786,6 +789,7 @@ fn run(
         Action::UndoTags { token } => json!(store.undo_tags(&token)?),
         Action::Markers { book, tags } => json!(store.markers(book, tags)?),
         Action::Books => json!(store.books()?),
+        Action::EnsureNotebookDocument { book } => json!(store.ensure_notebook_document(book)?),
         Action::AddWorkspaceBook { workspace, name } => {
             json!(store.add_workspace_book(workspace, &name)?)
         }

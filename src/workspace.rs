@@ -23,6 +23,7 @@ pub struct Entry {
     pub title: String,
     pub parent: Option<i64>,
     pub position: i64,
+    pub notebook_document: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct Resource {
@@ -171,8 +172,7 @@ impl Loader<'_> {
         }
         let label = conf["name"]
             .as_str()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
+            .filter(|v| !v.trim().is_empty())
             .unwrap_or(name(dir)?);
         let mut title = label.to_owned();
         let mut n = 1;
@@ -232,10 +232,13 @@ impl Loader<'_> {
                 )));
             }
             check(&d)?;
+            if siyuan::existing_document(self.db, &id)?.is_some() {
+                return Err(Error::File(format!("文档 {id} 已经存在，未导入任何内容")));
+            }
             let pos = order[&id].as_i64().unwrap_or(i64::MAX);
-            let count = self.db.execute(
+            self.db.execute(
                 "INSERT INTO notes(book,title,body,source_id,source,parent,position,source_path)
-       VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING",
+                 VALUES(?,?,?,?,?,?,?,?)",
                 params![
                     book,
                     d.title,
@@ -247,9 +250,6 @@ impl Loader<'_> {
                     self.relative(file)?
                 ],
             )?;
-            if count == 0 {
-                return Err(Error::File(format!("文档 {id} 已经存在，未导入任何内容")));
-            }
             ids.insert(id, self.db.last_insert_rowid());
             self.report.notes += 1;
         }
@@ -338,17 +338,20 @@ impl Store {
         Ok(report)
     }
     pub fn tree(&self, book: i64) -> Result<Vec<Entry>> {
-        let mut q = self.0.prepare(
-            "SELECT n.id,n.title,p.id,n.position FROM notes n
-   LEFT JOIN notes p ON p.id=n.parent AND p.trash=0 WHERE n.book=? AND n.trash=0
-   ORDER BY n.position,n.title,n.id",
-        )?;
+        let mut q = self.0.prepare(concat!(
+            "SELECT n.id,n.title,p.id,n.position,",
+            include_str!("notebook_document.sql"),
+            " FROM notes n JOIN books b ON b.id=n.book
+             LEFT JOIN notes p ON p.id=n.parent AND p.trash=0 WHERE n.book=? AND n.trash=0
+             ORDER BY n.position,n.title,n.id"
+        ))?;
         Ok(q.query_map([book], |r| {
             Ok(Entry {
                 id: r.get(0)?,
                 title: r.get(1)?,
                 parent: r.get(2)?,
                 position: r.get(3)?,
+                notebook_document: r.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
@@ -398,7 +401,7 @@ impl Store {
     WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
     AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json'
-              OR path GLOB '*/.siyuan/conf.json') AND length(data)=0 AND edited IS NOT NULL)"
+              OR path GLOB '*/.siyuan/conf.json' OR path GLOB '*/.siyuan/boxDoc.json') AND length(data)=0 AND edited IS NOT NULL)"
         ))?;
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {
@@ -496,6 +499,15 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
+        if crate::notebook::document_book(&tx, id)?.is_some() {
+            return Err(Error::Invalid("笔记本文档不能移动"));
+        }
+        // A notebook document acts as the virtual root. Children of that
+        // target are stored directly in the notebook, beside its .sy file.
+        let parent = match parent {
+            Some(p) if crate::notebook::document_book(&tx, p)? == Some(book) => None,
+            other => other,
+        };
         let depth: i64 = if let Some(p) = parent {
             let (cycle, depth): (bool, i64) = tx.query_row(
                 "WITH RECURSIVE parents(id,parent) AS (

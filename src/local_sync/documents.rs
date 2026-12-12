@@ -64,10 +64,21 @@ fn existing(
     let mut stmt=db.prepare(
         "SELECT n.id,n.source_id,n.source_path,n.revision,n.trash,n.source,h.digest,coalesce(h.revision,1),n.book,n.parent
          FROM notes n JOIN books b ON b.id=n.book LEFT JOIN sync_heads h ON h.note=n.id
-         WHERE b.workspace=? AND n.source_path IS NOT NULL ORDER BY n.id")?;
+         WHERE b.workspace=? AND (n.source_path IS NOT NULL OR EXISTS(
+             SELECT 1 FROM source_blocks WHERE block=b.source_path AND note=n.id
+         )) ORDER BY n.id")?;
     let mut rows = stmt.query([workspace])?;
     let mut notes = BTreeMap::new();
     while let Some(row) = rows.next()? {
+        // A generated notebook root may reuse an existing boxDoc.json, so
+        // creation need not bump a metadata revision. It still reserves the
+        // ID and invalidates the preview, but has no imported file to match.
+        if matches!(row.get_ref(2)?, rusqlite::types::ValueRef::Null) {
+            field(hash, b"local-notebook-document");
+            hash.update(row.get::<_, i64>(0)?.to_le_bytes());
+            hash.update(row.get::<_, i64>(3)?.to_le_bytes());
+            continue;
+        }
         let key: String = row.get(1)?;
         let baseline = match row.get::<_, Option<Hash>>(6)? {
             Some(digest) => digest,
@@ -175,6 +186,7 @@ pub(super) fn collect(
             .rsplit_once('/')
             .ok_or(Error::Invalid("文档缺少所属笔记本"))?;
         let notebook = folder.split('/').next().unwrap_or_default();
+        let notebook_document = folder == notebook && key == notebook;
         let book = books.get(notebook).copied();
         let parent_name = folder.contains('/').then(|| format!("{folder}.sy"));
         let parent = parent_name
@@ -267,7 +279,27 @@ pub(super) fn collect(
             false
         };
         ids.register(db, workspace, &raw, changes.len(), existing_id)?;
-        let blocked = if (affected || local_assets) && depends_on_resources(&raw)? {
+        // Sync pulls document files, never notebook configurations. A title
+        // change must not rename only one side. Still allow body-only changes
+        // when import gave the notebook a suffix to avoid a name collision.
+        let (title_conflict, lost_hidden) = if notebook_document {
+            db.query_row(
+                "SELECT b.name<>?1 AND n.title IS NOT ?2,
+                        json_extract(ltrim(n.structure,char(65279)),'$.Properties.custom-hidden') IS 'true'
+                        AND json_extract(?3,'$.Properties.custom-hidden') IS NOT 'true'
+                 FROM books b LEFT JOIN notes n ON n.id=?4 WHERE b.id=?5",
+                params![crate::notebook::project_name(&draft.title), draft.title,
+                        raw.trim_start_matches('\u{feff}'), existing_id, book],
+                |r| Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?)),
+            )?
+        } else {
+            (false, false)
+        };
+        let blocked = if lost_hidden {
+            Some("笔记本文档的隐藏标记缺失，无法安全更新")
+        } else if title_conflict {
+            Some("笔记本文档标题与本地笔记本名不一致，请先处理改名")
+        } else if (affected || local_assets) && depends_on_resources(&raw)? {
             Some("文档可能依赖已变化的资源")
         } else {
             None

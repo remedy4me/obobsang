@@ -44,7 +44,8 @@ dialog::backdrop{background:#101d1836}
 .tree button,#versions .tree button{padding:7px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left;width:auto}
 .tree button:last-child{flex:1}
 #tools button,footer button{font-size:12px;padding:6px}
-#versions p{overflow-wrap:anywhere}
+#versions p,#meta{overflow-wrap:anywhere}
+#notebookDocument small{white-space:normal;line-height:1.6}
 #versions:not(:empty){margin-bottom:12px}
 #dialogError{color:#b04530;overflow-wrap:anywhere}
 #bookTools{gap:4px}

@@ -67,6 +67,67 @@ window.runNotebookSmoke = async (el,input,wait,sources) => {
         check(done() && name() === title,"rename failed");
         check(id() === book && books().length === count,"rename changed notebook identity");
     }
+    const metaMatches = title => name() === title && el("meta").textContent.includes(title) &&
+        el("meta").textContent.includes("笔记本文档");
+    async function openRoot(expectedId) {
+        const book = id(), title = name();
+        el("resources").click();
+        await wait("notebook document action", () => idle() && el("dialog").open && el("notebookDocument"));
+        el("notebookDocument").click();
+        await wait("open notebook document " + book, () => done() && !el("editor").hidden &&
+            id() === book && !el("search").value && metaMatches(title));
+        check(el("move").disabled && el("remove").disabled,"root allowed move or trash");
+        el("attributes").click();
+        await wait("notebook document ID", () => idle() && el("attributeEditor").open && el("attrId").textContent);
+        const block = el("attrId").textContent;
+        check(/^[0-9]{14}-[0-9a-z]{7}$/.test(block) && (!expectedId || block === expectedId),
+            "unexpected root ID " + block + " / " + expectedId);
+        el("attrClose").click();
+        await wait("close root attributes", () => !el("attributeEditor").open);
+        return block;
+    }
+    async function restoreRoot(original) {
+        el("history").click();
+        const version = () => [...el("versions").querySelectorAll("button")]
+            .find(button => button.querySelector("b")?.textContent === original);
+        await wait("root history " + original, () => idle() && el("dialog").open && version());
+        version().click();
+        await wait("restore root " + original, () => done() && metaMatches(original) &&
+            !el("title").hidden && !el("title").readOnly && el("title").value === original);
+    }
+    async function exerciseRoot(book,duplicateName) {
+        const original = name(), plain = original + "普通", rich = original + "加粗";
+        const block = await openRoot();
+        check(!el("title").hidden && !el("title").readOnly && el("title").value === original,
+            "initial root title");
+        input("title",duplicateName);
+        await wait("root rename conflict", () => done() && el("status").textContent.includes("保存失败") &&
+            el("message").textContent.includes("已存在"));
+        check(metaMatches(original) && el("title").value === duplicateName,"plain title draft lost");
+        input("title",plain);
+        await wait("root autosave", () => done() && metaMatches(plain) && el("status").textContent.includes("已保存"));
+        await openRoot(block);
+        check(el("title").value === plain,"plain root not persisted");
+        await restoreRoot(original);
+
+        el("editTitle").click();
+        await wait("style notebook title", () => el("titleEditor").open && el("titlePartText").value === original);
+        el("titleFormats").querySelector('[data-style="strong"]').click();
+        input("titlePartText",duplicateName);
+        el("titleSave").click();
+        await wait("rich root conflict", () => el("titleEditor").open && !el("titleEditor").inert &&
+            el("titleError").textContent.includes("已存在"));
+        check(metaMatches(original) && el("titlePartText").value === duplicateName &&
+            el("titleDraft").value === duplicateName,"rich title draft lost");
+        input("titlePartText",rich);
+        el("titleSave").click();
+        await wait("sync styled root", () => done() && !el("titleEditor").open && metaMatches(rich));
+        await openRoot(block);
+        check(el("title").hidden && el("richTitle").querySelector("strong")?.textContent === rich,
+            "rich root not persisted");
+        await restoreRoot(original);
+        check(id() === book,"root edits changed notebook");
+    }
     async function exercise(book,source,label) {
         const title = label + "文档", body = "未保存的正文 · " + label;
         el("new").click();
@@ -97,6 +158,7 @@ window.runNotebookSmoke = async (el,input,wait,sources) => {
         await select(book);
         check(!el("editor").hidden && name() === label + "改名" &&
             el("title").value === title && el("body").value === body,"draft failed to persist");
+        await exerciseRoot(book,books().find(o => o.value === sibling).textContent);
     }
 
     check(new Set(sources).size === sources.length,"imported notebook IDs");
@@ -108,6 +170,7 @@ window.runNotebookSmoke = async (el,input,wait,sources) => {
             input("search","siyuan://blocks/20210808180117-czj9bvb");
             el("search").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter"}));
             await wait("show guide root",() => done() && !el("search").value && el("title").value === original);
+            await openRoot("20210808180117-czj9bvb");
         }
         const before = el("body").value;
         await rename(label + "来源");

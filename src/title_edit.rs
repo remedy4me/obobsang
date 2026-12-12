@@ -225,6 +225,7 @@ impl Store {
         let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
         let (mut root, nodes) = self.title_source(id, revision)?;
         let title = apply(&mut root, nodes, edits)?;
+        self.sync_notebook_title(id, revision, &title, &mut root)?;
         blocks::touch(&mut root, &blocks::stamp(&tx)?)?;
         // Do not regenerate the Markdown projection during a title-only edit.
         let body = tx.query_row("SELECT body FROM notes WHERE id=?", [id], |r| r.get(0))?;

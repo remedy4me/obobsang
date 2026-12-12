@@ -137,7 +137,9 @@ fn statistics(db: &Connection, book: i64, id: &str, name: &str) -> Result<Value>
     // filesystem timestamps. Count plain drafts without assigning new IDs.
     // A notebook-as-document contributes bytes, but isn't an extra document.
     let (count, size, modified): (i64, u64, Option<i64>) = db.query_row(
-        "SELECT count(*) FILTER (WHERE source_id IS NOT ?2),
+        "SELECT count(*) FILTER (WHERE source_id IS NOT ?2
+                AND id NOT IN (SELECT sb.note FROM source_blocks sb JOIN notes doc ON doc.id=sb.note
+                    WHERE sb.block=?2 AND json_extract(ltrim(doc.structure,char(65279)),'$.ID')=?2)),
                 coalesce(sum(octet_length(coalesce(structure,body))),0),max(updated)
          FROM notes WHERE book=?1 AND trash=0",
         (book, id),

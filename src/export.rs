@@ -187,6 +187,9 @@ impl Store {
             let config = crate::notebook::new_config(&name, 0);
             write_file(output, &format!("{folder}/.siyuan/conf.json"), &config)?;
             self.write_book(book, &folder, output, &mut moved)?;
+            if let Some(meta) = crate::notebook_document::local_metadata(&tx, book, &folder)? {
+                write_file(output, &format!("{folder}/.siyuan/boxDoc.json"), &meta)?;
+            }
         }
         if let Some(bytes) = order {
             write_file(output, crate::tags::order::PATH, &bytes)?;

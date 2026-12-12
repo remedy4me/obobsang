@@ -16,7 +16,16 @@ fn checked_name(name: &str) -> Result<&str> {
     Ok(name)
 }
 
-fn fresh_folder(db: &Connection) -> Result<String> {
+// SiYuan uses kernel language entry 16 for an empty document title.
+pub(crate) fn project_name(title: &str) -> &str {
+    if title.is_empty() {
+        "未命名文档"
+    } else {
+        title
+    }
+}
+
+pub(crate) fn fresh_folder(db: &Connection) -> Result<String> {
     let stamp = blocks::stamp(db)?;
     let mut used = db.prepare(
         "SELECT 1 FROM books WHERE source_path=?1
@@ -66,7 +75,7 @@ pub(crate) fn new_config(name: &str, sort: i64) -> Vec<u8> {
     .into_bytes()
 }
 
-fn renamed(raw: &str, name: &str) -> Result<Vec<u8>> {
+fn renamed(raw: &str, name: &str) -> Result<(Option<String>, Vec<u8>)> {
     crate::unique_json::check(raw).map_err(|_| BAD_CONF)?;
     let fields: BTreeMap<String, &RawValue> = serde_json::from_str(raw).map_err(|_| BAD_CONF)?;
     if fields
@@ -83,7 +92,7 @@ fn renamed(raw: &str, name: &str) -> Result<Vec<u8>> {
     }
     let encoded = serde_json::to_string(name).map_err(|_| BAD_CONF)?;
     let mut out = raw.to_owned();
-    if let Some(old) = fields.get("name") {
+    let previous = if let Some(old) = fields.get("name") {
         // RawValue is a borrowed slice of raw. Replacing that one token
         // preserves unknown extensions, numeric precision and whitespace.
         let token = old.get();
@@ -92,18 +101,105 @@ fn renamed(raw: &str, name: &str) -> Result<Vec<u8>> {
         }
         let start = token.as_ptr().addr() - raw.as_ptr().addr();
         out.replace_range(start..start + token.len(), &encoded);
+        Some(serde_json::from_str::<String>(token).map_err(|_| BAD_CONF)?)
     } else {
         let pos = raw.rfind('}').ok_or(BAD_CONF)?;
         let comma = if fields.is_empty() { "" } else { "," };
         out.insert_str(pos, &format!(r#"{comma}"name":{encoded}"#));
-    }
+        None
+    };
     if out.len() > 16 * 1024 * 1024 {
         return Err(Error::Invalid("笔记本配置超过 16 MiB"));
     }
-    Ok(out.into_bytes())
+    Ok((previous, out.into_bytes()))
+}
+
+pub(crate) fn document_book(db: &Connection, id: i64) -> Result<Option<i64>> {
+    let sql = concat!(
+        "SELECT n.book FROM notes n JOIN books b ON b.id=n.book WHERE n.id=? AND n.trash=0 AND ",
+        include_str!("notebook_document.sql")
+    );
+    Ok(db
+        .prepare_cached(sql)?
+        .query_row([id], |r| r.get(0))
+        .optional()?)
+}
+
+// Call only under the transaction writing the corresponding note revision.
+fn set_name(
+    db: &Connection,
+    book: i64,
+    workspace: Option<i64>,
+    folder: &str,
+    name: &str,
+) -> Result<Option<String>> {
+    if db.execute(
+        "UPDATE OR IGNORE books SET name=? WHERE id=?",
+        params![name, book],
+    )? == 0
+    {
+        return Err(DUPLICATE);
+    }
+    if let Some(workspace) = workspace {
+        let (id, bytes): (i64, Vec<u8>) = db
+            .query_row(
+                "SELECT id,coalesce(edited,data) FROM resources WHERE workspace=? AND path=?",
+                params![workspace, format!("{folder}/.siyuan/conf.json")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(BAD_CONF)?;
+        let (previous, updated) =
+            renamed(std::str::from_utf8(&bytes).map_err(|_| BAD_CONF)?, name)?;
+        if db.execute(
+            "UPDATE resources SET edited=nullif(?1,data),revision=revision+1 WHERE id=?2",
+            params![updated, id],
+        )? != 1
+        {
+            return Err(BAD_CONF);
+        }
+        return Ok(previous.filter(|s| !s.trim().is_empty()));
+    }
+    Ok(None)
 }
 
 impl Store {
+    pub(crate) fn sync_notebook_title(
+        &self,
+        id: i64,
+        revision: i64,
+        title: &str,
+        root: &mut serde_json::Value,
+    ) -> Result<()> {
+        let Some(book) = document_book(&self.0, id)? else {
+            return Ok(());
+        };
+        let (folder, workspace, old, current): (String, Option<i64>, String, i64) =
+            self.0.query_row(
+                "SELECT b.source_path,b.workspace,n.title,n.revision
+                 FROM books b JOIN notes n ON b.id=n.book WHERE n.id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
+        if current != revision {
+            return Err(Error::Conflict);
+        }
+        if root["ID"] != folder || root["Properties"]["custom-hidden"] != "true" {
+            return Err(Error::Invalid("笔记本文档历史标记与当前笔记本不一致"));
+        }
+        let name = project_name(title);
+        if name.trim_matches(' ').is_empty() {
+            return Err(Error::Invalid("笔记本名称不能仅包含空格"));
+        }
+        // A locally disambiguated label may have a numeric suffix. A
+        // formatting-only edit should preserve this label and the raw name.
+        if old != title {
+            set_name(&self.0, book, workspace, &folder, name)?;
+        }
+        root["Properties"]["custom-sy-notebook-title-source"] = json!("document");
+        Ok(())
+    }
+
     pub fn add_book(&self, name: &str) -> Result<i64> {
         self.insert_book(None, name)
     }
@@ -160,31 +256,10 @@ impl Store {
         if current == name {
             return Ok(None);
         }
-        if tx.execute(
-            "UPDATE OR IGNORE books SET name=? WHERE id=?",
-            params![name, book],
-        )? == 0
-        {
-            return Err(DUPLICATE);
-        }
-        if let Some(workspace) = workspace {
-            let (id, bytes): (i64, Vec<u8>) = tx
-                .query_row(
-                    "SELECT id,coalesce(edited,data) FROM resources WHERE workspace=? AND path=?",
-                    params![workspace, format!("{folder}/.siyuan/conf.json")],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?
-                .ok_or(BAD_CONF)?;
-            let updated = renamed(std::str::from_utf8(&bytes).map_err(|_| BAD_CONF)?, name)?;
-            if tx.execute(
-                "UPDATE resources SET edited=nullif(?1,data),revision=revision+1 WHERE id=?2",
-                params![updated, id],
-            )? != 1
-            {
-                return Err(BAD_CONF);
-            }
-        }
+        let previous = set_name(&tx, book, workspace, &folder, name)?;
+        // Compare against the physical name. The selector can show a suffix
+        // such as " (2)" when a different import already owns the name.
+        let expected = previous.as_deref().unwrap_or(expected);
         // The same-ID root, when present, is the notebook document. Take
         // its latest body under the same write lock as the configuration.
         // Never rename an unrelated document or discard a rich title.
@@ -202,7 +277,9 @@ impl Store {
         name: &str,
     ) -> Result<Option<i64>> {
         let mut stmt = self.0.prepare(
-            "SELECT n.id,n.book=?1 AND n.parent IS NULL AND n.trash=0 AND n.title=?2
+            "SELECT n.id,n.book=?1 AND n.parent IS NULL AND n.trash=0
+                        AND (n.title=?2 OR (n.title='' AND ?2=?5) OR n.title=?6)
+                        AND coalesce(json_extract(ltrim(n.structure,char(65279)),'$.Properties.custom-hidden')='true',0)
              FROM notes n JOIN books b ON n.book=b.id
              WHERE n.id IN (SELECT id FROM notes WHERE source_id=?3
                             UNION SELECT note FROM source_blocks WHERE block=?3)
@@ -211,16 +288,24 @@ impl Store {
              LIMIT 2",
         )?;
         let matches = stmt
-            .query_map(params![book, expected, folder, workspace], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?))
-            })?
+            .query_map(
+                params![
+                    book,
+                    expected,
+                    folder,
+                    workspace,
+                    project_name(""),
+                    expected.trim()
+                ],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+            )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let id = match matches.as_slice() {
             [] => return Ok(None),
             [(id, true)] => *id,
             _ => {
                 return Err(Error::Invalid(
-                    "同 ID 文档不在笔记本根目录、已删除或标题不一致，未改名",
+                    "同 ID 文档不在根目录、缺少隐藏标记、已删除或标题不一致，未改名",
                 ));
             }
         };
