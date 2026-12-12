@@ -1,6 +1,6 @@
 // The dialog owns the authorization step; plugins never run in the WebView.
 // Source outside the selection is not included in this module's input.
-export function editorCommand(api,selection) {
+export function editorCommand(api,selection,block=null) {
     if (document.getElementById("editorCommandDialog")) throw Error("请先关闭其他选区命令。");
     if (new TextEncoder().encode(selection.text).length>65536) throw Error("选区超过 64 KiB，请缩小范围。");
     const panel=document.createElement("dialog");
@@ -15,6 +15,15 @@ export function editorCommand(api,selection) {
         <button id="editorCommandLoad">读取命令</button>
         <select id="editorCommandKey" aria-label="编辑器命令" disabled></select>
         <button id="editorCommandPreview" disabled></button>
+      </div>
+      <div id="editorCommandEvents">
+        <p id="editorCommandMenuScope"></p>
+        <p id="editorCommandMenuBlockScope"></p>
+        <div class="row">
+          <button id="editorCommandMenuContent" disabled></button>
+          <button id="editorCommandMenuBlock" disabled hidden>授权整块并读取块菜单</button>
+        </div>
+        <div id="editorCommandMenuList" role="group" aria-label="插件菜单"></div>
       </div>
       <p id="editorCommandGrant"></p>
       <div class="command-comparison">
@@ -36,7 +45,13 @@ export function editorCommand(api,selection) {
     $("BeforeTitle").textContent=empty ? "光标处插入" : "将授权读取的文字";
     $("Before").textContent=empty ? "空选区 · 不发送正文" : selection.text;
     preview.textContent=empty ? "运行并预览" : "授权选区并预览";
-    let plugins=[], busy=false, receipt, replacement, result;
+    const list=$("MenuList");
+    $("MenuContent").textContent=empty?"打开空光标菜单":"授权选区并读取菜单";
+    $("MenuBlock").hidden=!block;
+    $("MenuBlockScope").textContent=block ?
+        "仅块菜单额外获得块 ID "+block.id+" 和类型 "+block.block_type+"。下方是完整块文字。" :
+        selection.path?"如需块菜单，请全选只含一个文字片段的段落或标题。":"";
+    let plugins=[], busy=false, receipt, menuReceipt, replacement, result;
     const current=()=>plugins.find(p=>p.name===plugin.value);
     const show=text=>{ $("Status").textContent=text; };
     const error=text=>{ $("Error").textContent=String(text); };
@@ -44,11 +59,14 @@ export function editorCommand(api,selection) {
     const exact=text=>JSON.stringify(text).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu,
         c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0"));
     function release() {
-        if (receipt) api("cancel_editor_command",{receipt}).catch(()=>{});
-        receipt=null;
+        for(const key of [receipt,menuReceipt]){
+            if(key)api("cancel_editor_command",{receipt:key}).catch(()=>{});
+        }
+        receipt=menuReceipt=null;
     }
     function reset() {
         release();
+        list.replaceChildren();
         replacement=null;
         error("");
         show("");
@@ -63,7 +81,9 @@ export function editorCommand(api,selection) {
         command.replaceChildren();
         command.disabled=preview.disabled=true;
         reset();
-        $("Load").disabled=!current();
+        $("Load").disabled=$("MenuContent").disabled=$("MenuBlock").disabled=!current();
+        $("MenuScope").textContent=current() ?
+            "插件 "+plugin.value+" · 点击下方菜单按钮将发送本次授权内容，选择菜单项会重新发送同一份内容，仅预览，不会直接写入。" : "";
     }
     async function perform(text,action) {
         if (busy || !panel.open) return;
@@ -99,27 +119,70 @@ export function editorCommand(api,selection) {
         perform("正在进行只读预览…",async()=>{
             const data=await api("preview_editor_command",{name:plugin.value,token:current().storage.token,
                 command:command.value,selection});
-            receipt=data.receipt;
-            replacement=data.replacement;
-            if (data.messages.length) {
-                $("Messages").hidden=false;
-                $("Messages").querySelector("pre").textContent=data.messages.join("\n");
-            }
-            if (replacement!=null) {
-                $("Result").hidden=$("Exact").hidden=false;
-                $("After").textContent=replacement==="" ? "（删除全部所选文字）" : replacement;
-                $("Escapes").textContent="原文 "+exact(selection.text)+"\n结果 "+exact(replacement);
-            }
-            if (receipt) {
-                apply.hidden=false;
-                apply.textContent=empty?"插入到光标":replacement===""?"删除所选文字":"替换所选文字";
-            }
-            show((receipt?"尚未写入 · 3 分钟内可应用":"未产生文本修改")+
-                (data.discarded_data?" · 已丢弃插件数据变更":""));
+            showPreview(data);
         });
     };
-    apply.onclick=()=>{
-        if (busy || !receipt) return;
+    function showMessages(data) {
+        if(data.messages.length){
+            $("Messages").hidden=false;
+            $("Messages").querySelector("pre").textContent=data.messages.join("\n");
+        }
+    }
+    function showPreview(data) {
+        receipt=data.receipt;
+        replacement=data.replacement;
+        showMessages(data);
+        if (replacement!=null) {
+            $("Result").hidden=$("Exact").hidden=false;
+            $("After").textContent=replacement==="" ? "（删除全部所选文字）" : replacement;
+            $("Escapes").textContent="原文 "+exact(selection.text)+"\n结果 "+exact(replacement);
+        }
+        if (receipt) {
+            apply.hidden=false;
+            apply.textContent=empty?"插入到光标":replacement===""?"删除所选文字":"替换所选文字";
+        }
+        show((receipt?"尚未写入 · 3 分钟内可应用":"未产生文本修改")+
+            (data.discarded_data?" · 已丢弃插件数据变更":""));
+    }
+
+    function runItem(ticket,index,label,scope) {
+        if(busy || !ticket || ticket!==menuReceipt)return;
+        menuReceipt=null;
+        reset();
+        $("Grant").textContent=plugin.value+" / "+(scope===block?"块菜单":"选区菜单")+" / "+exact(label);
+        perform("正在重新核对授权内容与菜单…",async()=>{
+            showPreview(await api("preview_editor_menu",{receipt:ticket,index}));
+        });
+    }
+    function menu(scope) {
+        if(busy || !current() || !scope)return;
+        reset();
+        $("Grant").textContent=plugin.value+" / "+(scope===block?"块菜单":"选区菜单");
+        perform("正在读取插件菜单…",async()=>{
+            const data=await api("open_editor_menu",{name:plugin.value,token:current().storage.token,selection,scope});
+            const ticket=menuReceipt=data.receipt;
+            showMessages(data);
+            data.menu.forEach((row,index)=>{
+                const item=document.createElement(row.role==="item"?"button":row.role==="separator"?"hr":"strong");
+                item.textContent=row.text;
+                item.style.marginInlineStart=(row.depth*14)+"px";
+                if(row.role==="item"){
+                    item.className="editor-event-item";
+                    item.type="button";
+                    item.dataset.index=String(index);
+                    item.disabled=!row.enabled || !ticket;
+                    item.onclick=()=>runItem(ticket,index,row.text,scope);
+                }
+                list.append(item);
+            });
+            show((ticket?"选择一项预览 · 菜单 3 分钟内有效":"此插件没有可用的菜单项")+
+                (data.discarded_data?" · 已丢弃插件数据变更":""));
+        });
+    }
+    $("MenuContent").onclick=()=>menu({kind:"open-menu-content"});
+    $("MenuBlock").onclick=()=>menu(block);
+    apply.onclick=event=>{
+        if (busy || !receipt || event.detail>1) return;
         const key=receipt;
         receipt=null;
         apply.hidden=true;

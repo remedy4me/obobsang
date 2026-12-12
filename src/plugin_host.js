@@ -1,7 +1,9 @@
 // Compiled into the QuickJS worker, never evaluated in the WebView. Storage
 // names are logical keys only. The parent owns the installation and version.
-(async function run(source, options, selected, snapshot, selection, {settings, settingsHost, panel, panelHost}) {
+(async function run(source, options, selected, snapshot, selection, {settings, settingsHost, panel, panelHost, menu, eventHost}) {
     const form = settingsHost(settings);
+    if(menu!=null && (settings!=null || panel!=null || selected!=null || selection==null))throw Error("Conflicting actions");
+    const events=eventHost(menu);
     if (settings != null) {
         if (selected != null || selection != null) throw Error("Conflicting actions");
         // Only the dedicated settings worker can create inert form controls.
@@ -96,6 +98,7 @@
     class Plugin {
         constructor(options) {
             this.app = options.app;
+            this.eventBus = new events.EventBus();
             Object.defineProperty(this,"name",{value:opts.name,writable:false});
             this.displayName = options.displayName;
             this.i18n = options.i18n;
@@ -159,11 +162,11 @@
             this.commands.push(command);
         }
     }
-    // The worker sees only this grant's selected string. There is no DOM,
-    // document identity, absolute offset or callback to the application.
+    // Only the selected string is shared by default. An explicit full-block
+    // menu can additionally receive that one block ID and type.
     let replacement = null;
     let editor, context;
-    let allowed = false;
+    let allowed = false, reading = false;
     let checking = false;
     const insertContent = options => {
         if (!allowed) return {status:"no-editor"};
@@ -184,10 +187,10 @@
         if (replacement.length > 65536) throw Error("Editor output too large");
         return {status:"inserted"};
     };
-    const api = Object.freeze({Plugin,Setting:form.Setting,Menu:ui.Menu,openTab:ui.openTab,showMessage,getFrontend:() => "desktop",
-        getActiveEditor:() => allowed ? editor : undefined,insertContent});
+    const api = Object.freeze({Plugin,EventBus:events.EventBus,Setting:form.Setting,Menu:ui.Menu,openTab:ui.openTab,showMessage,getFrontend:() => "desktop",
+        getActiveEditor:() => (allowed || reading) ? editor : undefined,insertContent});
     if (selection !== null && selection !== undefined) {
-        const text = () => allowed && replacement === null ? selection : "";
+        const text = () => (allowed || reading) && replacement === null ? selection : "";
         const erase = () => { if (allowed && replacement===null) replacement=""; };
         const range = Object.freeze({
             toString:text, get collapsed() {return checking ? selection.length===0 : !text();},
@@ -198,7 +201,7 @@
             rangeCount:1, getRangeAt(index) {if (index!==0) throw RangeError();return range;},
             deleteFromDocument:erase,
         });
-        const getSelection = () => allowed ? snapshot : null;
+        const getSelection = () => (allowed || reading) ? snapshot : null;
         globalThis.getSelection = getSelection;
         const document = Object.freeze({getSelection});
         globalThis.document = document;
@@ -247,7 +250,7 @@
     }
     const list = [];
     let action;
-    if(settings==null && panel==null) for (const item of commands) {
+    if(settings==null && panel==null && menu==null) for (const item of commands) {
         const {key,editor,generic,command}=item;
         const chosen = key===selected;
         // Editor-only predicates are deferred until an authorized invocation.
@@ -276,7 +279,20 @@
             await callback.call(plugin,general);
         }
     }
-    const screen=await ui.run();
+    let screen;
+    if(menu!=null){
+        let prepared;
+        reading=true;
+        try{prepared=events.prepare(plugin.eventBus,context,ui);}
+        finally{reading=false;}
+        screen=prepared.screen;
+        if(prepared.click){
+            messages.length=0;
+            allowed=true;
+            try{await prepared.click();}
+            finally{allowed=false;}
+        }
+    }else screen=await ui.run();
     await plugin.onunload?.();
     disposed = true;
     return output({__proto__:null,commands:list,messages,files:proposed || files,replacement,settings:fields,panel:screen});

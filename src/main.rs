@@ -3,7 +3,7 @@ use obobsang::{
     Draft, Store,
     launch::{Inbox, Launch},
     plugin_runtime::{
-        editor::{Selection, Sessions},
+        editor::{MenuScope, Selection, Sessions},
         panel::{Panels, Step},
     },
     spaces::{self, Space},
@@ -391,6 +391,16 @@ enum Action {
         name: String,
         token: String,
         enabled: bool,
+    },
+    OpenEditorMenu {
+        name: String,
+        token: String,
+        selection: Selection,
+        scope: MenuScope,
+    },
+    PreviewEditorMenu {
+        receipt: String,
+        index: usize,
     },
     PreviewEditorCommand {
         name: String,
@@ -864,6 +874,31 @@ fn run(
             return Ok(json!(obobsang::ocr_engine::recognize(&image, &language)?));
         }
         Action::Preview { text } => return Ok(obobsang::preview::parse(&text)?),
+        Action::OpenEditorMenu {
+            name,
+            token,
+            selection,
+            scope,
+        } => {
+            let work = lock()?.prepare_editor_menu(&name, &token, selection, scope)?;
+            let pending = work.run()?;
+            return Ok(json!(app.state::<Sessions>().preview(
+                &*lock()?,
+                window,
+                pending
+            )?));
+        }
+        Action::PreviewEditorMenu { receipt, index } => {
+            let work =
+                app.state::<Sessions>()
+                    .prepare_menu_click(&*lock()?, window, &receipt, index)?;
+            let pending = work.run()?;
+            return Ok(json!(app.state::<Sessions>().preview(
+                &*lock()?,
+                window,
+                pending
+            )?));
+        }
         Action::PreviewEditorCommand {
             name,
             token,
@@ -1291,6 +1326,8 @@ fn run(
         | Action::RenderMath { .. }
         | Action::OcrLanguages
         | Action::Preview { .. }
+        | Action::OpenEditorMenu { .. }
+        | Action::PreviewEditorMenu { .. }
         | Action::PreviewEditorCommand { .. }
         | Action::ApplyEditorCommand { .. }
         | Action::CancelEditorCommand { .. }
@@ -2219,6 +2256,17 @@ fn main() {
                     window
                         .eval(include_str!("../tests/transfers_desktop.js"))
                         .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_PLUGIN_EVENTS") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.eventFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/plugin_events_desktop.js"))
+                            .unwrap();
+                    }
                     return;
                 }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_EDITOR_PLUGIN") {

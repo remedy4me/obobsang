@@ -72,7 +72,7 @@ export function blockEditor(api, onSaved) {
     const redoButton = control("blockRedo", "重做", "重做块操作（Ctrl / ⌘ + Shift + Z）", () => replay(redo, undo));
     const commitButton = control("blockCommit", "保存", "保存当前块并继续编辑", () => apply([], position()));
 
-    control("blockCommand", "选区命令", "只授权当前文本框的选区", () => {
+    control("blockCommand", "选区命令", "仅授权当前选区。全选单个文字片段的段落或标题可使用块菜单。", () => {
         const area=activeField, leaf=fields.get(area);
         if (!leaf || (!leaf.basic && !leaf.empty) || !isParagraph(doc.Children[index]) ||
             leaf.path.length>2 || readRange?.()) {
@@ -82,7 +82,12 @@ export function blockEditor(api, onSaved) {
         const start=area.selectionStart, end=area.selectionEnd;
         perform(async () => {
             if (changes().length) throw Error("请先保存当前块的修改，再使用选区命令。");
-            const result=await editorCommand(api,{...key,path:leaf.path,start,end,text:area.value.slice(start,end)});
+            const parent=doc.Children[index];
+            const block=parent.Children?.length===1 && /^\d{14}-[a-z0-9]{7}$/.test(parent.ID) &&
+                leaf.path.length===2 && leaf.path[1]===0 &&
+                start===0 && end>0 && end===area.value.length ?
+                {kind:"click-blockicon",id:parent.ID,block_type:parent.Type} : null;
+            const result=await editorCommand(api,{...key,path:leaf.path,start,end,text:area.value.slice(start,end)},block);
             if (!result) return;
             const previous={version:key.revision,position:position()};
             key.revision=result.revision;

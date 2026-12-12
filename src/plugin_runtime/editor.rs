@@ -1,7 +1,12 @@
 //! Manual editor commands. The child receives only a copy of the selected
 //! text. Window, path, offsets, revision and approval are owned by the host.
-use super::{FAILURE, Invocation, Pending, STALE};
+mod menu;
+use super::{
+    FAILURE, Invocation, Pending, STALE,
+    panel::{Kind, Row, Screen},
+};
 use crate::{Draft, Error, Result, Store, blocks, format, siyuan};
+pub use menu::MenuScope;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
@@ -32,17 +37,28 @@ struct Grant {
     name: String,
     token: String,
 }
+enum Purpose {
+    Command,
+    Menu(MenuScope),
+    Click(Screen),
+}
+enum ApprovalKind {
+    Write(String),
+    Menu(MenuScope, Screen),
+}
 pub struct EditorInvocation {
+    purpose: Purpose,
     grant: Grant,
     worker: Invocation,
 }
 pub struct EditorResult {
+    purpose: Purpose,
     grant: Grant,
     pending: Pending,
 }
 struct Approval {
     grant: Grant,
-    replacement: String,
+    action: ApprovalKind,
     key: String,
     created: Instant,
 }
@@ -50,6 +66,8 @@ struct Approval {
 pub struct Sessions(Mutex<HashMap<String, Approval>>);
 #[derive(Serialize)]
 pub struct Preview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub menu: Option<Vec<Row>>,
     pub messages: Vec<String>,
     pub replacement: Option<String>,
     pub receipt: Option<String>,
@@ -202,6 +220,7 @@ impl Store {
         let mut worker = self.prepare_plugin_at(name, Some(command), token)?;
         worker.request.selection = Some(selection.text.clone());
         Ok(EditorInvocation {
+            purpose: Purpose::Command,
             grant: Grant {
                 selection,
                 name: name.into(),
@@ -214,6 +233,7 @@ impl Store {
 impl EditorInvocation {
     pub fn run(self) -> Result<EditorResult> {
         Ok(EditorResult {
+            purpose: self.purpose,
             grant: self.grant,
             pending: self.worker.run()?,
         })
@@ -223,19 +243,51 @@ impl EditorInvocation {
 impl Sessions {
     pub fn preview(&self, db: &Store, window: &str, output: EditorResult) -> Result<Preview> {
         let EditorResult {
+            purpose,
             grant,
             pending: Pending { origin, result },
         } = output;
         result.check(origin.command.as_deref())?;
-        if origin.settings.is_some() || result.settings.is_some() || result.panel.is_some() {
+        if origin.settings.is_some() || result.settings.is_some() {
             return Err(FAILURE);
         }
-        if !result
-            .commands
-            .iter()
-            .any(|c| c.editor && c.enabled && Some(&c.key) == origin.command.as_ref())
-        {
-            return Err(FAILURE);
+        let mut menu = None;
+        let mut action = None;
+        match purpose {
+            Purpose::Command => {
+                if result.panel.is_some()
+                    || !result
+                        .commands
+                        .iter()
+                        .any(|c| c.editor && c.enabled && Some(&c.key) == origin.command.as_ref())
+                {
+                    return Err(FAILURE);
+                }
+            }
+            Purpose::Menu(scope) => {
+                let screen = result.panel.ok_or(FAILURE)?;
+                screen.validate()?;
+                if origin.command.is_some()
+                    || !result.commands.is_empty()
+                    || result.replacement.is_some()
+                    || screen.kind != Kind::Menu
+                    || !screen.entries.is_empty()
+                {
+                    return Err(FAILURE);
+                }
+                menu = Some(screen.rows.clone());
+                if screen.rows.iter().any(|r| r.enabled) {
+                    action = Some(ApprovalKind::Menu(scope, screen));
+                }
+            }
+            Purpose::Click(expected) => {
+                if origin.command.is_some()
+                    || !result.commands.is_empty()
+                    || result.panel.as_ref() != Some(&expected)
+                {
+                    return Err(FAILURE);
+                }
+            }
         }
         if db.storage(&grant.name)?.token != grant.token {
             return Err(STALE);
@@ -249,23 +301,27 @@ impl Sessions {
         if let Some(next) = &replacement {
             check(next)?;
             if next != &grant.selection.text {
-                if slots.len() >= 64 {
-                    return Err(Error::Invalid("插件预览窗口过多"));
-                }
-                let key = uuid::Uuid::new_v4().simple().to_string();
-                receipt = Some(key.clone());
-                slots.insert(
-                    window.to_owned(),
-                    Approval {
-                        grant,
-                        replacement: next.clone(),
-                        key,
-                        created: Instant::now(),
-                    },
-                );
+                action = Some(ApprovalKind::Write(next.clone()));
             }
         }
+        if let Some(action) = action {
+            if slots.len() >= 64 {
+                return Err(Error::Invalid("插件预览窗口过多"));
+            }
+            let key = uuid::Uuid::new_v4().simple().to_string();
+            slots.insert(
+                window.to_owned(),
+                Approval {
+                    grant,
+                    action,
+                    key: key.clone(),
+                    created: Instant::now(),
+                },
+            );
+            receipt = Some(key);
+        }
         Ok(Preview {
+            menu,
             replacement,
             receipt,
             messages: result.messages,
@@ -277,7 +333,11 @@ impl Sessions {
         if slots.get(window).is_none_or(|a| a.key != receipt) {
             return Err(EXPIRED);
         }
-        slots.remove(window).ok_or(EXPIRED)
+        let approval = slots.remove(window).ok_or(EXPIRED)?;
+        if approval.created.elapsed() >= LIFETIME {
+            return Err(EXPIRED);
+        }
+        Ok(approval)
     }
     /// Closing a window revokes its most recent grant, even if the WebView
     /// did not get a chance to send the cancellation message.
@@ -293,7 +353,10 @@ impl Sessions {
     pub fn apply(&self, db: &Store, window: &str, id: i64, receipt: &str) -> Result<i64> {
         let approval = self.take(window, receipt)?;
         let grant = approval.grant;
-        if id != grant.selection.id || approval.created.elapsed() >= LIFETIME {
+        let ApprovalKind::Write(replacement) = approval.action else {
+            return Err(EXPIRED);
+        };
+        if id != grant.selection.id {
             return Err(EXPIRED);
         }
         let tx =
@@ -301,7 +364,7 @@ impl Sessions {
         if db.storage(&grant.name)?.token != grant.token {
             return Err(STALE);
         }
-        let revision = grant.selection.process(db, Some(&approval.replacement))?;
+        let revision = grant.selection.process(db, Some(&replacement))?;
         tx.commit()?;
         Ok(revision)
     }

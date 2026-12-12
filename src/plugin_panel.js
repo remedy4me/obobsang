@@ -224,6 +224,18 @@
         active=false;
         return describe().screen;
     }
-    return {Menu,openTab,addTopBar,removeTopBar,addDock,removeDock,addTab,run,
+    function editorMenu(items,expected,index){
+        const menu=new Menu(),rows=[],actions=[];
+        menuItems(menu,items,(row,fn)=>{
+            if(rows.length>=96)unsupported();
+            rows.push(row);
+            actions.push(fn);
+        });
+        const screen={entries:[],kind:"menu",title:"菜单",rows};
+        if(expected==null)return {screen};
+        if(encode(screen)!==encode(expected)||!rows[index]?.enabled||typeof actions[index]!=="function")unsupported();
+        return {screen,click:actions[index]};
+    }
+    return {Menu,openTab,addTopBar,removeTopBar,addDock,removeDock,addTab,run,editorMenu,
         document:Object.freeze({createElement,createTextNode:value=>String(value)})};
 })

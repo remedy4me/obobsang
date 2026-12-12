@@ -14,7 +14,8 @@ async function run(selected,selection,source=code) {
     const invoke=vm.runInContext(host,ctx);
     const settingsHost=vm.runInContext(read("src/plugin_settings.js"),ctx);
     const panelHost=vm.runInContext(read("src/plugin_panel.js"),ctx);
-    return JSON.parse(await invoke(source,options,selected,"{}",selection,{settingsHost,panelHost}));
+    const eventHost=vm.runInContext(read("src/plugin_events.js"),ctx);
+    return JSON.parse(await invoke(source,options,selected,"{}",selection,{settingsHost,panelHost,eventHost}));
 }
 (async()=>{
     const list=await run(null,null);

@@ -38,7 +38,7 @@ pub enum Role {
     Button,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
     pub role: Role,
@@ -46,7 +46,7 @@ pub struct Row {
     pub enabled: bool,
     pub depth: u8,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Screen {
     pub entries: Vec<Row>,

@@ -1,0 +1,7 @@
+{
+  "name": "obobsang-events",
+  "version": "1.0.0",
+  "author": "obobsang",
+  "displayName": {"default": "Selection menus", "zh_CN":"选区与块菜单"},
+  "description": {"default":"Quote or uppercase a selection, or mark a block for review.", "zh_CN":"为选区加引号、转为大写，或标记待核对的块。"}
+}

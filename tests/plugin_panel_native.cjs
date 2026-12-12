@@ -85,6 +85,7 @@ async function run(steps){
     const ctx=vm.createContext(Object.create(null));
     const invoke=vm.runInContext(read("src/plugin_host.js"),ctx);
     const hosts={panel:JSON.stringify(steps),panelHost:vm.runInContext(read("src/plugin_panel.js"),ctx),
+        eventHost:vm.runInContext(read("src/plugin_events.js"),ctx),
         settingsHost:vm.runInContext(read("src/plugin_settings.js"),ctx)};
     return JSON.parse(await invoke(code,JSON.stringify({name,i18n}),null,"{}",null,hosts));
 }

@@ -30,6 +30,7 @@ struct Request {
     selection: Option<String>,
     settings: Option<String>,
     panel: Option<String>,
+    menu: Option<String>,
 }
 
 struct Origin {
@@ -159,6 +160,7 @@ impl Store {
                 snapshot,
                 selection: None,
                 panel: None,
+                menu: None,
                 settings: None,
             },
         })
@@ -271,6 +273,9 @@ impl Request {
                 let hosts = rquickjs::Object::new(ctx.clone())?;
                 hosts.set("settingsHost", controls)?;
                 hosts.set("settings", self.settings)?;
+                let events: Function = ctx.eval(include_str!("plugin_events.js"))?;
+                hosts.set("eventHost", events)?;
+                hosts.set("menu", self.menu)?;
                 hosts.set("panelHost", panel)?;
                 hosts.set("panel", self.panel)?;
                 let promise: Promise = runner.call((
@@ -313,6 +318,7 @@ mod tests {
         Request {
             snapshot: "{}".into(),
             panel: None,
+            menu: None,
             selection: None,
             settings: None,
             source: src.to_owned(),

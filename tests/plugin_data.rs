@@ -263,6 +263,8 @@ fn package_grants() {
 
 #[path = "support/editor_commands.rs"]
 mod editor_commands;
+#[path = "support/plugin_events.rs"]
+mod plugin_events;
 #[path = "support/plugin_panels.rs"]
 mod plugin_panels;
 #[path = "support/plugin_settings.rs"]
@@ -279,9 +281,10 @@ fn main() {
     concurrent_windows();
     package_grants();
     editor_commands::verify();
+    plugin_events::verify();
     plugin_settings::verify();
     plugin_panels::verify();
     println!(
-        "plugin_data: isolated SDK, restart, rollback, limits, stale windows, reinstall, settings, command predicates and panel receipts passed"
+        "plugin_data: isolated SDK, restart, rollback, limits, stale windows, reinstall, settings, command predicates, event menus and panel receipts passed"
     );
 }
