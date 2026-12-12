@@ -2,6 +2,7 @@ pub mod assets;
 pub mod av;
 pub mod blocks;
 mod export;
+pub mod organize;
 mod siyuan;
 pub mod workspace;
 use rusqlite::{Connection, params};
@@ -263,11 +264,34 @@ impl Store {
             .query_row("SELECT source FROM notes WHERE id=?", [id], |r| r.get(0))?)
     }
     pub fn save(&self, id: i64, revision: i64, d: Draft) -> Result<i64> {
-        let structure = self.0.query_row(
-            "SELECT CASE WHEN body=? THEN structure END FROM notes WHERE id=?",
+        check(&d)?;
+        let (same, mut structure): (bool, Option<String>) = self.0.query_row(
+            "SELECT body=?,structure FROM notes WHERE id=?",
             params![d.body, id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        if let Some(raw) = structure.as_ref() {
+            let mut root: serde_json::Value =
+                serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+                    .map_err(|_| Error::Invalid("文档结构无效"))?;
+            if !root["Properties"].is_null() && !root["Properties"].is_object() {
+                return Err(Error::Invalid("文档属性无效"));
+            }
+            root["Properties"]["title"] = serde_json::json!(d.title);
+            let now = blocks::stamp(&self.0)?;
+            blocks::touch(&mut root, &now)?;
+            if !same {
+                let mut paragraphs = vec![];
+                for part in d.body.split("\n\n") {
+                    if paragraphs.len() >= 50000 {
+                        return Err(Error::Invalid("段落过多"));
+                    }
+                    paragraphs.push(blocks::paragraph(&self.0, &now, part)?);
+                }
+                root["Children"] = serde_json::Value::Array(paragraphs);
+            }
+            structure = Some(root.to_string());
+        }
         self.write_revision(id, revision, d, structure)
     }
     pub fn trash(&self, id: i64, revision: i64, trash: bool) -> Result<()> {

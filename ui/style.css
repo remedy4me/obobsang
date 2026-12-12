@@ -87,3 +87,6 @@ button:disabled{opacity:.45;cursor:default}
 #reader .reference{padding:0;font-size:inherit;color:#438c7a;text-decoration:underline;text-underline-offset:3px}
 #headings{max-width:132px;text-overflow:ellipsis}
 #editor>.row{flex-wrap:wrap}
+#day,#docBookmark,#blockBookmark,#tag{flex:1;background:var(--paper);border:1px solid var(--line)}
+#tag{width:100%;margin:6px 0;flex:none}
+#bookmarks,#tags{flex:1;background:var(--active)}

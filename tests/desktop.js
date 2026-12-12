@@ -122,6 +122,24 @@
             el("copy").click();
             await wait("copy", () => el("title").value.includes("副本") && el("items").innerText.includes("最新版本")
                 && el("items").innerText.includes("本地未保存草稿"));
+            input("day","2024-02-29");
+            el("daily").click();
+            await wait("diary", () => el("title").value === "2024-02-29" && !el("editor").inert);
+            el("blocks").click();
+            await wait("diary block", () => el("blockEditor").open && el("fields").querySelector("textarea"));
+            input("docBookmark","二月");
+            input("blockBookmark","重点");
+            input("tag","日记/闰年");
+            el("fields").querySelector("textarea").value = "额外的一天";
+            el("blockSave").click();
+            await wait("diary saved", () => !el("blockEditor").open && el("reader").innerText.includes("额外的一天"));
+            el("bookmarks").click();
+            await wait("bookmarks", () => el("dialog").open && el("versions").children.length === 2);
+            el("cancel").click();
+            el("tags").click();
+            await wait("tag", () => el("dialog").open && el("versions").innerText.includes("日记/闰年"));
+            el("versions").firstElementChild.click();
+            await wait("jump", () => !el("dialog").open && el("reader").querySelector("mark"));
             if (window.testGuide) {
                 el("workspace").click();
                 el("name").value = window.testGuide;

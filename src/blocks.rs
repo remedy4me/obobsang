@@ -6,6 +6,14 @@ use serde_json::{Value, json};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    Bookmark {
+        index: Option<usize>,
+        label: String,
+    },
+    Tag {
+        index: usize,
+        label: String,
+    },
     Text {
         path: Vec<usize>,
         text: String,
@@ -174,6 +182,46 @@ impl Store {
         for edit in edits {
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::Bookmark { index, label } => {
+                    if label.len() > 1024 || label.contains('\0') {
+                        return Err(invalid());
+                    }
+                    let node = if let Some(i) = index {
+                        blocks.get_mut(i).ok_or_else(invalid)?
+                    } else {
+                        &mut root
+                    };
+                    if !node["ID"].is_string() {
+                        return Err(invalid());
+                    }
+                    touch(node, &now)?;
+                    if label.trim().is_empty() {
+                        node["Properties"]
+                            .as_object_mut()
+                            .ok_or_else(invalid)?
+                            .remove("bookmark");
+                    } else {
+                        node["Properties"]["bookmark"] = json!(label.trim())
+                    }
+                }
+                Edit::Tag { index, label } => {
+                    let label = label.trim().trim_matches('#');
+                    if label.is_empty() || label.contains(['#', '\0', '\n']) || label.len() > 1024 {
+                        return Err(invalid());
+                    }
+                    let block = blocks.get_mut(index).ok_or_else(invalid)?;
+                    if !matches!(
+                        block["Type"].as_str(),
+                        Some("NodeParagraph" | "NodeHeading")
+                    ) {
+                        return Err(invalid());
+                    }
+                    touch(block, &now)?;
+                    if block["Children"].is_null() {
+                        block["Children"] = json!([])
+                    }
+                    block["Children"].as_array_mut().ok_or_else(invalid)?.push(json!({"Type":"NodeTextMark","TextMarkType":"tag","TextMarkTextContent":label}));
+                }
                 Edit::Text { path, text } => edit_text(&mut root, &path, &text, &now)?,
                 Edit::Insert {
                     index,

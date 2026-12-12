@@ -59,6 +59,11 @@ def check(folder, guide):
             assert "## obobsang-heading" in target
             child = post("block/getBlockKramdown", id=ids["child"])["kramdown"]
             assert "obobsang-body" in child and f'(({ids["target"]} "obobsang-anchor"))' in child
+            attrs = post("attr/getBlockAttrs", id=ids["daily"])
+            assert attrs["custom-dailynote-20240229"] == "20240229", attrs
+            assert attrs["bookmark"] == "obobsang-mark", attrs
+            diary = post("block/getBlockKramdown", id=ids["daily"])["kramdown"]
+            assert "#obobsang-tag#" in diary, diary
             if guide:
                 files = sorted((workspace / "data/storage/av").glob("*.json"))
                 assert len(files) >= 20
@@ -69,7 +74,7 @@ def check(folder, guide):
                         assert "obobsang-author" in json.dumps(av)
             text = log.read_text(errors="replace")
             assert "parse attribute view" not in text
-            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading and reference passed")
+            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark and tag passed")
         finally:
             process.terminate()
             process.wait(timeout=20)

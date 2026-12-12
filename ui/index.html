@@ -6,6 +6,8 @@
 <aside>
 <header><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#205b50"/><path fill="#fff" d="M6 6h16v16H6z"/><path stroke="#205b50" d="M10 6v16"/><path fill="#e89b5b" d="M16 6h4v10l-2-2-2 2z"/></svg>obobsang</header>
 <button id="new">＋　新建笔记</button>
+<div class="row"><input type="date" id="day" aria-label="日记日期"><button id="daily">日记</button></div>
+<div class="row"><button id="bookmarks">书签</button><button id="tags">标签</button></div>
 <input id="search" type="search" placeholder="搜索标题或正文" aria-label="搜索">
 <div class="row"><select id="book" aria-label="笔记本"></select><button id="add" title="新建笔记本" aria-label="新建笔记本">＋</button></div>
 <div class="row" id="tools" hidden><button id="outline">目录</button><button id="move">移动</button><button id="resources">资源</button></div>
@@ -38,6 +40,8 @@
 <div class="row"><select id="level" aria-label="块类型"><option value="0">段落</option><option value="1">标题 1</option><option value="2">标题 2</option><option value="3">标题 3</option><option value="4">标题 4</option><option value="5">标题 5</option><option value="6">标题 6</option></select>
 <button id="up">上移</button><button id="down">下移</button><button id="deleteBlock">删除</button></div>
 <small id="blockId"></small>
+<div class="row"><input id="docBookmark" placeholder="文档书签" aria-label="文档书签"><input id="blockBookmark" placeholder="块书签" aria-label="块书签"></div>
+<input id="tag" placeholder="添加标签，例如 读书/小说" aria-label="添加标签">
 <div id="fields"></div>
 <div class="row"><button id="insert">＋ 下方插入段落</button><button id="ref">插入引用</button></div>
 </div></div>

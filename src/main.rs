@@ -9,6 +9,14 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Daily {
+        book: i64,
+        date: String,
+    },
+    Markers {
+        book: Option<i64>,
+        tags: bool,
+    },
     Download {
         id: i64,
     },
@@ -188,6 +196,8 @@ fn run(
             out.sync_all()?;
             json!(path)
         }
+        Action::Daily { book, date } => json!(store.daily(book, &date)?),
+        Action::Markers { book, tags } => json!(store.markers(book, tags)?),
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),
         Action::List {

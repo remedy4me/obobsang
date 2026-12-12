@@ -4,7 +4,7 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({id:args.id, books:op === "workspace" || op === "add_book"});
@@ -104,11 +104,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
         await show(id);
         await refresh();
     }
-    const block = Array.from($("reader").querySelectorAll("[data-block]")).find(el => el.dataset.block === targetId);
-    if (block) {
-        block.scrollIntoView({block:"center"});
-        block.animate([{backgroundColor:"#ed995566"}, {backgroundColor:"transparent"}], 1800);
-    }
+    focusBlock(targetId);
 }), avId => queue(async () => {
     const resources = await api("resources", {book:note.book});
     const file = resources.find(r => ("/" + r.path).endsWith("/storage/av/" + avId + ".json"));
@@ -547,3 +543,39 @@ changes.onmessage = event => queue(async () => {
     }
     await refresh();
 });
+
+function focusBlock(targetId) {
+    const block = Array.from($("reader").querySelectorAll("[data-block]")).find(el => el.dataset.block === targetId);
+    if (block) {
+        block.scrollIntoView({block:"center"});
+        block.animate([{backgroundColor:"#ed995566"}, {backgroundColor:"transparent"}], 1800);
+    }
+}
+
+const today = new Date();
+$("day").valueAsNumber = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+$("daily").onclick = () => transition(async () => {
+    const id = await api("daily", {book:target(), date:$("day").value});
+    resetView();
+    await show(id);
+    await refresh();
+});
+for (const key of ["bookmarks", "tags"]) {
+    $(key).onclick = () => transition(async () => {
+        const rows = await api("markers", {book:selectedBook(), tags:key === "tags"});
+        if (!rows.length) return notify("当前范围暂无" + $(key).textContent);
+        dialog(true);
+        $("heading").textContent = $(key).textContent;
+        for (const row of rows) {
+            $("versions").append(item(row.label, row.title || "无标题", () => {
+                $("dialog").close();
+                transition(async () => {
+                    resetView();
+                    await show(row.note);
+                    await refresh();
+                    focusBlock(row.block);
+                });
+            }));
+        }
+    });
+}

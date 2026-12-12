@@ -30,6 +30,11 @@ export function blockEditor(api, onSaved) {
         index = position;
         const block = doc.Children[position];
         const editable = ["NodeParagraph", "NodeHeading"].includes(block?.Type);
+        $("docBookmark").value = doc.Properties?.bookmark || "";
+        $("blockBookmark").value = block?.Properties?.bookmark || "";
+        $("blockBookmark").disabled = !block?.ID;
+        $("tag").disabled = !editable;
+        $("tag").value = "";
         $("level").disabled = $("ref").disabled = !editable;
         $("level").value = String(block?.HeadingLevel || 0);
         $("up").disabled = index <= 0;
@@ -67,6 +72,14 @@ export function blockEditor(api, onSaved) {
         if (!$("level").disabled && Number($("level").value) !== (doc.Children[index].HeadingLevel || 0)) {
             edits.push({kind: "heading", index, level: Number($("level").value)});
         }
+        for (const [field, pos, node] of [["docBookmark", null, doc], ["blockBookmark", index, doc.Children[index]]]) {
+            const label = $(field).value;
+            if (!$(field).disabled && label !== (node.Properties?.bookmark || "")) {
+                edits.push({kind:"bookmark", index:pos, label});
+            }
+        }
+        const tag = $("tag").value.trim();
+        if (tag) edits.push({kind:"tag", index, label:tag});
         return edits;
     }
 

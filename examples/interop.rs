@@ -65,10 +65,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             label: "obobsang-anchor".into(),
         }],
     )?;
+    let daily = db.daily(book, "2024-02-29")?;
+    let revision = db.edit(
+        daily,
+        db.get(daily)?.revision,
+        vec![
+            Edit::Tag {
+                index: 0,
+                label: "obobsang-tag".into(),
+            },
+            Edit::Bookmark {
+                index: None,
+                label: "obobsang-mark".into(),
+            },
+        ],
+    )?;
+    let daily_id = db.document(daily, revision)?["ID"].clone();
     db.export_current(book, &root)?;
     println!(
         "{}",
-        serde_json::json!({"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
+        serde_json::json!({"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
     );
     Ok(())
 }
