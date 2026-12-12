@@ -41,12 +41,31 @@ export function openRepository(api, book, bookName) {
     const s3 = button("repoS3", "S3");
     const notebook = button("repoNotebook", "笔记本转换");
     const merge = button("repoMerge", "合并快照");
+    const editor = button("repoEncryptedEditor", "临时编辑加密本");
+    editor.title = "在独立窗口解锁思源加密笔记本，编辑后另存为新加密副本";
+    editor.hidden = true;
     merge.hidden = notebook.hidden = s3.hidden = dav.hidden = true;
-    modes.append(create, restore, dav, s3, merge, notebook);
+    modes.append(create, restore, dav, s3, merge, notebook, editor);
     api("transfer", {request:{kind:"supported"}}).then(support => {
         s3.hidden = dav.hidden = false;
         notebook.hidden = !support.notebooks;
         merge.hidden = !support.merge;
+        editor.hidden = !support.encrypted_editor;
+        editor.onclick = async () => {
+            if (busy || !panel.open) return;
+            clearSecrets();
+            resetResult();
+            lock(true);
+            status.textContent = "正在打开独立编辑器…";
+            try {
+                await api("transfer", {request:{kind:"encrypted_editor"}});
+                panel.close();
+            } catch {
+                status.textContent = "无法启动独立编辑器，请检查图形环境。";
+            } finally {
+                lock(false);
+            }
+        };
         for (const item of [dav, s3, notebook, merge]) item.onclick = () => {
             if (busy || !panel.open) return;
             clearSecrets();
@@ -141,7 +160,7 @@ export function openRepository(api, book, bookName) {
     function lock(active) {
         busy = active;
         panel.setAttribute("aria-busy", String(active));
-        merge.disabled = s3.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
+        editor.disabled = merge.disabled = s3.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
         create.disabled = active || !book;
         submit.disabled = secret.input.disabled = active;
         previous.input.disabled = active || !creating;

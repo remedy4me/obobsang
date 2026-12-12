@@ -58,31 +58,25 @@ fn read_frame(input: &mut File, expected: Option<usize>) -> Result<Vec<u8>> {
     Ok(frame)
 }
 
+// A session validates into no output at unlock. Saving rewraps one frame
+// at a time under a new key and container ID. No clear file is involved.
+pub(super) enum Output<'a> {
+    Verify,
+    Plain(File),
+    Sealed(&'a Key, File),
+}
+
 pub(super) fn transfer(
-    key: &Key,
+    source: Option<&Key>,
     id: &str,
     name: &str,
     mut input: File,
-    mut output: File,
-    encrypt: bool,
+    mut output: Output<'_>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<()> {
     let prefix = format!("siyuan:asset:{id}:assets/{name}");
     let purpose = format!("{prefix}:metadata");
-    let (mut remaining, container) = if encrypt {
-        let size = input.metadata()?.len();
-        let nonce = keys::random::<32>()?;
-        let data = Metadata {
-            spec: 2,
-            container_id: keys::encode(&nonce),
-            original_name: name.into(),
-            size,
-            chunks: count(size),
-        };
-        let bytes = Zeroizing::new(serde_json::to_vec(&data).map_err(|_| INVALID)?);
-        output.write_all(b"SYAE")?;
-        write_frame(&mut output, &keys::seal(key, &purpose, &bytes)?)?;
-        (size, keys::hex(&nonce))
-    } else {
+    let (mut remaining, container, original_name) = if let Some(key) = source {
         let mut magic = [0; 4];
         input.read_exact(&mut magic)?;
         if &magic != b"SYAE" {
@@ -98,29 +92,59 @@ pub(super) fn transfer(
         {
             return Err(INVALID);
         }
-        (data.size, keys::hex(&nonce))
+        (data.size, keys::hex(&nonce), data.original_name)
+    } else {
+        (input.metadata()?.len(), String::new(), name.to_owned())
     };
+    let mut fresh = String::new();
+    if let Output::Sealed(key, file) = &mut output {
+        let nonce = keys::random::<32>()?;
+        let data = Metadata {
+            spec: 2,
+            container_id: keys::encode(&nonce),
+            original_name,
+            size: remaining,
+            chunks: count(remaining),
+        };
+        let bytes = Zeroizing::new(serde_json::to_vec(&data).map_err(|_| INVALID)?);
+        file.write_all(b"SYAE")?;
+        write_frame(file, &keys::seal(key, &purpose, &bytes)?)?;
+        fresh = keys::hex(&nonce);
+    }
     for i in 0..count(remaining) {
-        let purpose = format!("{prefix}:content:v2:{container}:{i}");
+        super::check_cancel(cancel)?;
         let size = remaining.min(CHUNK as u64) as usize;
-        if encrypt {
+        let plain = if let Some(key) = source {
+            let data = read_frame(&mut input, Some(size))?;
+            keys::open(key, &format!("{prefix}:content:v2:{container}:{i}"), &data)?
+        } else {
             let mut bytes = Zeroizing::new(vec![0; size]);
             input.read_exact(&mut bytes)?;
-            write_frame(&mut output, &keys::seal(key, &purpose, &bytes)?)?;
-        } else {
-            let data = read_frame(&mut input, Some(size))?;
-            output.write_all(&keys::open(key, &purpose, &data)?)?;
+            bytes
+        };
+        match &mut output {
+            Output::Verify => (),
+            Output::Plain(file) => file.write_all(&plain)?,
+            Output::Sealed(key, file) => {
+                let purpose = format!("{prefix}:content:v2:{fresh}:{i}");
+                write_frame(file, &keys::seal(key, &purpose, &plain)?)?;
+            }
         }
         remaining -= size as u64;
     }
-    if encrypt {
-        write_frame(&mut output, &[])?;
-    } else if frame_size(&mut input)? != 0 {
+    if source.is_some() && frame_size(&mut input)? != 0 {
         return Err(AUTH);
     }
     if input.read(&mut [0])? != 0 {
         return Err(INVALID);
     }
-    output.sync_all()?;
+    match output {
+        Output::Verify => (),
+        Output::Plain(file) => file.sync_all()?,
+        Output::Sealed(_, mut file) => {
+            write_frame(&mut file, &[])?;
+            file.sync_all()?;
+        }
+    }
     Ok(())
 }

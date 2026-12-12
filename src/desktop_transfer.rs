@@ -101,6 +101,8 @@ impl Repositories {
 pub enum Request {
     Supported,
     #[cfg(target_os = "linux")]
+    EncryptedEditor,
+    #[cfg(target_os = "linux")]
     ReviewMerge {
         sources: Repositories,
     },
@@ -176,7 +178,7 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
     static BUSY: Mutex<()> = Mutex::new(());
     if matches!(request, Request::Supported) {
         return Ok(
-            json!({"notebooks":cfg!(target_os="linux"), "downloads":cfg!(target_os="linux"), "merge":cfg!(target_os="linux")}),
+            json!({"encrypted_editor":cfg!(target_os="linux"),"notebooks":cfg!(target_os="linux"), "downloads":cfg!(target_os="linux"), "merge":cfg!(target_os="linux")}),
         );
     }
     let _guard = BUSY
@@ -184,6 +186,11 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
         .map_err(|_| Error::Invalid("另一项传输正在进行，请稍后重试"))?;
     Ok(match request {
         Request::Supported => unreachable!(),
+        #[cfg(target_os = "linux")]
+        Request::EncryptedEditor => {
+            crate::encrypted_editor::launch()?;
+            Value::Null
+        }
         #[cfg(target_os = "linux")]
         Request::ReviewMerge { sources } => {
             let (base, local, cloud, key) = sources.roots()?;

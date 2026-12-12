@@ -90,7 +90,7 @@ pub(super) fn read(file: File, limit: u64) -> Result<Zeroizing<Vec<u8>>> {
 
 // Recheck the source before publishing. Inode plus change time detects a
 // replaced file even if its size and modification time were preserved.
-type Entries = BTreeMap<String, (u64, u64, u64, i64, i64)>;
+pub(super) type Entries = BTreeMap<String, (u64, u64, u64, i64, i64)>;
 pub(super) fn list(dir: &File) -> Result<Entries> {
     fn walk(
         dir: &File,

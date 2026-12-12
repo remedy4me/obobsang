@@ -14,6 +14,8 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 mod desktop;
 mod desktop_spaces;
 mod desktop_transfer;
+#[cfg(target_os = "linux")]
+mod encrypted_editor;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -1429,6 +1431,11 @@ async fn instance_step(step: String) -> Result<(), String> {
 }
 
 fn main() {
+    // The isolated GTK editor never reaches plugins, Tauri or a profile.
+    #[cfg(target_os = "linux")]
+    if let Some(status) = encrypted_editor::entry() {
+        std::process::exit(status);
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == obobsang::plugin_runtime::WORKER_FLAG)

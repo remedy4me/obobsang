@@ -9,7 +9,7 @@ default-run = "obobsang"
 server = ["dep:axum","dep:tokio","dep:subtle"]
 smoke = ["desktop"]
 default = ["desktop"]
-desktop = ["dep:dirs","dep:tauri","dep:tauri-build","tauri/custom-protocol"]
+desktop = ["dep:gtk","dep:dirs","dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
 zip = { version = "9.9", default-features = false, features = ["deflate-flate2"] }
@@ -29,7 +29,7 @@ hmac = "0.12"
 sha2_10 = {package="sha2",version="0.10"}
 quick-xml = {version="0.42",default-features=false}
 uuid = {version="1",features=["v4","v5"]}
-aes-gcm = "0.10"
+aes-gcm = { version = "0.10", features = ["zeroize"] }
 scrypt = {version="0.11", default-features=false}
 sha1 = "0.11"
 zstd = {version="0.13", default-features=false}
@@ -53,6 +53,11 @@ name = "obobsang"
 required-features = ["desktop"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.19", features = ["v3_24"], optional = true }
+# Enable the existing AES/GHASH backends' optional key-schedule cleanup.
+aes = { version = "0.8", features = ["zeroize"] }
+ghash = { version = "0.5", features = ["zeroize"] }
+polyval = { version = "0.6", features = ["zeroize"] }
 argon2 = {version="0.5.3",default-features=false,features=["zeroize"]}
 hkdf = "0.12"
 dirs = {version = "7", optional = true}

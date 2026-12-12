@@ -1,6 +1,7 @@
-//! Explicit, offline conversion of **one** SiYuan notebook (not DejaVu).
-//! Operate on a static copy, never a live workspace. No Store or profile is
-//! opened. The native AEAD authenticates individual objects, not the directory:
+//! Offline editing and explicit conversion of **one** SiYuan notebook (not DejaVu).
+//! Operate on a static copy, never a live workspace. The editor creates its
+//! own in-memory Store. No regular profile is opened. The native AEAD
+//! authenticates individual objects, not the directory:
 //! deletion, rollback and moving a document under a different parent cannot
 //! generally be detected. Book names, paths and auxiliary sort data are public.
 
@@ -8,13 +9,25 @@ mod assets;
 mod index;
 mod keys;
 pub(crate) mod paths;
+mod session;
+pub use session::Session;
 
 use crate::{Error, Result, api::valid, notebook, siyuan, unique_json};
 use keys::{BoxCrypt, Keys};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{collections::HashSet, fs::File, path::Path};
 use zeroize::Zeroizing;
+
+static NEVER: AtomicBool = AtomicBool::new(false);
+fn check_cancel(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Error::Invalid("已取消本次操作"));
+    }
+    Ok(())
+}
 
 const AUTH: Error = Error::Invalid("笔记本主密码错误、密钥备份不匹配或密文认证失败");
 const INVALID: Error = Error::Invalid("加密笔记本格式不支持、内容损坏或缺少必要文件");
@@ -105,15 +118,9 @@ impl Metadata {
     }
 }
 
-fn configure(
-    dir: &File,
-    stage: &Path,
-    id: &str,
-    password: &str,
-    backup: Option<File>,
-) -> Result<Keys> {
+fn config(dir: &File) -> Result<(Value, Value)> {
     let raw = paths::read(paths::open(dir, CONF)?, SMALL)?;
-    let mut conf: Value = parse(&raw)?;
+    let conf: Value = parse(&raw)?;
     for key in conf.as_object().ok_or(INVALID)?.keys() {
         if ["name", "encrypted", "boxCrypt", "sort", "icon", "sortMode"]
             .into_iter()
@@ -129,53 +136,92 @@ fn configure(
         .ok_or(INVALID)?;
     // Do not propagate unauthenticated automation paths or template settings.
     // SiYuan stores the notebook name outside the encrypted metadata.
+    let clean: Value = parse(&notebook::new_config(name, 0))?;
+    Ok((conf, clean))
+}
+
+fn load(dir: &File, id: &str, password: &str, backup: &[u8]) -> Result<(Keys, Value)> {
+    let (mut conf, mut clean) = config(dir)?;
+    if conf["encrypted"] != true {
+        return Err(INVALID);
+    }
+    let crypt: BoxCrypt = serde_json::from_value(conf["boxCrypt"].take()).map_err(|_| INVALID)?;
+    let second: BoxCrypt = parse(&paths::read(paths::open(dir, BOX_KEY)?, SMALL)?)?;
+    if crypt != second {
+        return Err(AUTH);
+    }
+    let (keys, metadata) = Keys::load(id, password, backup, crypt)?;
+    parse::<Metadata>(&metadata)?.apply(&mut clean)?;
+    Ok((keys, clean))
+}
+
+fn seal_config(stage: &Path, id: &str, password: &str, mut conf: Value) -> Result<Keys> {
+    let name = conf["name"].as_str().ok_or(INVALID)?;
     let mut clean: Value = parse(&notebook::new_config(name, 0))?;
-    let keys = if let Some(backup) = backup {
-        if conf["encrypted"] != true {
-            return Err(INVALID);
+    // Box.GetConf deserializes an older notebook on top of NewBoxConf.
+    // Default only absent keys. Explicitly invalid or ambiguous metadata
+    // must never be treated as an unencrypted notebook.
+    for field in ["encrypted", "sort", "icon", "sortMode"] {
+        if conf.get(field).is_none() {
+            conf[field] = clean[field].clone();
         }
-        let crypt: BoxCrypt =
-            serde_json::from_value(conf["boxCrypt"].take()).map_err(|_| INVALID)?;
-        let second: BoxCrypt = parse(&paths::read(paths::open(dir, BOX_KEY)?, SMALL)?)?;
-        if crypt != second {
-            return Err(AUTH);
-        }
-        let (keys, metadata) = Keys::load(id, password, &paths::read(backup, SMALL)?, crypt)?;
-        parse::<Metadata>(&metadata)?.apply(&mut clean)?;
-        keys
-    } else {
-        // Box.GetConf deserializes an older notebook on top of NewBoxConf.
-        // Default only absent keys. Explicitly invalid or ambiguous metadata
-        // must never be treated as an unencrypted notebook.
-        for field in ["encrypted", "sort", "icon", "sortMode"] {
-            if conf.get(field).is_none() {
-                conf[field] = clean[field].clone();
-            }
-        }
-        if conf["encrypted"] != false || !conf["boxCrypt"].is_null() {
-            return Err(INVALID);
-        }
-        let metadata = Metadata::from_conf(&conf)?;
-        let (keys, backup, crypt) = Keys::create(id, password, &encode(&metadata)?)?;
-        paths::write(stage, BACKUP, &encode(&backup)?)?;
-        paths::write(stage, &format!("{id}/{BOX_KEY}"), &encode(&crypt)?)?;
-        clean["encrypted"] = json!(true);
-        clean["boxCrypt"] = json!(crypt);
-        keys
-    };
+    }
+    if conf["encrypted"] != false || !conf["boxCrypt"].is_null() {
+        return Err(INVALID);
+    }
+    let metadata = Metadata::from_conf(&conf)?;
+    let (keys, backup, crypt) = Keys::create(id, password, &encode(&metadata)?)?;
+    paths::write(stage, BACKUP, &encode(&backup)?)?;
+    paths::write(stage, &format!("{id}/{BOX_KEY}"), &encode(&crypt)?)?;
+    clean["encrypted"] = json!(true);
+    clean["boxCrypt"] = json!(crypt);
     paths::write(stage, &format!("{id}/{CONF}"), &encode(&clean)?)?;
     Ok(keys)
 }
 
+#[derive(Clone, Copy)]
+enum Mode<'a> {
+    Encrypt(&'a Path),
+    Decrypt(&'a Path),
+    Unlock(&'a Connection),
+    Save(&'a Connection, &'a Path, &'a Keys),
+}
+
 struct Transfer<'a> {
     id: &'a str,
-    stage: &'a Path,
+    mode: Mode<'a>,
+    cancel: &'a AtomicBool,
     keys: Keys,
     report: Report,
     documents: HashSet<String>,
 }
 
-impl Transfer<'_> {
+impl<'a> Transfer<'a> {
+    fn new(id: &'a str, mode: Mode<'a>, keys: Keys) -> Self {
+        Self {
+            id,
+            mode,
+            cancel: &NEVER,
+            keys,
+            documents: HashSet::new(),
+            report: Report {
+                notebook: id.to_owned(),
+                encrypted: !matches!(mode, Mode::Decrypt(_)),
+                documents: 0,
+                assets: 0,
+                av_files: 0,
+                authenticated_inventory: false,
+                reset_legacy_settings: true,
+                visible_paths: true,
+            },
+        }
+    }
+
+    fn cancellable(mut self, cancel: &'a AtomicBool) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
     fn object(&mut self, file: File, path: &str, av: Option<&str>) -> Result<()> {
         let id = self.id;
         let (key, aad) = match av {
@@ -191,9 +237,9 @@ impl Transfer<'_> {
                 ),
             ),
         };
-        let encrypt = self.report.encrypted;
+        let encrypt = matches!(self.mode, Mode::Encrypt(_));
         let input = paths::read(file, (64 << 20) + 35)?;
-        let plain = if encrypt {
+        let mut plain = if encrypt {
             input
         } else {
             keys::open(key, &aad, &input)?
@@ -211,41 +257,60 @@ impl Transfer<'_> {
             }
             self.report.av_files += 1;
         } else {
-            let (doc, _) = siyuan::parse(std::str::from_utf8(&plain).map_err(|_| INVALID)?)?;
-            if path.rsplit('/').next() != Some(&format!("{doc}.sy")) || !self.documents.insert(doc)
+            let raw = std::str::from_utf8(&plain).map_err(|_| INVALID)?;
+            let (doc, draft) = siyuan::parse(raw)?;
+            if path.rsplit('/').next() != Some(&format!("{doc}.sy"))
+                || !self.documents.insert(doc.clone())
             {
                 return Err(INVALID);
             }
             self.report.documents += 1;
+            match self.mode {
+                Mode::Unlock(db) => session::insert(db, path, &doc, raw, draft)?,
+                Mode::Save(db, _, _) => plain = session::current(db, path, &doc)?,
+                _ => (),
+            }
         }
-        let out = if av.is_some() && !encrypt {
-            path.to_owned()
-        } else {
-            format!("{id}/{path}")
-        };
-        if encrypt {
-            paths::write(self.stage, &out, &keys::seal(key, &aad, &plain)?)
-        } else {
-            paths::write(self.stage, &out, &plain)
+        let out = format!("{id}/{path}");
+        match self.mode {
+            Mode::Unlock(_) => Ok(()),
+            Mode::Decrypt(stage) => {
+                paths::write(stage, if av.is_some() { path } else { &out }, &plain)
+            }
+            Mode::Encrypt(stage) => paths::write(stage, &out, &keys::seal(key, &aad, &plain)?),
+            Mode::Save(_, stage, fresh) => {
+                let next = if av.is_some() { &fresh.av } else { &fresh.file };
+                paths::write(stage, &out, &keys::seal(next, &aad, &plain)?)
+            }
         }
     }
 
     fn process(&mut self, dir: &File, path: &str) -> Result<()> {
         let id = self.id;
-        let encrypt = self.report.encrypted;
+        let encrypt = matches!(self.mode, Mode::Encrypt(_));
         if path == CONF || path == BOX_KEY && !encrypt {
             return Ok(());
         }
         let input = paths::open(dir, path)?;
         let out = format!("{id}/{path}");
         if let Some(name) = path.strip_prefix("assets/").filter(|n| !n.contains('/')) {
+            let output = match self.mode {
+                Mode::Unlock(_) => assets::Output::Verify,
+                Mode::Decrypt(stage) => assets::Output::Plain(paths::create(stage, &out)?),
+                Mode::Encrypt(stage) => {
+                    assets::Output::Sealed(&self.keys.asset, paths::create(stage, &out)?)
+                }
+                Mode::Save(_, stage, fresh) => {
+                    assets::Output::Sealed(&fresh.asset, paths::create(stage, &out)?)
+                }
+            };
             assets::transfer(
-                &self.keys.asset,
+                (!encrypt).then_some(&self.keys.asset),
                 id,
                 name,
                 input,
-                paths::create(self.stage, &out)?,
-                encrypt,
+                output,
+                self.cancel,
             )?;
             self.report.assets += 1;
         } else if path == "storage/av/blocks.msgpack" {
@@ -271,7 +336,12 @@ impl Transfer<'_> {
             {
                 return Err(INVALID);
             }
-            paths::write(self.stage, &out, &bytes)?;
+            match self.mode {
+                Mode::Unlock(_) => (),
+                Mode::Encrypt(stage) | Mode::Decrypt(stage) | Mode::Save(_, stage, _) => {
+                    paths::write(stage, &out, &bytes)?
+                }
+            }
         } else if path
             .strip_suffix(".sy")
             .is_some_and(|s| s.split('/').all(valid))
@@ -282,6 +352,49 @@ impl Transfer<'_> {
         }
         Ok(())
     }
+    fn run(mut self, root: &File, dir: &File, entries: &paths::Entries) -> Result<Report> {
+        let id = self.id;
+        let encrypted = matches!(self.mode, Mode::Encrypt(_));
+        let prefix = format!("{id}/");
+        for entry in entries.keys() {
+            check_cancel(self.cancel)?;
+            if encrypted && entry.starts_with("storage/av/") {
+                self.process(root, entry)?;
+                continue;
+            }
+            let relative = if encrypted {
+                entry.strip_prefix(&prefix).ok_or(INVALID)?
+            } else {
+                entry
+            };
+            if encrypted && relative.starts_with("storage/") {
+                return Err(INVALID);
+            }
+            self.process(dir, relative)?;
+        }
+        // The parent hierarchy is not authenticated, so require a complete,
+        // internally consistent set of ancestor documents in the selected book.
+        for path in entries.keys() {
+            if path.ends_with(".sy") && !path.starts_with("assets/") && !path.contains("/assets/") {
+                let mut current = Path::new(path);
+                while let Some(parent) = current.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    if encrypted && parent == Path::new(id) {
+                        break;
+                    }
+                    let doc = format!("{}.sy", parent.to_str().ok_or(INVALID)?);
+                    if !entries.contains_key(&doc) {
+                        return Err(INVALID);
+                    }
+                    current = parent;
+                }
+            }
+        }
+        if self.documents.is_empty() || paths::list(if encrypted { root } else { dir })? != *entries
+        {
+            return Err(INVALID);
+        }
+        Ok(self.report)
+    }
 }
 
 fn transfer(
@@ -291,67 +404,21 @@ fn transfer(
     password: &str,
     backup: Option<File>,
 ) -> Result<Report> {
-    let encrypted = backup.is_none();
     let dir = paths::child(root, id, true)?;
-    let entries = if encrypted {
-        paths::list(root)?
+    let entries = paths::list(if backup.is_none() { root } else { &dir })?;
+    let tx = if let Some(file) = backup {
+        let (keys, clean) = load(&dir, id, password, &paths::read(file, SMALL)?)?;
+        paths::write(stage, &format!("{id}/{CONF}"), &encode(&clean)?)?;
+        Transfer::new(id, Mode::Decrypt(stage), keys)
     } else {
-        paths::list(&dir)?
+        let (conf, _) = config(&dir)?;
+        Transfer::new(
+            id,
+            Mode::Encrypt(stage),
+            seal_config(stage, id, password, conf)?,
+        )
     };
-    let keys = configure(&dir, stage, id, password, backup)?;
-    let mut tx = Transfer {
-        id,
-        stage,
-        keys,
-        documents: HashSet::new(),
-        report: Report {
-            notebook: id.into(),
-            encrypted,
-            documents: 0,
-            assets: 0,
-            av_files: 0,
-            authenticated_inventory: false,
-            reset_legacy_settings: true,
-            visible_paths: true,
-        },
-    };
-    let prefix = format!("{id}/");
-    for entry in entries.keys() {
-        if encrypted && entry.starts_with("storage/av/") {
-            tx.process(root, entry)?;
-            continue;
-        }
-        let relative = if encrypted {
-            entry.strip_prefix(&prefix).ok_or(INVALID)?
-        } else {
-            entry
-        };
-        if encrypted && relative.starts_with("storage/") {
-            return Err(INVALID);
-        }
-        tx.process(&dir, relative)?;
-    }
-    // The parent hierarchy is not authenticated, so require a complete,
-    // internally consistent set of ancestor documents in the selected book.
-    for path in entries.keys() {
-        if path.ends_with(".sy") && !path.starts_with("assets/") && !path.contains("/assets/") {
-            let mut current = Path::new(path);
-            while let Some(parent) = current.parent().filter(|p| !p.as_os_str().is_empty()) {
-                if encrypted && parent == Path::new(id) {
-                    break;
-                }
-                let doc = format!("{}.sy", parent.to_str().ok_or(INVALID)?);
-                if !entries.contains_key(&doc) {
-                    return Err(INVALID);
-                }
-                current = parent;
-            }
-        }
-    }
-    if tx.documents.is_empty() || paths::list(if encrypted { root } else { &dir })? != entries {
-        return Err(INVALID);
-    }
-    Ok(tx.report)
+    tx.run(root, &dir, &entries)
 }
 
 /// Decrypt an isolated notebook to a new data directory. If no backup file
@@ -382,9 +449,7 @@ pub fn decrypt(
 /// directory. This neither adopts existing master keys nor modifies the input.
 /// Names, including asset disk names, remain visible in SiYuan's format.
 pub fn encrypt(data: &Path, output: &Path, password: &str) -> Result<Report> {
-    if password.is_empty() || password.trim() != password || password.contains(['\n', '\r', '\0']) {
-        return Err(Error::Invalid("主密码不能为空或包含换行、空字符及首尾空白"));
-    }
+    check_password(password)?;
     let data = paths::directory(data)?;
     let files = paths::list(&data)?;
     let id = files
@@ -402,4 +467,11 @@ pub fn encrypt(data: &Path, output: &Path, password: &str) -> Result<Report> {
     paths::publish(&data, output, |stage| {
         transfer(&data, id, stage, password, None)
     })
+}
+
+fn check_password(password: &str) -> Result<()> {
+    if password.is_empty() || password.trim() != password || password.contains(['\n', '\r', '\0']) {
+        return Err(Error::Invalid("主密码不能为空或包含换行、空字符及首尾空白"));
+    }
+    Ok(())
 }

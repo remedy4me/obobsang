@@ -27,6 +27,7 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures 0.2.17",
+ "zeroize",
 ]
 
 [[package]]
@@ -41,6 +42,7 @@ dependencies = [
  "ctr",
  "ghash",
  "subtle",
+ "zeroize",
 ]
 
 [[package]]
@@ -1264,6 +1266,7 @@ checksum = "f0d8a4362ccb29cb0b265253fb0a2728f592895ee6854fd9bc13f2ffda266ff1"
 dependencies = [
  "opaque-debug",
  "polyval",
+ "zeroize",
 ]
 
 [[package]]
@@ -2484,6 +2487,7 @@ dependencies = [
 name = "obobsang"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "aes-gcm",
  "argon2",
  "axum",
@@ -2492,10 +2496,13 @@ dependencies = [
  "dirs",
  "encoding_rs",
  "flate2",
+ "ghash",
+ "gtk",
  "hkdf",
  "hmac",
  "html5ever",
  "math-core",
+ "polyval",
  "pulldown-cmark",
  "quick-xml",
  "regex",
@@ -2710,6 +2717,7 @@ dependencies = [
  "cpufeatures 0.2.17",
  "opaque-debug",
  "universal-hash",
+ "zeroize",
 ]
 
 [[package]]
