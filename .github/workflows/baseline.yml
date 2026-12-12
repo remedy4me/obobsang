@@ -163,6 +163,19 @@ jobs:
           dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
             sh -ec 'exec python3 -B tests/renderer_webdav_desktop.py --binary "$1" --private-display "$DISPLAY"' \
             sh "$PWD/target/debug/obobsang-siyuan"
+      - name: Download a synthetic encrypted WebDAV snapshot and restore it separately
+        if: ${{ !cancelled() && steps.desktop_host.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          LC_ALL: C.UTF-8
+          GDK_SCALE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          cargo build --locked --no-default-features --bin obobsang-cli
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
+            sh -ec 'exec python3 -B tests/renderer_webdav_pull_desktop.py --binary "$1" --cli "$2" --private-display "$DISPLAY"' \
+            sh "$PWD/target/debug/obobsang-siyuan" "$PWD/target/debug/obobsang-cli"
       - name: Build the unmodified reference kernel from the renderer pin
         id: reference_build
         if: ${{ !cancelled() && steps.reference_go.outcome == 'success' }}

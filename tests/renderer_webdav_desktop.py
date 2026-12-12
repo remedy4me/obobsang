@@ -16,7 +16,7 @@ import secrets
 import tempfile
 import time
 
-from renderer_desktop import Display, Run, check, seed, wait_for
+from renderer_desktop import Display, Run, check, seed, wait_for, windows
 from renderer_workspace_desktop import picker, snapshot
 
 
@@ -103,27 +103,49 @@ def loopback(user, password, wrong):
             worker.join()
 
 
-def prompt(display, fields, server, *, cancel=False):
-    before = server.connections
+def fill_dialog(display, title, fields, *, steps):
+    # Leaving the pointer over the file tree puts it inside the main menu
+    # when it opens. SiYuan's mouseover handler then replaces the keyboard
+    # selection. Focus the open note as in the backup/export desktop tests,
+    # then park the pointer clear of both menu columns before each attempt.
+    display.click(454, 265)
+    display.fake.XTestFakeMotionEvent(display.d, 0, 870, 620, 0)
+    display.sync()
+    time.sleep(.35)
     display.key("Alt_L", "backslash")
     time.sleep(.6)
-    # Workspaces -> Import, Create, Recovery, Backup, Export, WebDAV.
-    for key in ("Down", "Down", "Right", *("Down",) * 5, "Return"):
+    # Settings -> Panels -> Workspaces -> Import, Create, Recovery, Backup,
+    # Export, WebDAV check, WebDAV download.
+    for key in ("Down", "Down", "Right", *("Down",) * steps, "Return"):
         display.key(key)
         time.sleep(.12)
-    xid = wait_for(lambda: picker(TITLE), "Native WebDAV dialog did not appear")
+    try:
+        xid = wait_for(lambda: picker(title), "Native WebDAV dialog did not appear")
+    except TimeoutError:
+        # Distinguish an unmapped dialog from an absent one. No raw titles,
+        # logs or screenshots: these checks also run on a credential retry.
+        tree = windows().splitlines()
+        print("WebDAV prompt timeout: expected title present =", any(title in row for row in tree),
+              "WebDAV windows =", sum("WebDAV" in row for row in tree),
+              "app present =", any('"obobsang"' in row for row in tree), flush=True)
+        raise
     display.x.XSetInputFocus(display.d, C.c_ulong(xid), 2, 0)
     display.sync()
     time.sleep(.35)
-    symbols = {":": ("Shift_L", "semicolon"), "/": ("slash",), ".": ("period",)}
+    symbols = {":": ("Shift_L", "semicolon"), "/": ("slash",), ".": ("period",), "=": ("equal",)}
     for i, text in enumerate(fields):
-        check(picker(TITLE) == xid, "WebDAV dialog closed while entering test data")
+        check(picker(title) == xid, "WebDAV dialog closed while entering test data")
         if i:
             display.key("Tab")
         for char in text:
             display.key(*symbols.get(char, (char,)))
-    check(picker(TITLE) == xid and server.connections == before,
-          "WebDAV connected before explicit confirmation")
+    check(picker(title) == xid, "WebDAV dialog closed before confirmation")
+
+
+def prompt(display, fields, server, *, cancel=False):
+    before = server.connections
+    fill_dialog(display, TITLE, fields, steps=5)
+    check(server.connections == before, "WebDAV connected before explicit confirmation")
     display.key("Escape" if cancel else "Return")
     wait_for(lambda: not picker(TITLE), "Native WebDAV dialog did not close")
     display.focus()

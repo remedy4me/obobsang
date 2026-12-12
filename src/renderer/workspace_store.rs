@@ -271,6 +271,11 @@ impl Workspaces {
     }
 
     #[cfg(target_os = "linux")]
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    #[cfg(target_os = "linux")]
     pub fn while_idle<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
         let state = self.state.try_lock().map_err(|_| BUSY)?;
         if state.closing || state.pending.is_some() {
@@ -286,7 +291,7 @@ impl Workspaces {
         Ok(
             json!({"current":self.current,"entries":state.index.entries,"restart":!self.cli,"recovery":self.recovery,
                 "backup":cfg!(target_os = "linux"),"export":cfg!(target_os = "linux"),
-                "webdav":cfg!(target_os = "linux")}),
+                "webdav":cfg!(target_os = "linux"),"webdavPull":cfg!(target_os = "linux")}),
         )
     }
 

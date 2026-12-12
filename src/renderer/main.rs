@@ -240,6 +240,7 @@ fn main() {
             window::renderer_window,
             workspace::renderer_workspace,
             webdav::renderer_webdav_head,
+            webdav::renderer_webdav_pull,
             close::renderer_close
         ])
         .run(tauri::generate_context!("renderer/tauri.conf.json"))

@@ -1,4 +1,5 @@
-//! One user-initiated, read-only check of a self-hosted DejaVu repository.
+//! User-initiated, read-only WebDAV requests. Downloads create independent
+//! encrypted repositories; there is no workspace import, push or write-back.
 //! No endpoint, credentials, paths or repository key are accepted from JS.
 use serde_json::Value;
 use tauri::WebviewWindow;
@@ -9,34 +10,65 @@ fn local(window: &WebviewWindow) -> bool {
 
 #[tauri::command]
 pub(super) async fn renderer_webdav_head(window: WebviewWindow) -> Result<Value, String> {
+    execute(window, false).await
+}
+
+#[tauri::command]
+pub(super) async fn renderer_webdav_pull(window: WebviewWindow) -> Result<Value, String> {
+    execute(window, true).await
+}
+
+async fn execute(window: WebviewWindow, download: bool) -> Result<Value, String> {
     if !local(&window) {
         return Err("窗口不可用".into());
     }
     #[cfg(target_os = "linux")]
     {
-        tauri::async_runtime::spawn_blocking(move || linux::check(&window))
+        tauri::async_runtime::spawn_blocking(move || linux::check(&window, download))
             .await
             .map_err(|_| "WebDAV 检查失败")?
             .map_err(String::from)
     }
     #[cfg(not(target_os = "linux"))]
-    Err("本平台暂不支持原生 WebDAV 检查".into())
+    Err(if download {
+        "本平台暂不支持原生 WebDAV 下载"
+    } else {
+        "本平台暂不支持原生 WebDAV 检查"
+    }
+    .into())
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::{Value, WebviewWindow};
+    use crate::workspace::{self, Workspaces};
     use gtk::{Dialog, DialogFlags, Entry, Label, ResponseType, prelude::*};
     use obobsang::{
         Error,
         repository::webdav::{Head, Remote},
     };
     use serde_json::json;
-    use std::sync::{Mutex, mpsc};
+    use std::{
+        fs::{self, File},
+        io::ErrorKind,
+        os::fd::AsRawFd,
+        path::{Component, Path, PathBuf},
+        sync::{Mutex, mpsc},
+    };
+    use tauri::Manager;
+    use uuid::Uuid;
     use zeroize::Zeroizing;
 
     const UNAVAILABLE: &str = "无法打开 WebDAV 检查窗口";
-    const BUSY: &str = "已有 WebDAV 检查在进行，请稍后重试";
+    const BUSY: &str = "已有 WebDAV 操作在进行，请稍后重试";
+    const BAD_FOLDER: &str = "请选择应用配置以外的本地目录，不能使用符号链接";
+    const MISSING: &str = "未发现可下载的最新快照，请检查目录和权限";
+    const UNCERTAIN: &str = "已下载加密副本，但无法确认目录已写入磁盘。请在目标目录核对。";
+
+    struct Access {
+        remote: Remote,
+        key: Option<Zeroizing<String>>,
+    }
 
     // Never forward a URI, server response, transport error or credentials.
     fn message(error: Error) -> &'static str {
@@ -46,14 +78,30 @@ mod linux {
         }
     }
 
-    fn prompt(parent: &gtk::ApplicationWindow) -> Result<Option<Remote>, &'static str> {
+    fn prompt(
+        parent: &gtk::ApplicationWindow,
+        download: bool,
+    ) -> Result<Option<Access>, &'static str> {
+        let (title, accept, explanation) = if download {
+            (
+                "下载 WebDAV 加密快照",
+                "选择保存目录…",
+                "请确认服务器可信。选择目录并确认后，将从相对目录下的 siyuan/repo 下载最新快照，另存为独立加密仓库。索引元数据可能未加密。只向服务器发送 WebDAV 账号和密码，仓库密钥仅供本机校验。不修改远端或当前笔记。",
+            )
+        } else {
+            (
+                "只读检查 WebDAV 快照",
+                "只读检查",
+                "只向下方服务器发送 WebDAV 账号和密码，请确认地址可信。仅读取相对目录下 siyuan/repo 的最新快照引用和历史索引，不写入、不传输笔记正文，也不需要仓库密钥。",
+            )
+        };
         let dialog = Dialog::with_buttons(
-            Some("只读检查 WebDAV 快照"),
+            Some(title),
             Some(parent),
             DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
             &[
                 ("取消", ResponseType::Cancel),
-                ("只读检查", ResponseType::Accept),
+                (accept, ResponseType::Accept),
             ],
         );
         dialog.set_default_size(520, -1);
@@ -67,9 +115,7 @@ mod linux {
             caption.set_max_width_chars(56);
             content.pack_start(&caption, false, false, 0);
         };
-        label(
-            "只向下方服务器发送 WebDAV 账号和密码，请确认地址可信。仅读取相对目录下 siyuan/repo 的最新快照引用和历史索引，不写入、不传输笔记正文，也不需要仓库密钥。",
-        );
+        label(explanation);
         let field = |title: &str, hint: &str, limit| {
             label(title);
             let entry = Entry::new();
@@ -84,14 +130,21 @@ mod linux {
         let endpoint = field("WebDAV 服务地址", "https://dav.example.invalid/files", 2048);
         let directory = field("相对目录", "例如：同步/笔记", 1024);
         let username = field("用户名", "WebDAV 用户名", 1024);
-        let password = field("密码", "WebDAV 专用密码，不是仓库密钥", 8192);
-        password.set_visibility(false);
-        password.set_input_purpose(gtk::InputPurpose::Password);
-        password.set_im_module(Some("gtk-im-context-simple"));
-        password.drag_source_unset();
-        password.connect_copy_clipboard(|e| e.stop_signal_emission_by_name("copy-clipboard"));
-        password.connect_cut_clipboard(|e| e.stop_signal_emission_by_name("cut-clipboard"));
-        password.set_activates_default(true);
+        let masked = |title: &str, hint: &str| {
+            let secret = field(title, hint, 8192);
+            secret.set_visibility(false);
+            secret.set_input_purpose(gtk::InputPurpose::Password);
+            secret.set_im_module(Some("gtk-im-context-simple"));
+            secret.drag_source_unset();
+            secret.connect_copy_clipboard(|e| e.stop_signal_emission_by_name("copy-clipboard"));
+            secret.connect_cut_clipboard(|e| e.stop_signal_emission_by_name("cut-clipboard"));
+            secret
+        };
+        let password = masked("密码", "WebDAV 专用密码，不是仓库密钥");
+        let key = download.then(|| masked("仓库密钥或口令", "仅用于本机验证加密快照"));
+        key.as_ref()
+            .unwrap_or(&password)
+            .set_activates_default(true);
         dialog.set_default_response(ResponseType::Accept);
         dialog.show_all();
         endpoint.grab_focus();
@@ -105,12 +158,20 @@ mod linux {
                 &input(&username),
                 &input(&password),
             )
-            .map(Some)
+            .map(|remote| {
+                Some(Access {
+                    remote,
+                    key: key.as_ref().map(input),
+                })
+            })
             .map_err(message)
         } else {
             Ok(None)
         };
-        for entry in [endpoint, directory, username, password] {
+        for entry in [endpoint, directory, username, password]
+            .into_iter()
+            .chain(key)
+        {
             entry.set_text("");
         }
         dialog.close();
@@ -128,36 +189,138 @@ mod linux {
         })
     }
 
-    fn run(
-        gate: &Mutex<()>,
-        choose: impl FnOnce() -> Result<Option<Remote>, &'static str>,
-    ) -> Result<Value, &'static str> {
-        let _guard = gate.try_lock().map_err(|_| BUSY)?;
-        let Some(remote) = choose()? else {
-            return Ok(Value::Null);
-        };
-        remote.head().map(summary).map_err(message)
+    // Pin and check the selected directory before sending any credentials.
+    // The repository client opens it again without symlinks and pins it for
+    // the whole download, verifying encrypted objects and using NOREPLACE.
+    struct Destination {
+        dir: File,
+        parent: PathBuf,
+        name: String,
     }
 
-    pub(super) fn check(window: &WebviewWindow) -> Result<Value, &'static str> {
-        // This guard covers both the modal and the read, never the kernel.
-        static GATE: Mutex<()> = Mutex::new(());
-        run(&GATE, || {
-            let (tx, rx) = mpsc::sync_channel(1);
-            let owner = window.clone();
-            window
-                .run_on_main_thread(move || {
-                    if let Ok(parent) = owner.gtk_window() {
-                        let _ = tx.send(prompt(&parent));
-                    }
-                })
-                .map_err(|_| UNAVAILABLE)?;
-            let remote = rx.recv().map_err(|_| UNAVAILABLE)??;
-            if remote.is_some() && !super::local(window) {
-                return Err("窗口不可用");
+    impl Destination {
+        fn new(root: &Path, parent: PathBuf, id: Uuid) -> Result<Self, &'static str> {
+            use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
+            if !parent.is_absolute()
+                || parent.starts_with(root)
+                || parent
+                    .components()
+                    .any(|c| c == Component::ParentDir || c.as_os_str() == ".renderer-profiles")
+            {
+                return Err(BAD_FOLDER);
             }
-            Ok(remote)
+            let dir = openat2(
+                CWD,
+                &parent,
+                OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC,
+                Mode::empty(),
+                ResolveFlags::NO_SYMLINKS,
+            )
+            .map_err(|_| BAD_FOLDER)?
+            .into();
+            let target = Self {
+                dir,
+                parent,
+                name: format!("obobsang-webdav-{}", id.simple()),
+            };
+            target.validate()?;
+            Ok(target)
+        }
+
+        fn same_parent(&self) -> bool {
+            fs::read_link(format!("/proc/self/fd/{}", self.dir.as_raw_fd()))
+                .as_ref()
+                .ok()
+                == Some(&self.parent)
+        }
+
+        fn validate(&self) -> Result<(), &'static str> {
+            if !self.same_parent() {
+                return Err(BAD_FOLDER);
+            }
+            match self.parent.join(&self.name).symlink_metadata() {
+                Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                _ => Err("下载目标已存在或无法访问，未覆盖原文件"),
+            }
+        }
+
+        fn fetch(
+            self,
+            head: Head,
+            pull: impl FnOnce(&Path, &str) -> obobsang::Result<Head>,
+        ) -> Result<Value, &'static str> {
+            if head.latest.is_none() {
+                return Err(MISSING);
+            }
+            self.validate()?;
+            let verified = pull(&self.parent.join(&self.name), &head.token).map_err(message)?;
+            if self.dir.sync_all().is_err() || !self.same_parent() {
+                return Err(UNCERTAIN);
+            }
+            Ok(json!({"name": self.name, "indexes": verified.indexes}))
+        }
+    }
+
+    fn run(
+        gate: &Mutex<()>,
+        form: impl FnOnce() -> Result<Option<Access>, &'static str>,
+        destination: impl FnOnce() -> Result<Option<Destination>, &'static str>,
+    ) -> Result<Value, &'static str> {
+        let _guard = gate.try_lock().map_err(|_| BUSY)?;
+        let Some(Access { remote, key }) = form()? else {
+            return Ok(Value::Null);
+        };
+        let Some(key) = key else {
+            return remote.head().map(summary).map_err(message);
+        };
+        if key.trim().is_empty() || key.len() > 8192 {
+            return Err("请输入有效的仓库密钥或口令");
+        }
+        let Some(output) = destination()? else {
+            return Ok(Value::Null);
+        };
+        let head = remote.head().map_err(message)?;
+        output.fetch(head, |path, expected| {
+            remote.pull_checked(path, &key, expected)
         })
+    }
+
+    pub(super) fn check(window: &WebviewWindow, download: bool) -> Result<Value, &'static str> {
+        // One guard covers both operations, their modals and network calls.
+        // No kernel lock or database connection is held during transport.
+        static GATE: Mutex<()> = Mutex::new(());
+        run(
+            &GATE,
+            || {
+                let (tx, rx) = mpsc::sync_channel(1);
+                let owner = window.clone();
+                window
+                    .run_on_main_thread(move || {
+                        if let Ok(parent) = owner.gtk_window() {
+                            let _ = tx.send(prompt(&parent, download));
+                        }
+                    })
+                    .map_err(|_| UNAVAILABLE)?;
+                let access = rx.recv().map_err(|_| UNAVAILABLE)??;
+                if access.is_some() && !super::local(window) {
+                    return Err("窗口不可用");
+                }
+                Ok(access)
+            },
+            || {
+                let Some(parent) =
+                    workspace::choose(window, "选择 WebDAV 加密副本的保存目录", "下载副本", true)
+                        .map_err(|_| UNAVAILABLE)?
+                else {
+                    return Ok(None);
+                };
+                if !super::local(window) {
+                    return Err("窗口不可用");
+                }
+                Destination::new(window.state::<Workspaces>().root(), parent, Uuid::new_v4())
+                    .map(Some)
+            },
+        )
     }
 
     #[cfg(test)]
@@ -167,12 +330,26 @@ mod linux {
         #[test]
         fn cancellation_and_overlapping_prompts_never_reach_transport() {
             let gate = Mutex::new(());
-            let result = run(&gate, || {
-                assert_eq!(run(&gate, || panic!("second prompt")), Err(BUSY));
-                Ok(None)
-            });
+            let result = run(
+                &gate,
+                || {
+                    assert_eq!(
+                        run(
+                            &gate,
+                            || panic!("second prompt"),
+                            || panic!("unexpected folder picker")
+                        ),
+                        Err(BUSY)
+                    );
+                    Ok(None)
+                },
+                || panic!("unexpected folder picker"),
+            );
             assert_eq!(result, Ok(Value::Null));
-            assert_eq!(run(&gate, || Ok(None)), Ok(Value::Null));
+            assert_eq!(
+                run(&gate, || Ok(None), || panic!("unexpected folder picker")),
+                Ok(Value::Null)
+            );
         }
 
         #[test]
@@ -203,21 +380,235 @@ mod linux {
         #[test]
         fn invalid_input_fails_locally_and_dynamic_error_details_are_redacted() {
             let gate = Mutex::new(());
-            let error = run(&gate, || {
-                Remote::new(
-                    "http://127.0.0.1:1",
-                    "../bad",
-                    "sample-user",
-                    "sample-password",
-                )
-                .map(Some)
-                .map_err(message)
-            })
+            let error = run(
+                &gate,
+                || {
+                    Remote::new(
+                        "http://127.0.0.1:1",
+                        "../bad",
+                        "sample-user",
+                        "sample-password",
+                    )
+                    .map(|remote| Some(Access { remote, key: None }))
+                    .map_err(message)
+                },
+                || panic!("unexpected folder picker"),
+            )
             .unwrap_err();
             for value in ["127.0.0.1", "bad", "sample-user", "sample-password"] {
                 assert!(!error.contains(value));
             }
             assert!(!message(Error::File("private detail".into())).contains("private detail"));
+        }
+
+        fn access(endpoint: &str, key: &str) -> Access {
+            Access {
+                remote: Remote::new(endpoint, "synthetic", "test-user", "test-password").unwrap(),
+                key: Some(Zeroizing::new(key.to_owned())),
+            }
+        }
+
+        #[test]
+        fn download_picker_cancellation_missing_key_and_unsafe_targets_never_connect() {
+            use std::{net::TcpListener, os::unix::fs::symlink};
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let gate = Mutex::new(());
+            let form = || Ok(Some(access(&endpoint, "synthetic-key")));
+            assert_eq!(run(&gate, form, || Ok(None)), Ok(Value::Null));
+            for key in ["   ", &"x".repeat(8193)] {
+                assert!(
+                    run(
+                        &gate,
+                        || Ok(Some(access(&endpoint, key))),
+                        || panic!("unexpected folder picker")
+                    )
+                    .is_err()
+                );
+            }
+            let base = tempfile::tempdir().unwrap();
+            let root = base.path().join("profile");
+            let managed = root.join(".renderer-profiles/child");
+            let out = base.path().join("out");
+            let alias = base.path().join("alias");
+            fs::create_dir_all(&managed).unwrap();
+            fs::create_dir(&out).unwrap();
+            symlink(&out, &alias).unwrap();
+            let id = Uuid::new_v4();
+            let existing = out.join(format!("obobsang-webdav-{}", id.simple()));
+            fs::create_dir(&existing).unwrap();
+            fs::write(existing.join("keep"), b"original").unwrap();
+            for parent in [
+                root.clone(),
+                managed,
+                alias,
+                out.join("../out"),
+                out.clone(),
+                base.path().join("missing"),
+                PathBuf::from("."),
+            ] {
+                assert!(
+                    run(&gate, form, || Destination::new(&root, parent, id)
+                        .map(Some))
+                    .is_err()
+                );
+            }
+            assert_eq!(fs::read(existing.join("keep")).unwrap(), b"original");
+            assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+        }
+
+        #[test]
+        fn rechecks_identity_and_collisions_after_inspecting_the_remote_head() {
+            let base = tempfile::tempdir().unwrap();
+            let root = base.path().join("profile");
+            let out = base.path().join("out");
+            fs::create_dir(&out).unwrap();
+            let head = || Head {
+                latest: Some("a".repeat(40)),
+                token: "synthetic".into(),
+                indexes: 1,
+                catalog_current: true,
+                sequence_current: None,
+            };
+            let pick = || Destination::new(&root, out.clone(), Uuid::new_v4()).unwrap();
+            let moved = pick();
+            fs::rename(&out, base.path().join("moved")).unwrap();
+            fs::create_dir(&out).unwrap();
+            assert_eq!(
+                moved.fetch(head(), |_, _| panic!("changed parent")),
+                Err(BAD_FOLDER)
+            );
+            let collision = pick();
+            let existing = out.join(&collision.name);
+            fs::create_dir(&existing).unwrap();
+            assert!(collision.fetch(head(), |_, _| panic!("collision")).is_err());
+            assert_eq!(fs::read_dir(existing).unwrap().count(), 0);
+            assert_eq!(
+                pick().fetch(
+                    Head {
+                        latest: None,
+                        ..head()
+                    },
+                    |_, _| panic!("missing tip")
+                ),
+                Err(MISSING)
+            );
+        }
+
+        #[test]
+        fn downloads_only_the_verified_encrypted_tip_and_fails_closed_on_change_or_wrong_key() {
+            use base64::{Engine, engine::general_purpose::STANDARD};
+            use obobsang::repository;
+            use std::{
+                io::{BufRead, BufReader, Write},
+                net::TcpListener,
+                os::unix::fs::PermissionsExt,
+                thread,
+                time::Duration,
+            };
+            let base = tempfile::tempdir().unwrap();
+            let data = base.path().join("source");
+            let repo = base.path().join("encrypted");
+            fs::create_dir(&data).unwrap();
+            fs::write(data.join("note.txt"), "一次性测试内容").unwrap();
+            let random_key = || STANDARD.encode(Uuid::new_v4().into_bytes().repeat(2));
+            let key = random_key();
+            let snapshot = repository::create(&data, &repo, &key).unwrap();
+            let catalogue = json!({"indexes":[{"id":snapshot.id}]}).to_string();
+            let catalogue = zstd::encode_all(catalogue.as_bytes(), 1).unwrap();
+
+            for case in ["success", "new-etag", "wrong-key"] {
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let endpoint = format!("http://{}", listener.local_addr().unwrap());
+                let out = base.path().join(case);
+                fs::create_dir(&out).unwrap();
+                let id = Uuid::new_v4();
+                let dest = Destination::new(&base.path().join("profile"), out.clone(), id).unwrap();
+                let secret = if case == "wrong-key" {
+                    random_key()
+                } else {
+                    key.clone()
+                };
+                let input = access(&endpoint, &secret);
+                let client = thread::spawn(move || {
+                    run(&Mutex::new(()), || Ok(Some(input)), || Ok(Some(dest)))
+                });
+
+                let mut reads = 0;
+                let mut requested_index = false;
+                while !client.is_finished() {
+                    let mut socket = match listener.accept() {
+                        Ok((socket, _)) => socket,
+                        Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                            thread::sleep(Duration::from_millis(1));
+                            continue;
+                        }
+                        Err(_) => panic!("synthetic server unavailable"),
+                    };
+                    socket
+                        .set_read_timeout(Some(Duration::from_secs(3)))
+                        .unwrap();
+                    let mut lines = BufReader::new(&socket).lines();
+                    let request = lines.next().unwrap().unwrap();
+                    let path = request
+                        .strip_prefix("GET /synthetic/siyuan/repo/")
+                        .unwrap()
+                        .split_once(' ')
+                        .unwrap()
+                        .0;
+                    for line in lines {
+                        let line = line.unwrap();
+                        if line.is_empty() {
+                            break;
+                        }
+                        assert!(!line.contains(&secret));
+                    }
+                    let (status, payload) = match path {
+                        "refs/latest" => {
+                            reads += 1;
+                            ("200 OK", snapshot.id.as_bytes().to_vec())
+                        }
+                        "indexes-v2.json" => ("200 OK", catalogue.clone()),
+                        "lock-sync" => ("404 Not Found", Vec::new()),
+                        _ if (path.starts_with("indexes/") || path.starts_with("objects/"))
+                            && path.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'/') =>
+                        {
+                            requested_index |= path.starts_with("indexes/");
+                            ("200 OK", fs::read(repo.join(path)).unwrap())
+                        }
+                        _ => panic!("unexpected repository request"),
+                    };
+                    let version = if case == "new-etag" && reads > 1 {
+                        2
+                    } else {
+                        1
+                    };
+                    write!(socket,"HTTP/1.1 {status}\r\nContent-Length: {}\r\nETag: \"{version}\"\r\nConnection: close\r\n\r\n",payload.len()).unwrap();
+                    socket.write_all(&payload).unwrap();
+                }
+                let result = client.join().unwrap();
+                assert!(reads >= 2, "{case}");
+                if case != "success" {
+                    assert!(result.is_err(), "{case}");
+                    assert_eq!(requested_index, case == "wrong-key");
+                    assert_eq!(fs::read_dir(&out).unwrap().count(), 0);
+                    continue;
+                }
+                let name = format!("obobsang-webdav-{}", id.simple());
+                assert_eq!(result.unwrap(), json!({"name":name,"indexes":1}));
+                assert_eq!(fs::read_dir(&out).unwrap().count(), 1);
+                let copy = out.join(name);
+                assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o077, 0);
+                assert!(!copy.join("note.txt").exists());
+                let restored = base.path().join("verification-only");
+                repository::restore(&copy, &restored, &key).unwrap();
+                assert_eq!(
+                    fs::read(restored.join("note.txt")).unwrap(),
+                    fs::read(data.join("note.txt")).unwrap()
+                );
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ pub use store::Workspaces;
 use tauri::{Manager, WebviewWindow};
 
 #[cfg(target_os = "linux")]
-fn choose(
+pub(super) fn choose(
     window: &WebviewWindow,
     title: &'static str,
     accept: &'static str,
