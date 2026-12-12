@@ -1,119 +1,323 @@
-function element(tag, id, text) {
+function element(tag, text) {
     const node = document.createElement(tag);
-    if (id) node.id = id;
     if (text) node.textContent = text;
     return node;
 }
 
 const labels = {
-    update:"可更新", local:"本地修改", conflict:"冲突", added:"新增", missing:"缺失",
-    moved:"移动", resource:"资源"
+    update:"可更新", added:"新增", conflict:"冲突", local:"本地修改",
+    missing:"缺失", moved:"移动", resource:"资源"
 };
+
+// Resolve new documents in parent-first order, regardless of scan order.
+// Never let a missing, ineligible or circular dependency become selectable.
+function prepare(data) {
+    const rows = data.changes.map(change => ({
+        ...change, selectable:change.selectable === true && !data.binding, children:[]
+    }));
+    const updates = rows.filter(row => row.kind === "update" && row.selectable);
+    const conflicts = rows.filter(row => row.kind === "conflict" && row.selectable);
+    const candidates = new Map(rows.filter(row => row.kind === "added" && row.selectable)
+        .map(row => [row.path, row]));
+    const additions = [];
+    for (const row of candidates.values()) {
+        row.selectable = false;
+        if (row.parent == null) additions.push(row);
+        else candidates.get(row.parent)?.children.push(row);
+    }
+    for (const row of additions) {
+        row.selectable = true;
+        for (const child of row.children) additions.push(child);
+    }
+    for (const row of candidates.values()) {
+        if (!row.selectable) row.detail = "无法同时导入所需的父文档。";
+    }
+    return {rows, updates, additions, conflicts, candidates};
+}
 
 export function openLocalSync(api, book, onApplied) {
     if (document.getElementById("localSyncDialog")) return;
-    const panel = element("dialog", "localSyncDialog");
+    const panel = element("dialog");
+    panel.id = "localSyncDialog";
     panel.setAttribute("aria-labelledby", "localSyncTitle");
-    const header = element("div");
-    header.className = "row";
-    const close = element("button", "localSyncClose", "关闭");
-    header.append(element("h3", "localSyncTitle", "从源目录更新副本"), close);
-    const form = element("form");
-    const label = element("label", null, "最初导入的工作空间、data 或笔记本目录");
-    const path = element("input", "localSyncPath");
-    path.required = true;
-    path.placeholder = "请输入可信的本机绝对路径";
-    path.autocomplete = "off";
-    path.spellcheck = false;
-    label.append(path);
-    const scan = element("button", "localSyncPreview", "预览变化");
-    scan.type = "submit";
-    form.append(label, scan);
-    const status = element("p", "localSyncStatus");
-    status.setAttribute("role", "status");
-    const error = element("p", "localSyncError");
-    error.setAttribute("role", "alert");
-    const list = element("div", "localSyncChanges");
-    const apply = element("button", "localSyncApply", "应用更新");
-    panel.append(header, element("p", null,
-        "检查同批导入的全部笔记本。只更新本地未编辑的原有文档，保留历史和最初快照。新增、缺失、移动、冲突文档和资源均跳过。不会写入源目录。"),
-        form, status, error, list, apply);
-    let result = null;
-    let busy = false;
+    panel.innerHTML = `
+        <div class="row"><h3 id="localSyncTitle">从源目录更新副本</h3><button id="localSyncClose">关闭</button></div>
+        <div id="localSyncReview">
+            <p>核对同批导入的所有笔记本。仅修改本地副本，不写入源目录。默认选中可更新的文档，新增和冲突默认跳过。</p>
+            <form>
+                <label>最初导入的工作空间、data 或笔记本目录
+                    <input id="localSyncPath" required placeholder="请输入可信的本机绝对路径" autocomplete="off" spellcheck="false">
+                </label>
+                <button id="localSyncPreview" type="submit">预览变化</button>
+            </form>
+            <p id="localSyncStatus" role="status"></p>
+            <p id="localSyncError" role="alert"></p>
+            <div id="localSyncChanges"></div>
+            <p id="localSyncSummary" role="status"></p>
+            <button id="localSyncApply" disabled>应用更新</button>
+        </div>
+        <div id="localSyncCompare" hidden>
+            <div class="row"><h4>冲突对比</h4><button id="localSyncCompareClose">返回预览</button></div>
+            <p id="localSyncComparePath"></p>
+            <p id="localSyncCompareNote"></p>
+            <div class="sync-pair">
+                <div><strong>本地副本</strong><h4 id="localSyncLocalTitle"></h4><pre id="localSyncLocalBody"></pre></div>
+                <div><strong>源版本</strong><h4 id="localSyncSourceTitle"></h4><pre id="localSyncSourceBody"></pre></div>
+            </div>
+        </div>
+        <div id="localSyncDecision" hidden>
+            <h4>确认采用源版本</h4>
+            <p>以下文档有冲突。源版本将替换当前本地内容，替换前的版本会写入本地历史。</p>
+            <ul id="localSyncReplacements"></ul>
+            <p id="localSyncDecisionSummary"></p>
+            <label><input type="checkbox" id="localSyncAcknowledge">我已核对上述文档，同意采用源版本</label>
+            <div class="row"><button id="localSyncBack">返回预览</button><button id="localSyncConfirm" disabled>确认并应用全部所选变化</button></div>
+        </div>`;
+    const $ = id => panel.querySelector("#localSync" + id);
+    const path = $("Path"), scan = $("Preview"), close = $("Close"), apply = $("Apply");
+    const list = $("Changes"), status = $("Status"), error = $("Error"), summary = $("Summary");
+    const compare = $("Compare"), decision = $("Decision"), acknowledge = $("Acknowledge");
+    const confirm = $("Confirm");
+    let result, pending, opener, busy = false;
+
     function lock(value) {
         busy = value;
         panel.setAttribute("aria-busy", String(value));
-        close.disabled = path.disabled = scan.disabled = value;
-        apply.disabled = value || !(result?.ready || result?.binding);
+        close.disabled = path.disabled = scan.disabled = list.inert = value;
+        $("Back").disabled = acknowledge.disabled = value;
+        confirm.disabled = value || !pending || !acknowledge.checked;
+        if (value) apply.disabled = true;
+        else refresh();
+    }
+    function view(target, trigger) {
+        $("Review").hidden = close.hidden = !!target;
+        compare.hidden = target !== compare;
+        decision.hidden = target !== decision;
+        if (target) {
+            opener = trigger;
+            (target === compare ? $("CompareClose") : $("Back")).focus();
+        } else {
+            pending = null;
+            confirm.disabled = true;
+            acknowledge.checked = false;
+            $("Replacements").replaceChildren();
+            for (const field of ["LocalBody", "LocalTitle", "SourceBody", "SourceTitle", "ComparePath", "CompareNote"]) {
+                $(field).textContent = "";
+            }
+            opener?.focus();
+            opener = null;
+        }
     }
     function reset() {
         result = null;
-        status.textContent = error.textContent = "";
+        view(null);
+        status.textContent = error.textContent = summary.textContent = "";
         list.replaceChildren();
         apply.textContent = "应用更新";
         apply.disabled = true;
     }
-    function display(data) {
-        status.textContent = data.unchanged + " 篇未变化 · " + data.ready + " 篇可更新 · " +
-            (data.changes.length - data.ready) + " 项跳过";
-        for (const [kind, title] of Object.entries(labels)) {
-            const rows = data.changes.filter(row => row.kind === kind);
-            if (!rows.length) continue;
-            const group = element("details");
-            group.open = kind === "update" || kind === "conflict";
-            group.append(element("summary", null, title + " · " + rows.length));
-            for (const row of rows) {
-                const entry = element("div");
-                entry.append(element("span", null, row.path), element("span", null,
-                    kind === "moved" ? "→ " + row.detail : row.detail));
-                group.append(entry);
+    function failed(reason) {
+        reset();
+        const message = String(reason);
+        error.textContent = message.includes("重新预览") ? message : message + "。请核对目录并重新预览。";
+    }
+    function current() {
+        if (busy || !result) return false;
+        if (result.source === path.value) return true;
+        failed("目录已更改");
+        return false;
+    }
+
+    function refresh() {
+        if (!result || busy) return;
+        if (result.binding) {
+            apply.textContent = "绑定已核对的目录";
+            apply.disabled = false;
+            return;
+        }
+        function count(rows, all) {
+            const size = rows.reduce((n, row) => n + Number(row.control.checked), 0);
+            if (all) {
+                all.checked = size === rows.length;
+                all.indeterminate = size > 0 && size < rows.length;
             }
+            return size;
+        }
+        const updates = count(result.updates, $("AllUpdates"));
+        const additions = count(result.additions, $("AllAdded"));
+        const keep = result.conflicts.filter(row => row.control.value === "keep_local").length;
+        const replace = result.conflicts.filter(row => row.control.value === "use_source").length;
+        const total = updates + additions + keep + replace;
+        summary.textContent = total ? `更新 ${updates} 篇 · 新增 ${additions} 篇 · 保留本地 ${keep} 篇 · 采用源版本 ${replace} 篇` : "";
+        apply.disabled = total === 0;
+        apply.textContent = total ? (replace ? "核对并应用" : "应用") + " " + total + " 项变化" : "暂无选中的变化";
+    }
+    function selectRow(row) {
+        if (row.kind === "added") {
+            if (row.control.checked) {
+                let parent = result.candidates.get(row.parent);
+                while (parent) {
+                    parent.control.checked = true;
+                    parent = result.candidates.get(parent.parent);
+                }
+            } else {
+                const descendants = [...row.children];
+                for (const child of descendants) {
+                    child.control.checked = false;
+                    for (const item of child.children) descendants.push(item);
+                }
+            }
+        }
+        refresh();
+    }
+    function selectAll(group, rows, added) {
+        const label = element("label");
+        const box = element("input");
+        box.type = "checkbox";
+        box.id = added ? "localSyncAllAdded" : "localSyncAllUpdates";
+        box.onchange = () => {
+            for (const row of rows) row.control.checked = box.checked;
+            refresh();
+        };
+        label.append(box, added ? "全选可新增文档（选择子文档会同时选择所需父文档）" : "全选可更新文档");
+        group.append(label);
+    }
+    function changeEntry(row) {
+        const entry = element("div");
+        entry.className = "sync-change";
+        entry.dataset.kind = row.kind;
+        entry.dataset.path = row.path;
+        const detail = row.kind === "moved" ? "源文档已移至 " + row.detail + "，本地位置不变。" : row.detail;
+        const info = element("div");
+        info.append(element("span", row.path), element("div", detail || (row.selectable ? "" : "不支持应用此变化。")));
+        if (row.selectable && row.kind === "conflict") {
+            const button = element("button", "对比");
+            button.className = "sync-compare";
+            button.onclick = () => inspect(row, button);
+            const select = element("select");
+            select.setAttribute("aria-label", "处理冲突 " + row.path);
+            select.append(new Option("跳过", "skip"), new Option("保留本地", "keep_local"), new Option("采用源版本", "use_source"));
+            select.onchange = refresh;
+            row.control = select;
+            entry.append(info, button, select);
+        } else if (row.selectable && ["update","added"].includes(row.kind)) {
+            const label = element("label");
+            const box = element("input");
+            box.type = "checkbox";
+            box.checked = row.kind === "update";
+            box.onchange = () => selectRow(row);
+            row.control = box;
+            label.append(box, info);
+            entry.append(label);
+        } else {
+            entry.append(info, element("small", "仅预览"));
+        }
+        return entry;
+    }
+    function display(data, source) {
+        result = {...prepare(data), source, token:data.token, binding:data.binding};
+        const {updates, additions, conflicts, rows} = result;
+        status.textContent = `${data.unchanged} 篇未变化 · ${updates.length} 篇可更新 · ${additions.length} 篇可新增 · ${conflicts.length} 篇冲突可处理`;
+        if (data.binding) status.textContent += "。旧版副本首次校验通过，可绑定此目录。";
+        for (const [kind, title] of Object.entries(labels)) {
+            const items = rows.filter(row => row.kind === kind);
+            if (!items.length) continue;
+            const group = element("details");
+            group.open = ["update","added","conflict"].includes(kind);
+            group.append(element("summary", title + " · " + items.length));
+            if (kind === "update" && updates.length) selectAll(group, updates, false);
+            if (kind === "added" && additions.length) selectAll(group, additions, true);
+            if (kind === "conflict" && conflicts.length) {
+                group.append(element("p", "保留本地只记录已查看当前源版本，源文档再次变化时仍会提示冲突。采用源版本需再次确认。"));
+            }
+            if (kind === "resource") group.append(element("p", "本次只同步文档，不会替换或导入资源文件。"));
+            for (const row of items) group.append(changeEntry(row));
             list.append(group);
         }
-        if (data.binding) {
-            status.textContent += "。旧版副本首次校验通过，可绑定此目录。";
-            apply.textContent = "绑定已核对的目录";
-        } else {
-            apply.textContent = data.ready ? "更新 " + data.ready + " 篇副本" : "暂无可应用的更新";
-        }
     }
-    form.onsubmit = async event => {
+
+    panel.querySelector("form").onsubmit = async event => {
         event.preventDefault();
-        if (busy) return;
+        if (busy || $("Review").hidden) return;
         reset();
         lock(true);
         status.textContent = "正在核对文档与资源…";
+        const source = path.value;
         try {
-            result = await api("preview_local_sync", {book, path:path.value});
-            display(result);
+            const data = await api("preview_local_sync", {book, path:source});
+            if (path.value === source) display(data, source);
+            else failed("目录已更改");
         } catch (e) {
-            reset();
-            error.textContent = String(e);
+            failed(e);
         } finally {
             lock(false);
         }
     };
-    apply.onclick = async () => {
-        if (busy || !result || !(result.binding || result.ready)) return;
+    async function inspect(row, button) {
+        if (!current() || $("Review").hidden) return;
+        lock(true);
+        try {
+            const data = await api("local_sync_compare", {book, path:result.source, token:result.token, document:row.path});
+            $("ComparePath").textContent = row.path;
+            $("CompareNote").textContent = data.truncated ? "内容过长，仅展示部分文字。采用源版本时将应用完整文档。" : "仅对比标题与正文文字。";
+            for (const [prefix, value] of [["Local", data.local], ["Source", data.incoming]]) {
+                $(prefix + "Title").textContent = value.title || "无标题";
+                $(prefix + "Body").textContent = value.body;
+            }
+            view(compare, button);
+        } catch (e) {
+            failed(e);
+        } finally {
+            lock(false);
+        }
+    }
+    async function submit(choices) {
+        if (!current() || (!result.binding && !choices.length)) return;
+        const {binding, source, token} = result;
         lock(true);
         status.textContent = "正在复核预览并更新本地副本…";
-        const binding = result.binding;
+        if (!decision.hidden) $("DecisionSummary").textContent = status.textContent;
         try {
-            const ids = await api("apply_local_sync", {book, path:path.value, token:result.token});
+            const ids = await api("apply_sync_selection", {book, path:source, token, choices});
             reset();
-            status.textContent = binding ? "已绑定源目录。" : "已更新 " + ids.length + " 篇本地副本。";
+            status.textContent = binding ? "已绑定源目录。" : "已应用 " + choices.length + " 项变化。";
             if (ids.length) await onApplied(ids);
         } catch (e) {
-            if (result) reset();
-            error.textContent = String(e);
+            if (result) failed(e);
+            else error.textContent = "变化已应用，刷新失败。请重新预览。" + String(e);
         } finally {
             lock(false);
         }
+    }
+    apply.onclick = () => {
+        if (!current() || apply.disabled || $("Review").hidden) return;
+        const choices = [];
+        for (const row of [...result.updates, ...result.additions]) {
+            if (row.control.checked) choices.push({path:row.path, action:row.kind === "added" ? "add" : "update"});
+        }
+        const replacements = [];
+        for (const row of result.conflicts) {
+            const action = row.control.value;
+            if (action === "keep_local" || action === "use_source") choices.push({path:row.path, action});
+            if (action === "use_source") replacements.push(row.path);
+        }
+        if (!replacements.length) return submit(choices);
+        pending = choices;
+        $("DecisionSummary").textContent = summary.textContent;
+        for (const name of replacements) $("Replacements").append(element("li", name));
+        view(decision, apply);
     };
-    reset();
+    acknowledge.onchange = () => { confirm.disabled = busy || !pending || !acknowledge.checked; };
+    confirm.onclick = () => {
+        if (pending && acknowledge.checked && !decision.hidden) submit(pending);
+    };
+    $("Back").onclick = $("CompareClose").onclick = () => { if (!busy) view(null); };
     path.oninput = reset;
-    close.onclick = () => panel.close();
-    panel.oncancel = event => { if (busy) event.preventDefault(); };
+    close.onclick = () => { if (!busy) panel.close(); };
+    panel.oncancel = event => {
+        if (busy || $("Review").hidden) event.preventDefault();
+        if (!busy && $("Review").hidden) view(null);
+    };
     panel.onclose = () => panel.remove();
     document.body.append(panel);
     panel.showModal();

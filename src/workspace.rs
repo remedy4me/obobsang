@@ -368,12 +368,19 @@ impl Store {
             |r| r.get(0),
         )?;
         fs::create_dir(output)?;
-        let mut q = self.0.prepare(
+        // Read-only v6 profiles from older releases may not yet have this
+        // optional table. Files pulled later never belong to the first snapshot.
+        let initial = if self.0.table_exists(None, "sync_additions")? {
+            "AND NOT EXISTS(SELECT 1 FROM sync_additions WHERE note=notes.id)"
+        } else {
+            ""
+        };
+        let mut q = self.0.prepare(&format!(
             "SELECT source_path,CAST(source AS BLOB) FROM notes
-    WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL
+    WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
-    AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json') AND length(data)=0 AND edited IS NOT NULL)",
-        )?;
+    AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json') AND length(data)=0 AND edited IS NOT NULL)"
+        ))?;
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {
             let rel: String = row.get(0)?;

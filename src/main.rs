@@ -118,6 +118,18 @@ enum Action {
         book: i64,
         path: std::path::PathBuf,
     },
+    LocalSyncCompare {
+        book: i64,
+        path: std::path::PathBuf,
+        token: String,
+        document: String,
+    },
+    ApplySyncSelection {
+        book: i64,
+        path: std::path::PathBuf,
+        token: String,
+        choices: Vec<obobsang::local_sync::Choice>,
+    },
     ApplyLocalSync {
         book: i64,
         path: std::path::PathBuf,
@@ -366,6 +378,18 @@ fn run(
     let mut store = lock()?;
     Ok(match action {
         Action::PreviewLocalSync { book, path } => json!(store.preview_local_sync(book, &path)?),
+        Action::LocalSyncCompare {
+            book,
+            path,
+            token,
+            document,
+        } => json!(store.local_sync_compare(book, &path, &token, &document)?),
+        Action::ApplySyncSelection {
+            book,
+            path,
+            token,
+            choices,
+        } => json!(store.apply_sync_selection(book, &path, &token, choices)?),
         Action::ApplyLocalSync { book, path, token } => {
             json!(store.apply_local_sync(book, &path, &token)?)
         }
@@ -723,6 +747,16 @@ fn profile(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
     Ok(path)
 }
 
+#[cfg(feature = "smoke")]
+#[path = "../tests/fixtures/sync_smoke.rs"]
+mod sync_smoke;
+
+#[cfg(feature = "smoke")]
+#[tauri::command]
+fn change_sync_fixture(source: State<'_, tempfile::TempDir>) -> Result<(), String> {
+    sync_smoke::change(source.path()).map_err(|e| e.to_string())
+}
+
 fn main() {
     if std::env::args_os()
         .nth(1)
@@ -744,6 +778,7 @@ fn main() {
     let builder = tauri::Builder::default();
     #[cfg(feature = "smoke")]
     let builder = builder
+        .manage(sync_smoke::fixture().expect("temporary sync workspace"))
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
                 window
@@ -773,11 +808,25 @@ fn main() {
                         .eval(format!("window.testOCR={};", json!(data)))
                         .unwrap();
                 }
+                window
+                    .eval(format!(
+                        "window.testLocalSync={};",
+                        json!(window.state::<tempfile::TempDir>().path())
+                    ))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/sync_desktop.js"))
+                    .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }
         })
         .invoke_handler(tauri::generate_handler![
-            open_note, dispatch, attach, asset, finish
+            open_note,
+            dispatch,
+            attach,
+            asset,
+            finish,
+            change_sync_fixture
         ]);
     #[cfg(not(feature = "smoke"))]
     let builder =

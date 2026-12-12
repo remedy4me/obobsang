@@ -1,15 +1,18 @@
-//! Pull existing documents from an explicitly chosen, previously imported workspace.
+//! Pull selected documents from an explicitly chosen, previously imported workspace.
 //! Source documents and resources are immutable. Only accepted revisions get a new head.
 use crate::{
     Error, Result, Store, check, siyuan,
     workspace::{children, config, directory, read},
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+mod documents;
+mod links;
+use documents::{Parent, Target};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     fs,
     io::Read,
     path::{Path, PathBuf},
@@ -18,6 +21,7 @@ use std::{
 type Hash = [u8; 32];
 const LIMIT: u64 = 32 * 1024 * 1024;
 const STALE: Error = Error::Invalid("预览后源目录或本地数据已变化，请重新预览");
+const INVALID_CHOICE: Error = Error::Invalid("选择无效、重复或不再可用，请重新预览");
 
 pub(crate) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -26,6 +30,9 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
          );
          CREATE TABLE IF NOT EXISTS sync_heads (
             note INTEGER PRIMARY KEY REFERENCES notes(id), revision INTEGER NOT NULL, digest BLOB NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS sync_additions(
+            note INTEGER PRIMARY KEY REFERENCES notes(id)
          );"
     )?;
     Ok(())
@@ -57,11 +64,34 @@ pub struct Change {
     pub path: String,
     pub kind: &'static str,
     pub detail: String,
+    pub selectable: bool,
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Update,
+    Add,
+    KeepLocal,
+    UseSource,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Choice {
+    pub path: String,
+    pub action: Action,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Comparison {
+    pub local: crate::Draft,
+    pub incoming: crate::Draft,
+    pub truncated: bool,
 }
 
 struct Update {
-    id: i64,
-    revision: i64,
     path: PathBuf,
     hash: Hash,
 }
@@ -70,7 +100,8 @@ struct Plan {
     preview: Preview,
     workspace: i64,
     root: PathBuf,
-    updates: Vec<Update>,
+    jobs: Vec<documents::Job>,
+    offered: HashSet<Hash>,
 }
 
 #[derive(Default)]
@@ -80,6 +111,7 @@ struct Scan {
     docs: BTreeMap<String, (String, Hash)>,
     resources: BTreeMap<String, Hash>,
     books: BTreeSet<String>,
+    positions: BTreeMap<String, i64>,
 }
 
 fn relative(base: &Path, path: &Path) -> Result<String> {
@@ -197,6 +229,23 @@ impl Scan {
                 self.resource(&file)?;
             }
         }
+        let sort = meta.join("sort.json");
+        if let Some(hash) = self.resources.get(&relative(&self.base, &sort)?) {
+            let bytes = read(&sort, 16 * 1024 * 1024)?;
+            if Hash::from(Sha256::digest(&bytes)) != *hash {
+                return Err(STALE);
+            }
+            let order: Value =
+                serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("排序文件无效"))?;
+            if let Some(map) = order.as_object() {
+                let book = relative(&self.base, dir)?;
+                for (id, pos) in map {
+                    if let Some(pos) = pos.as_i64() {
+                        self.positions.insert(format!("{book}/{id}"), pos);
+                    }
+                }
+            }
+        }
         self.documents(dir, 0)
     }
     fn source(root: &Path) -> Result<Self> {
@@ -240,25 +289,31 @@ fn source_dir(path: &Path) -> Result<PathBuf> {
     })
 }
 
-fn checked_document(update: &Update) -> Result<(String, crate::Draft)> {
-    if update.path.canonicalize()? != update.path {
-        return Err(STALE);
+impl Update {
+    fn read(&self) -> Result<Vec<u8>> {
+        if self.path.canonicalize()? != self.path {
+            return Err(STALE);
+        }
+        let bytes = read(&self.path, LIMIT)?;
+        if Hash::from(Sha256::digest(&bytes)) != self.hash {
+            return Err(STALE);
+        }
+        Ok(bytes)
     }
-    let bytes = read(&update.path, LIMIT)?;
-    if Hash::from(Sha256::digest(&bytes)) != update.hash {
-        return Err(STALE);
+
+    fn parse(&self, bytes: Vec<u8>) -> Result<(String, crate::Draft)> {
+        let raw = String::from_utf8(bytes).map_err(|_| Error::Invalid("文档不是 UTF-8"))?;
+        let (id, draft) = siyuan::parse(&raw)?;
+        if !self
+            .path
+            .file_stem()
+            .is_some_and(|name| name == id.as_str())
+        {
+            return Err(Error::Invalid("文档 ID 与文件名不符"));
+        }
+        check(&draft)?;
+        Ok((raw, draft))
     }
-    let raw = String::from_utf8(bytes).map_err(|_| Error::Invalid("文档不是 UTF-8"))?;
-    let (id, draft) = siyuan::parse(&raw)?;
-    if !update
-        .path
-        .file_stem()
-        .is_some_and(|name| name == id.as_str())
-    {
-        return Err(Error::Invalid("文档 ID 与文件名不符"));
-    }
-    check(&draft)?;
-    Ok((raw, draft))
 }
 
 fn field(hash: &mut Sha256, bytes: &[u8]) {
@@ -272,6 +327,8 @@ impl Preview {
             path,
             kind,
             detail: detail.into(),
+            selectable: false,
+            parent: None,
         });
     }
 }
@@ -306,6 +363,7 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
         return Err(Error::Invalid("源目录没有与导入时匹配的笔记本"));
     }
     let mut hash = Sha256::new();
+    hash.update(b"obobsang/local-sync/selection/v1");
     hash.update(fingerprint);
     hash.update(book.to_le_bytes());
     hash.update(workspace.to_le_bytes());
@@ -357,87 +415,38 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
         }
     }
     identical &= source.resources.is_empty();
-    for name in source.resources.into_keys() {
+    for name in std::mem::take(&mut source.resources).into_keys() {
         affected |= !name.contains("/.siyuan/");
         preview.add("resource", name, "新增源资源");
     }
 
-    let mut updates = vec![];
-    let mut stmt=db.prepare(
-        "SELECT n.id,n.source_id,n.source_path,n.revision,n.trash,n.source,h.digest,coalesce(h.revision,1)
-         FROM notes n JOIN books b ON b.id=n.book LEFT JOIN sync_heads h ON h.note=n.id
-         WHERE b.workspace=? AND n.source_path IS NOT NULL ORDER BY n.id")?;
-    let mut rows = stmt.query([workspace])?;
-    while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let key: String = row.get(1)?;
-        let name: String = row.get(2)?;
-        let revision: i64 = row.get(3)?;
-        let local = row.get::<_, bool>(4)? || row.get::<_, i64>(7)? != revision;
-        let baseline = match row.get::<_, Option<Hash>>(6)? {
-            Some(digest) => digest,
-            None => Sha256::digest(
-                row.get_ref(5)?
-                    .as_str()
-                    .map_err(|_| Error::Invalid("文档原文无效"))?
-                    .as_bytes(),
-            )
-            .into(),
-        };
-        hash.update(id.to_le_bytes());
-        hash.update(revision.to_le_bytes());
-        hash.update(baseline);
-        hash.update([local as u8]);
-        let Some((incoming, digest)) = source.docs.remove(&key) else {
-            identical = false;
-            preview.add("missing", name, "源文档缺失，本地保留");
-            continue;
-        };
-        identical &= incoming == name && digest == baseline;
-        if incoming != name {
-            preview.add("moved", name, &incoming);
-        } else if digest == baseline {
-            if local {
-                preview.add("local", name, "保留本地修改")
-            } else {
-                preview.unchanged += 1;
-            }
-        } else if local {
-            preview.add("conflict", name, "源文档和本地副本均有更改");
-        } else {
-            let update = Update {
-                id,
-                revision,
-                path: source.base.join(&name),
-                hash: digest,
-            };
-            let (raw, draft) = checked_document(&update)?;
-            // Do not silently resolve media/AV references against a stale resource set.
-            if affected && depends_on_resources(&raw)? {
-                preview.add("conflict", name, "文档可能依赖已变化的资源");
-            } else {
-                preview.add("update", name, &draft.title);
-                updates.push(update);
-            }
-        }
-    }
-    identical &= source.docs.is_empty();
-    for (name, _) in source.docs.into_values() {
-        preview.add("added", name, "新增源文档，未导入");
-    }
+    let (jobs, matching, offered) =
+        documents::collect(db, workspace, source, affected, &mut hash, &mut preview)?;
+    identical &= matching;
     if preview.binding && !identical {
         return Err(Error::Invalid(
             "旧版副本没有记录源目录，请先选择与最初快照一致的目录完成绑定",
         ));
     }
-    preview.ready = updates.len();
+    // Include local eligibility in the token. A newly conflicting ID or an
+    // unavailable parent invalidates the entire preview, even for old clients.
+    for change in &preview.changes {
+        field(&mut hash, change.path.as_bytes());
+        field(&mut hash, change.kind.as_bytes());
+        field(
+            &mut hash,
+            change.parent.as_deref().unwrap_or_default().as_bytes(),
+        );
+        hash.update([change.selectable as u8]);
+    }
     preview.token = base64::Engine::encode(
         &base64::engine::general_purpose::URL_SAFE_NO_PAD,
         hash.finalize(),
     );
     Ok(Plan {
         preview,
-        updates,
+        jobs,
+        offered,
         workspace,
         root,
     })
@@ -446,19 +455,25 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
 fn depends_on_resources(raw: &str) -> Result<bool> {
     let doc: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
         .map_err(|_| Error::Invalid("资源引用无效"))?;
+    // Test URL-encoded asset paths without treating ordinary percentages
+    // (for example, a progress report) as references to external files.
+    static ASSET: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)(a|%[46]1)(s|%[57]3){2}(e|%[46]5)(t|%[57]4)(s|%[57]3)([/\\]|%2f|%5c)",
+        )
+        .expect("asset path pattern")
+    });
     let normalized = doc.to_string();
-    Ok([
-        "assets/",
-        "AttributeViewID",
-        "custom-riff",
-        "NodeAudio",
-        "NodeVideo",
-        "NodeImage",
-        "%2F",
-        "%2f",
-    ]
-    .iter()
-    .any(|k| normalized.contains(k)))
+    Ok(ASSET.is_match(&normalized)
+        || [
+            "AttributeViewID",
+            "custom-riff",
+            "NodeAudio",
+            "NodeVideo",
+            "NodeImage",
+        ]
+        .iter()
+        .any(|k| normalized.contains(k)))
 }
 
 impl Store {
@@ -466,27 +481,157 @@ impl Store {
         let tx = self.0.unchecked_transaction()?;
         Ok(plan(&tx, book, path)?.preview)
     }
+
+    pub fn local_sync_compare(
+        &self,
+        book: i64,
+        path: &Path,
+        token: &str,
+        document: &str,
+    ) -> Result<Comparison> {
+        let tx = self.0.unchecked_transaction()?;
+        let plan = plan(&tx, book, path)?;
+        if plan.preview.token != token {
+            return Err(STALE);
+        }
+        let job = plan
+            .jobs
+            .iter()
+            .find(|job| job.name == document)
+            .ok_or(INVALID_CHOICE)?;
+        let Target::Replace {
+            id, local: true, ..
+        } = job.target
+        else {
+            return Err(INVALID_CHOICE);
+        };
+        let note = self.get(id)?;
+        let (_, mut incoming) = job.update.parse(job.update.read()?)?;
+        let mut local = crate::Draft {
+            title: note.title,
+            body: note.body,
+        };
+        let mut truncated = false;
+        for body in [&mut local.body, &mut incoming.body] {
+            if body.len() > 65536 {
+                body.truncate(body.floor_char_boundary(65536));
+                truncated = true;
+            }
+        }
+        Ok(Comparison {
+            local,
+            incoming,
+            truncated,
+        })
+    }
+
+    // Existing callers only apply safe updates. New files and conflicts always
+    // require a path and a deliberate choice from a matching preview.
     pub fn apply_local_sync(&mut self, book: i64, path: &Path, token: &str) -> Result<Vec<i64>> {
+        self.apply_selection(book, path, token, None)
+    }
+
+    pub fn apply_sync_selection(
+        &mut self,
+        book: i64,
+        path: &Path,
+        token: &str,
+        choices: Vec<Choice>,
+    ) -> Result<Vec<i64>> {
+        self.apply_selection(book, path, token, Some(choices))
+    }
+
+    fn apply_selection(
+        &mut self,
+        book: i64,
+        path: &Path,
+        token: &str,
+        choices: Option<Vec<Choice>>,
+    ) -> Result<Vec<i64>> {
         let tx = rusqlite::Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
         let plan = plan(&tx, book, path)?;
         if token != plan.preview.token {
             return Err(STALE);
         }
+        let mut selected = BTreeMap::new();
+        if let Some(choices) = choices {
+            if choices.is_empty() && !plan.preview.binding {
+                return Err(INVALID_CHOICE);
+            }
+            for choice in choices {
+                if selected.insert(choice.path, choice.action).is_some() {
+                    return Err(INVALID_CHOICE);
+                }
+            }
+        } else {
+            for job in &plan.jobs {
+                if job.accepts(Action::Update) {
+                    selected.insert(job.name.clone(), Action::Update);
+                }
+            }
+        }
         if plan.preview.binding {
             record_source(&tx, plan.workspace, &plan.root)?;
         }
-        let mut ids = Vec::with_capacity(plan.updates.len());
-        for update in plan.updates {
-            let (raw, draft) = checked_document(&update)?;
-            // Route through the ordinary history, block, reference and FTS triggers.
-            self.write_revision(update.id, update.revision, draft, Some(raw))?;
+        let mut ids = Vec::with_capacity(selected.len());
+        let mut inserted = BTreeMap::new();
+        let mut removed = HashSet::new();
+        let mut changed = Vec::new();
+        for job in plan.jobs {
+            let Some(action) = selected.remove(&job.name) else {
+                continue;
+            };
+            if !job.accepts(action) {
+                return Err(INVALID_CHOICE);
+            }
+            let (raw, draft) = job.update.parse(job.update.read()?)?;
+            let (id, head) = match job.target {
+                Target::Add {
+                    key,
+                    book,
+                    parent,
+                    position,
+                } => {
+                    let parent: Option<i64> = match parent {
+                        None => None,
+                        Some(Parent::Existing(id)) => Some(id),
+                        Some(Parent::Pending(path)) => Some(
+                            *inserted
+                                .get(&path)
+                                .ok_or(Error::Invalid("请同时选择新增父文档"))?,
+                        ),
+                    };
+                    tx.execute("INSERT INTO notes(book,title,body,source_id,source,parent,position,source_path)
+                        VALUES(?,?,?,?,?,?,?,?)",
+                        params![book,draft.title,draft.body,key,raw,parent,position,job.name])?;
+                    let id = tx.last_insert_rowid();
+                    tx.execute("INSERT INTO sync_additions(note) VALUES(?)", [id])?;
+                    inserted.insert(job.name, id);
+                    (id, 1)
+                }
+                // Revision zero cannot match any saved note. This acknowledges
+                // this exact digest without making the next conflict automatic.
+                Target::Replace { id, .. } if action == Action::KeepLocal => (id, 0),
+                Target::Replace { id, revision, .. } => {
+                    removed.extend(links::removed(&tx, id, &raw)?);
+                    (id, self.write_revision(id, revision, draft, Some(raw))?)
+                }
+            };
             tx.execute(
                 "INSERT INTO sync_heads(note,revision,digest) VALUES(?,?,?)
-                 ON CONFLICT(note) DO UPDATE SET revision=excluded.revision,digest=excluded.digest",
-                params![update.id, update.revision + 1, update.hash],
+                ON CONFLICT(note) DO UPDATE SET revision=excluded.revision,digest=excluded.digest",
+                params![id, head, job.update.hash],
             )?;
-            ids.push(update.id);
+            if action != Action::KeepLocal {
+                changed.push(id);
+            }
+            ids.push(id);
         }
+        if !selected.is_empty() {
+            return Err(INVALID_CHOICE);
+        }
+        links::check(&tx, plan.workspace, &removed)?;
+        links::check_incoming(&tx, plan.workspace, &changed, &plan.offered)?;
         tx.commit()?;
         Ok(ids)
     }

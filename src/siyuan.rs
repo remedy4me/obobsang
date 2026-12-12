@@ -320,6 +320,7 @@ pub fn parse(raw: &str) -> Result<(String, Draft)> {
     // Derived deserialization rejects shadowed versions and titles before
     // serde_json::Value would retain only the last copy of a duplicate field.
     serde_json::from_str::<Header>(raw).map_err(|_| Error::Invalid("文档版本、标题或结构无效"))?;
+    crate::unique_json::check(raw)?;
     let root: Value = serde_json::from_str(raw)
         .map_err(|_| Error::Invalid("无法解析 .sy 文件，请检查文件是否损坏或加密"))?;
     let id = root["ID"]
@@ -342,7 +343,7 @@ pub fn parse(raw: &str) -> Result<(String, Draft)> {
         None
     };
     if has_rich_table(&root) || raw.contains("TableCellRich") || raw.contains("\\u") {
-        crate::rich_table::validate(raw, &root)?;
+        crate::rich_table::validate_tree(&root)?;
     }
     let mut body = String::new();
     render(&root, &mut body, false);

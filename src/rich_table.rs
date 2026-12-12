@@ -2,15 +2,8 @@
 //! projection. Never synthesize one from the other when saving a document.
 use crate::{Error, Result};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
-use serde::{
-    Deserialize, Deserializer,
-    de::{self, MapAccess, SeqAccess, Visitor},
-};
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, HashSet},
-    fmt,
-};
+use std::collections::BTreeMap;
 
 const MARKER: &str = "custom-sy-table-rich";
 
@@ -18,59 +11,8 @@ fn invalid() -> Error {
     Error::Invalid("富表格版本、单元格位置或 Kramdown 源无效，已保留原文件")
 }
 
-// Check raw keys before relying on Value's last-write-wins semantics.
-// Projection fields are extensible, so check unknown keys as well. The
-// visitor holds only the keys on the current path, never a second tree.
-struct Unique;
-impl<'de> Deserialize<'de> for Unique {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
-        d.deserialize_any(Unique)
-    }
-}
-impl<'de> Visitor<'de> for Unique {
-    type Value = Self;
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("JSON with unique object fields")
-    }
-    fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> std::result::Result<Self, M::Error> {
-        let mut seen = HashSet::new();
-        while let Some(key) = map.next_key::<String>()? {
-            if !seen.insert(key) {
-                return Err(de::Error::custom("duplicate field"));
-            }
-            map.next_value::<Unique>()?;
-        }
-        Ok(self)
-    }
-    fn visit_seq<S: SeqAccess<'de>>(self, mut seq: S) -> std::result::Result<Self, S::Error> {
-        while seq.next_element::<Unique>()?.is_some() {}
-        Ok(self)
-    }
-    fn visit_unit<E>(self) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_bool<E>(self, _: bool) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_str<E>(self, _: &str) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_i64<E>(self, _: i64) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_u64<E>(self, _: u64) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-    fn visit_f64<E>(self, _: f64) -> std::result::Result<Self, E> {
-        Ok(self)
-    }
-}
-
 pub fn validate(raw: &str, root: &Value) -> Result<()> {
-    if raw.contains("TableCellRich") || raw.contains("\\u") {
-        serde_json::from_str::<Unique>(raw.trim_start_matches('\u{feff}'))
-            .map_err(|_| invalid())?;
-    }
+    crate::unique_json::check(raw)?;
     validate_tree(root)
 }
 

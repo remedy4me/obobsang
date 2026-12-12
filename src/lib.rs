@@ -33,6 +33,7 @@ mod siyuan;
 pub mod table_edit;
 pub mod templates;
 pub mod title_edit;
+mod unique_json;
 mod worker;
 pub mod workspace;
 use rusqlite::{Connection, params};
@@ -86,7 +87,7 @@ pub struct Summary {
     pub preview: String,
     pub updated: i64,
 }
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct Draft {
     pub title: String,
     pub body: String,

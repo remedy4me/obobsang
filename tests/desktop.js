@@ -529,6 +529,7 @@
                 await wait("preview", () => el("localSyncStatus").innerText.includes("未变化") && el("localSyncApply").disabled);
                 el("localSyncClose").click();
             }
+            if (window.testLocalSync) await window.runSyncSmoke(el,input,wait);
             if (window.testGuide) {
                 el("workspace").click();
                 el("name").value = window.testGuide;
