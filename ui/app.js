@@ -1,3 +1,4 @@
+import {manageBooks} from "./book-state.js";
 import {space, spaceTitle, switchSpace} from "./spaces.js";
 import {openPDF} from "./pdf.js";
 import {openTagManager} from "./tag-manager.js";
@@ -30,7 +31,7 @@ if (space.current.id !== "default") {
     $("switchSpace").classList.add("namedSpace");
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
-const bookChanges = new Set(["workspace","add_book","add_workspace_book","rename_book"]);
+const bookChanges = new Set(["change_book","workspace","add_book","add_workspace_book","rename_book"]);
 const mutations = new Set([...bookChanges,"prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
@@ -68,7 +69,11 @@ let treeMode = false;
 let timer, searchTimer, noticeTimer, resumeLaunch;
 let work = Promise.resolve();
 const selectedBook = () => Number($("book").value) || null;
-const target = () => selectedBook() || books[0].id;
+function target() {
+    if (!books.length) throw Error("请先在「管理」中打开笔记本，或新建笔记本。");
+    return selectedBook() || books[0].id;
+}
+const inactiveNote = () => note && !books.some(b => b.id === note.book);
 const identity = () => ({id: note.id, revision: note.revision});
 
 function notify(text) {
@@ -95,6 +100,7 @@ function queue(fn) {
 async function save() {
     clearTimeout(timer);
     while (dirty) {
+        if (inactiveNote()) throw Error("当前笔记本已关闭或移入回收站。草稿已保留，请在「管理」里还原并打开后保存。");
         const values = formValues();
         const snapshot = draft(values);
         $("status").textContent = "保存中…";
@@ -146,7 +152,9 @@ async function loadBooks(selected) {
     // A broadcast may finish after the user has picked a different book.
     if (selected === undefined) selected = selectedBook();
     $("book").replaceChildren(new Option("全部笔记", ""), ...books.map(b => new Option(b.name, b.id)));
-    $("book").value = selected || "";
+    $("book").value = books.some(b => b.id === selected) ? selected : "";
+    for (const id of ["new","begin","daily","import"]) $(id).disabled = !books.length;
+    $("book").options[0].textContent = books.length ? "全部笔记" : "无打开的笔记本";
     if (note) updateMeta();
     $("renameBook").hidden = !selectedBook();
 }
@@ -245,9 +253,12 @@ async function show(id, snapshot) {
     $("status").textContent = note ? "已保存到本机" : "本地工作区";
     if (!note) {
         displayed = null;
-        $("empty").querySelector("h1").textContent = trash ? "回收站为空" : $("search").value ? "没有找到笔记" : "从一条笔记开始";
-        $("empty").querySelector("p").hidden = trash || !!$("search").value;
-        $("begin").hidden = trash;
+        $("empty").querySelector("h1").textContent = !books.length ? "暂无打开的笔记本" :
+            trash ? "回收站为空" : $("search").value ? "没有找到笔记" : "从一条笔记开始";
+        const hint = $("empty").querySelector("p");
+        hint.textContent = books.length ? "新建笔记，或导入 .sy、Markdown 或文本文件。" : "可在左侧「管理」中打开或还原笔记本，也可以点击 ＋ 新建。";
+        hint.hidden = !!books.length && (trash || !!$("search").value);
+        $("begin").hidden = trash || !books.length;
         preview.sync();
         return;
     }
@@ -291,7 +302,7 @@ async function show(id, snapshot) {
 }
 
 function updateMeta() {
-    $("meta").textContent = books.find(b => b.id === note.book)?.name +
+    $("meta").textContent = (books.find(b => b.id === note.book)?.name ?? "笔记本已关闭或移入回收站") +
         (note.structured ? "　/　块文档" : "　/　Markdown") +
         (note.notebook_document ? "　/　笔记本文档 · 修改标题会同步更改笔记本名称" : "");
 }
@@ -527,10 +538,16 @@ function bookDialog(mode) {
                 await loadBooks(id);
                 if (!rename) {
                     resetView();
-                    if (importing) treeMode = true;
+                    if (importing) {
+                        const open = new Set(stats.books);
+                        const first = books.find(book => open.has(book.id));
+                        if (!selectedBook() && first) $("book").value = first.id;
+                        treeMode = !!selectedBook();
+                    }
                 }
                 await refresh(!rename);
-                if (stats) notify(`已导入 ${stats.books.length} 个笔记本、${stats.notes} 份文档和 ${stats.files} 个资源文件`);
+                if (stats && !selectedBook()) notify("已导入，首个笔记本处于关闭状态，可从「管理」打开。");
+                else if (stats) notify(`已导入 ${stats.books.length} 个笔记本、${stats.notes} 份文档和 ${stats.files} 个资源文件`);
             } catch (error) {
                 notify("笔记本已保存，刷新失败，请重新打开窗口。" + String(error));
             }
@@ -542,6 +559,26 @@ function bookDialog(mode) {
         });
     };
 }
+async function reconcileBooks() {
+    await loadBooks();
+    if (inactiveNote()) {
+        if (dirty || document.querySelector('dialog[open]:not(#bookManager)')) {
+            clearTimeout(timer);
+            $("status").textContent = "笔记本不可用，请还原并打开";
+            notify("笔记本已关闭或移入回收站。未保存的编辑已保留。");
+        } else await show(null);
+    } else if (!note) await show(null);
+    await refresh();
+}
+// Keep management reachable when another window closes a book with a draft.
+$("manageBooks").onclick = () => queue(async () => {
+    clearTimeout(searchTimer);
+    if (dirty) {
+        await loadBooks();
+        if (!inactiveNote()) await save();
+    }
+    await manageBooks(api, reconcileBooks);
+});
 $("add").onclick = () => bookDialog("add");
 $("renameBook").onclick = () => bookDialog("rename");
 $("workspace").onclick = () => bookDialog("workspace");
@@ -689,7 +726,7 @@ function reviewLaunchFile(file, serial, onClose) {
         });
     }
     openLaunchFile({
-        file, books, selected:target(), onClose,
+        file, books, selected:selectedBook() || books[0]?.id, onClose,
         onImport:async book => {
             const id = await api("import_launch", {serial,book,token:file.token});
             await reveal(id, book);
@@ -836,7 +873,7 @@ $("resources").onclick = () => transition(async () => {
     if (!dialog(true)) return;
     $("heading").textContent = "笔记本资源与导出 · " + files.length;
     const imported = books.find(b => b.id === book)?.workspace;
-    $("versions").append(item("导出当前版本", imported ? "包含同批全部笔记本，排除回收站" : "以思源格式导出所选笔记本", () => {
+    $("versions").append(item("导出当前版本", imported ? "包含同批已关闭的笔记本，排除回收站" : "以思源格式导出所选笔记本", () => {
         $("dialog").close();
         queue(async () => notify("已导出至 " + await api("snapshot", {book, current: true})));
     }));
@@ -933,7 +970,10 @@ $("attachment").onchange = () => {
 
 $("pop").onclick = () => transition(() => window.__TAURI__.core.invoke("open_note", {id:note.id}));
 changes.onmessage = event => queue(async () => {
-    if (event.data.books) await loadBooks();
+    if (event.data.books) {
+        await reconcileBooks();
+        if (inactiveNote() || !event.data.id) return;
+    }
     if (note && (note.id === event.data.id || event.data.subtree)) {
         const current = await api("get", {id:note.id});
         if (current.revision !== note.revision) {

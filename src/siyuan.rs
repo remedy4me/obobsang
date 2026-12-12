@@ -332,9 +332,9 @@ struct Title {
 /// without an imported source. Match roots, not incidental nested block IDs.
 pub(crate) fn existing_document(db: &Connection, source_id: &str) -> Result<Option<i64>> {
     let mut query = db.prepare_cached(
-        "SELECT id FROM notes WHERE source_id=?1
+        "SELECT id FROM main.notes WHERE source_id=?1
          UNION
-         SELECT b.note FROM source_blocks b JOIN notes n ON n.id=b.note
+         SELECT b.note FROM source_blocks b JOIN main.notes n ON n.id=b.note
           WHERE b.block=?1 AND json_extract(ltrim(n.structure,char(65279)),'$.ID')=?1
          LIMIT 2",
     )?;

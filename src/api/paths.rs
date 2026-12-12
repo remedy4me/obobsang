@@ -31,9 +31,8 @@ pub(super) fn notebook(db: &Connection, id: &str) -> Result<Book> {
         return Err(INVALID_ID);
     }
     let mut stmt = db.prepare_cached(
-        "SELECT b.id,b.name,coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.closed'),0)
-         FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
-         AND r.path=b.source_path||'/.siyuan/conf.json'
+        "SELECT b.id,b.name,b.closed
+         FROM available_books b
          WHERE b.source_path=? LIMIT 2",
     )?;
     let mut rows = stmt.query([id])?;
@@ -267,7 +266,7 @@ fn legacy(db: &Connection, book: &Book, path: &str) -> Result<Value> {
             AND substr(?2||'/',1,length(n.title)+2)='/'||n.title||'/'
           UNION ALL
           SELECT n.id,w.hpath||'/'||n.title,w.depth+1 FROM walk w
-          CROSS JOIN notes n INDEXED BY tree_order ON n.book=?1 AND n.parent=w.id AND n.trash=0
+          CROSS JOIN main.notes n INDEXED BY tree_order ON n.book=?1 AND n.parent=w.id AND n.trash=0
           WHERE w.depth<128 AND substr(?2||'/',length(w.hpath)+1,length(n.title)+2)='/'||n.title||'/'
         ) SELECT id FROM walk WHERE hpath=?2 LIMIT 501",
     )?;

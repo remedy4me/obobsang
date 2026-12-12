@@ -65,7 +65,7 @@ impl Store {
         }
         let mut query = self.0.prepare_cached(
             "SELECT id FROM resources WHERE workspace=?1 AND path IN
-                (SELECT ?2 UNION ALL SELECT source_path||'/'||?2 FROM books WHERE workspace=?1)
+                (SELECT ?2 UNION ALL SELECT source_path||'/'||?2 FROM main.books WHERE workspace=?1)
                 LIMIT 2",
         )?;
         let mut files = query.query(params![workspace, format!("storage/av/{target}.json")])?;

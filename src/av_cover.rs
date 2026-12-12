@@ -156,7 +156,7 @@ impl Store {
     ) -> Result<Option<String>> {
         let read = self.0.unchecked_transaction()?;
         let (workspace, current, path): (i64, i64, String) = read.query_row(
-            "SELECT workspace,revision,path FROM resources WHERE id=?",
+            "SELECT workspace,revision,path FROM accessible_resources WHERE id=?",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
@@ -211,7 +211,7 @@ impl Store {
                 WHERE workspace=?1 AND (?3='' OR source_path=?3)
               ) LIMIT 2
             )
-            SELECT data FROM resources WHERE id=(SELECT min(id) FROM candidates HAVING count(*)=1)
+            SELECT data FROM accessible_resources WHERE id=(SELECT min(id) FROM candidates HAVING count(*)=1)
               AND length(data) BETWEEN 1 AND 2000000",
                 params![workspace, asset, scope],
                 |r| r.get(0),

@@ -238,7 +238,7 @@ pub(crate) fn export(
          WHERE o.modified=1 AND r.workspace=?1
          UNION ALL
          SELECT b.source_path||'/'||a.path,o.text,o.asset FROM ocr_texts o JOIN attachments a ON a.id=-o.asset
-         JOIN notes n ON a.note=n.id JOIN books b ON b.id=n.book
+         JOIN main.notes n ON a.note=n.id JOIN available_books b ON b.id=n.book
          WHERE o.modified=1 AND n.trash=0 AND EXISTS(SELECT 1 FROM visible_ocr l WHERE l.note=n.id AND l.asset=o.asset)
          AND (b.workspace=?1 OR (?1 IS NULL AND n.book=?2))")?;
     let mut rows = query.query(params![workspace, book])?;

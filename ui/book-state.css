@@ -1,0 +1,17 @@
+#bookManager {width:min(750px,94vw);max-height:90vh;overflow:auto;padding:18px 22px}
+#bookManager h2 {margin:4px 0 14px;font-size:19px}
+#bookManager p {color:var(--muted);font-size:13px;line-height:1.6}
+#bookManager [role=status] {overflow-wrap:anywhere;margin-bottom:0}
+#bookManager [aria-pressed] {font-weight:600}
+#bookManager [aria-pressed=true] {background:var(--active)}
+#bookManager [data-action=refresh] {margin-left:auto}
+#bookManager [data-action=done] {background:var(--accent);color:white;padding:7px 16px}
+#bookManager button:disabled {opacity:.4;cursor:default;background:none}
+.bookList {max-height:52vh;overflow:auto}
+.bookEntry {display:flex;align-items:center;gap:9px;justify-content:space-between;padding:13px 4px;border-top:1px solid var(--line)}
+.bookEntry>div {min-width:0}
+.bookEntry small {white-space:normal}
+.bookActions {display:flex;flex:none;gap:2px;flex-wrap:wrap;font-size:13px}
+.bookConfirm p {overflow-wrap:anywhere}
+.bookActions [data-action=ask], .bookConfirm [data-action=trash] {color:#bb614a}
+@media(max-width:560px){.bookEntry {align-items:stretch;flex-direction:column}}

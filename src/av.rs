@@ -491,7 +491,7 @@ fn validate_addresses(doc: &Value) -> Result<()> {
 impl Store {
     fn av(&self, id: i64) -> Result<(i64, i64, Value)> {
         let (workspace,revision,bytes):(i64,i64,Vec<u8>)=self.0.query_row(
-    "SELECT workspace,revision,coalesce(edited,data) FROM resources WHERE id=? AND ('/'||path) LIKE '%/storage/av/%.json'",
+    "SELECT workspace,revision,coalesce(edited,data) FROM accessible_resources WHERE id=? AND ('/'||path) LIKE '%/storage/av/%.json'",
     [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         // A rewrite of a duplicate-key file would silently discard one of
         // the group's settings before we could check or preserve it.

@@ -14,13 +14,13 @@ pub(super) fn check(db: &Connection, workspace: i64, removed: &HashSet<String>) 
     // can scan every active note per removed block via the trash index.
     let mut stmt = db.prepare_cached(
         "SELECT n.id FROM source_refs r
-         CROSS JOIN notes n ON n.id=r.note
-         CROSS JOIN books b ON b.id=n.book
+         CROSS JOIN main.notes n ON n.id=r.note
+         CROSS JOIN main.books b ON b.id=n.book
          WHERE r.target=?1 AND n.trash=0 AND b.workspace=?2
            AND NOT EXISTS (
              SELECT 1 FROM source_blocks s
-             CROSS JOIN notes dest ON dest.id=s.note
-             CROSS JOIN books other ON other.id=dest.book
+             CROSS JOIN main.notes dest ON dest.id=s.note
+             CROSS JOIN main.books other ON other.id=dest.book
              WHERE s.block=?1 AND dest.trash=0 AND other.workspace=?2
            )
          LIMIT 1",
@@ -59,8 +59,8 @@ pub(super) fn check_incoming(
         "SELECT r.target FROM source_refs r
          WHERE r.note=?1 AND NOT EXISTS (
              SELECT 1 FROM source_blocks s
-             CROSS JOIN notes dest ON dest.id=s.note
-             CROSS JOIN books other ON other.id=dest.book
+             CROSS JOIN main.notes dest ON dest.id=s.note
+             CROSS JOIN main.books other ON other.id=dest.book
              WHERE s.block=r.target AND dest.trash=0 AND other.workspace=?2
          )",
     )?;

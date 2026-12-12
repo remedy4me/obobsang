@@ -322,6 +322,18 @@ impl Store {
         revision: i64,
         initialize_plain: bool,
     ) -> Result<Value> {
+        self.document_inner(id, revision, initialize_plain, None)
+    }
+
+    // Only the explicit current-copy exporter reads closed documents. Do
+    // not materialise a draft in the database as a side effect of export.
+    pub(crate) fn document_inner(
+        &self,
+        id: i64,
+        revision: i64,
+        initialize_plain: bool,
+        closed_export_key: Option<&str>,
+    ) -> Result<Value> {
         let (structure, source_id, title, body, current): (
             Option<String>,
             Option<String>,
@@ -329,7 +341,9 @@ impl Store {
             String,
             i64,
         ) = self.0.query_row(
-            "SELECT structure,source_id,title,body,revision FROM notes WHERE id=?",
+            if closed_export_key.is_some(){
+              "SELECT structure,source_id,title,body,revision FROM main.notes n JOIN available_books b ON b.id=n.book WHERE n.id=? AND b.closed=1"
+            } else {"SELECT structure,source_id,title,body,revision FROM notes WHERE id=?"},
             [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )?;
@@ -344,7 +358,10 @@ impl Store {
             let now = stamp(&self.0)?;
             let doc_id = match source_id {
                 Some(v) => v,
-                None => new_id(&self.0, &now)?,
+                None => match closed_export_key {
+                    Some(key) => key.to_string(),
+                    None => new_id(&self.0, &now)?,
+                },
             };
             let mut blocks = Vec::new();
             for part in body.split("\n\n") {
@@ -356,11 +373,11 @@ impl Store {
             json!({"ID":doc_id,"Spec":"2","Type":"NodeDocument","Properties":{"id":doc_id,"type":"doc","updated":now},"Children":blocks})
         };
         siyuan::write_title(&mut root, &title)?;
-        if initialize {
+        if initialize && closed_export_key.is_none() {
             let raw = serde_json::to_string(&root).map_err(|_| invalid())?;
             siyuan::check_size(raw.len())?;
             let changed = self.0.execute(
-                "UPDATE notes SET structure=? WHERE id=? AND revision=? AND structure IS NULL",
+                "UPDATE main.notes SET structure=? WHERE id=? AND revision=? AND structure IS NULL",
                 params![raw, id, revision],
             )?;
             if changed == 0 {
@@ -603,7 +620,7 @@ impl Store {
             siyuan::check_size(raw.len())?;
         }
         let changed = self.0.execute(
-            "UPDATE notes SET title=?,body=?,structure=?,revision=revision+1,updated=unixepoch()
+            "UPDATE main.notes SET title=?,body=?,structure=?,revision=revision+1,updated=unixepoch()
     WHERE id=? AND revision=? AND trash=0",
             params![d.title, d.body, structure, id, revision],
         )?;
@@ -637,8 +654,8 @@ pub(crate) fn check_unlinked(db: &Connection, id: i64, removed: &[String]) -> Re
     }
     let mut query = db.prepare_cached(
         "SELECT 1 FROM source_refs r
-         CROSS JOIN notes n ON n.id=r.note AND n.trash=0
-         CROSS JOIN books b ON b.id=n.book
+         CROSS JOIN main.notes n ON n.id=r.note AND n.trash=0
+         CROSS JOIN main.books b ON b.id=n.book
          WHERE r.target=?1 AND b.workspace IS (
              SELECT origin.workspace FROM books origin JOIN notes doc ON doc.book=origin.id WHERE doc.id=?2)
          LIMIT 1")?;

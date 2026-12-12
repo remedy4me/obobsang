@@ -334,7 +334,7 @@ mod tests {
     use serde_json::json;
 
     fn pair(db: &Store) {
-        db.0.execute_batch("INSERT INTO workspaces(id) VALUES(1);")
+        db.0.execute_batch("INSERT INTO workspaces(id) VALUES(1); INSERT INTO main.books(name,workspace,source_path) VALUES ('Test',1,'test');")
             .unwrap();
         for (id, name, other, field, back) in [
             (1, "authors", "books", "works", "author"),

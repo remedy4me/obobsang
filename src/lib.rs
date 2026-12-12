@@ -5,6 +5,7 @@ pub mod attributes;
 pub mod av;
 pub mod backup;
 pub mod blocks;
+pub mod book_state;
 pub mod cards;
 mod chunker;
 #[cfg(target_os = "linux")]
@@ -132,8 +133,10 @@ impl Store {
     /// Open a current database for querying without creating or migrating it.
     pub fn read_only(path: impl AsRef<Path>) -> Result<Self> {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
+        db.execute_batch("PRAGMA trusted_schema=OFF;")?;
         backup::verify(&db)?;
+        book_state::init(&db, true)?;
+        db.execute_batch("PRAGMA query_only=ON;")?;
         Ok(Self(db, Default::default()))
     }
 
@@ -178,12 +181,13 @@ impl Store {
         tx.execute_batch("CREATE TABLE IF NOT EXISTS workspace_origins(
             workspace INTEGER PRIMARY KEY REFERENCES workspaces(id),
             full_import INTEGER NOT NULL);
-            UPDATE books SET source_path=strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7))
+            UPDATE main.books SET source_path=strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7))
             WHERE workspace IS NULL AND source_path IS NULL;")?;
         // The old by_book prefix could filter trash, but could not serve
         // global recency or break timestamp ties without a temporary sort.
         tx.execute_batch(
-            "CREATE INDEX IF NOT EXISTS recent_notes ON notes(trash,updated DESC,id DESC);
+            "CREATE INDEX IF NOT EXISTS source_file ON notes(source_path) WHERE source_path IS NOT NULL;
+             CREATE INDEX IF NOT EXISTS recent_notes ON notes(trash,updated DESC,id DESC);
              CREATE INDEX IF NOT EXISTS recent_book ON notes(trash,book,updated DESC,id DESC);
              CREATE INDEX IF NOT EXISTS active_book ON notes(book,id DESC) WHERE trash=0;
              DROP INDEX IF EXISTS by_book;",
@@ -203,13 +207,14 @@ impl Store {
         local_sync::init(&tx)?;
         tags::init(&tx)?;
         plugins::init(&tx)?;
+        book_state::init(&tx, false)?;
         tx.commit()?;
         Ok(Self(db, Default::default()))
     }
     pub fn books(&self) -> Result<Vec<Book>> {
         let mut q = self
             .0
-            .prepare("SELECT id,name,workspace FROM books ORDER BY id")?;
+            .prepare("SELECT id,name,workspace FROM books ORDER BY pinned DESC,workspace,sort,CASE WHEN workspace IS NOT NULL THEN source_path END DESC,id")?;
         Ok(q.query_map([], |r| {
             Ok(Book {
                 id: r.get(0)?,
@@ -292,7 +297,7 @@ impl Store {
     pub fn create(&self, book: i64, d: Draft) -> Result<i64> {
         check(&d)?;
         self.0.execute(
-            "INSERT INTO notes(book,title,body) VALUES(?,?,?)",
+            "INSERT INTO main.notes(book,title,body) VALUES(?,?,?)",
             params![book, d.title, d.body],
         )?;
         Ok(self.0.last_insert_rowid())
@@ -315,7 +320,7 @@ impl Store {
                 return Err(Error::Invalid("发现重复的思源文档，整批导入已取消"));
             }
             tx.execute(
-                "INSERT INTO notes(book,title,body,source_id,source) VALUES(?,?,?,?,?)",
+                "INSERT INTO main.notes(book,title,body,source_id,source) VALUES(?,?,?,?,?)",
                 params![book, d.title, d.body, source_id, raw],
             )?;
             ids.push(tx.last_insert_rowid());
@@ -401,7 +406,7 @@ impl Store {
             return Err(Error::Invalid("笔记本文档不能移到回收站"));
         }
         let changed = tx.execute(
-            "UPDATE notes SET trash=?,revision=revision+1,updated=unixepoch()
+            "UPDATE main.notes SET trash=?,revision=revision+1,updated=unixepoch()
              WHERE id=? AND revision=? AND trash<>?",
             params![trash, id, revision, trash],
         )?;
@@ -413,7 +418,7 @@ impl Store {
     }
     pub fn history(&self, id: i64) -> Result<Vec<Version>> {
         let mut q = self.0.prepare(
-            "SELECT revision,updated,title FROM history WHERE note=? ORDER BY revision DESC",
+            "SELECT revision,updated,title FROM history WHERE note=?1 AND EXISTS(SELECT 1 FROM notes WHERE id=?1) ORDER BY revision DESC",
         )?;
         Ok(q.query_map([id], |r| {
             Ok(Version {

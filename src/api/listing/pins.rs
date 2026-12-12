@@ -87,7 +87,7 @@ impl Pin {
         let mut select=db.prepare_cached("SELECT n.id,b.source_path,octet_length(n.structure),
             json_extract(ltrim(n.structure,char(65279)),'$.Properties.updated'),
             json_extract(ltrim(n.structure,char(65279)),'$.Properties.custom-hidden') IS 'true'
-            FROM source_blocks s JOIN notes n ON n.id=s.note JOIN books b ON b.id=n.book
+            FROM source_blocks s JOIN main.notes n ON n.id=s.note JOIN available_books b ON b.id=n.book
             WHERE s.block=? AND n.trash=0 AND b.workspace=? AND
             coalesce(n.source_id,json_extract(ltrim(n.structure,char(65279)),'$.ID'))=s.block LIMIT 2")?;
         let mut rows = select.query((&self.id, workspace))?;
@@ -101,7 +101,7 @@ impl Pin {
                 "SELECT b.id,b.name,
             coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.closed'),0),
             coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.encrypted'),0)
-            FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
+            FROM available_books b LEFT JOIN resources r ON r.workspace=b.workspace
             AND r.path=b.source_path||'/.siyuan/conf.json' WHERE b.workspace=? AND b.source_path=?",
             )?
             .query_row((workspace, &owner), |r| {

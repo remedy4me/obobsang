@@ -216,6 +216,21 @@ fn attachment_persists_after_restart_and_missing_or_invalid_input_is_refused() {
     let input = db.pdf_input(id, saved.revision.unwrap(), asset.id).unwrap();
     let page = input.render(2, None).unwrap();
     assert_eq!(page.annotations[0].id, saved.annotation);
+    let stale = db
+        .pdf_input(id, saved.revision.unwrap(), asset.id)
+        .unwrap()
+        .prepare(&page.version, add(None))
+        .unwrap();
+    let other = Store::open(&path).unwrap();
+    let toggle = |change| {
+        other
+            .change_book(1, &other.book_catalog().unwrap().stamp, change)
+            .unwrap()
+    };
+    toggle(obobsang::book_state::Change::Close);
+    assert!(db.pdf_input(id, saved.revision.unwrap(), asset.id).is_err());
+    assert!(db.pdf_commit(stale).is_err());
+    assert!(db.asset_bytes(asset.id).is_err());
     let output = tmp.path().join("export");
     db.export_current(1, &output).unwrap();
     let dir = fs::read_dir(&output)
@@ -224,7 +239,12 @@ fn attachment_persists_after_restart_and_missing_or_invalid_input_is_refused() {
         .unwrap()
         .unwrap()
         .path();
-    assert!(dir.join(format!("{}.sya", asset.path)).is_file());
+    let annotations = fs::read(dir.join(format!("{}.sya", asset.path))).unwrap();
+    let overlay: Value = serde_json::from_slice(&annotations).unwrap();
+    assert_eq!(overlay.as_object().unwrap().len(), 1);
+    assert!(overlay.get(&saved.annotation).is_some());
+    toggle(obobsang::book_state::Change::Open);
+    assert!(db.asset_bytes(asset.id).is_ok());
     let change = input
         .prepare(
             &page.version,

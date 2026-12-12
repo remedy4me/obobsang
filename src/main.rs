@@ -411,6 +411,12 @@ enum Action {
     Links {
         id: i64,
     },
+    BookCatalog,
+    ChangeBook {
+        book: i64,
+        stamp: String,
+        change: obobsang::book_state::Change,
+    },
     EnsureNotebookDocument {
         book: i64,
     },
@@ -930,6 +936,15 @@ fn run(
         Action::UndoTags { token } => json!(store.undo_tags(&token)?),
         Action::Markers { book, tags } => json!(store.markers(book, tags)?),
         Action::Books => json!(store.books()?),
+        Action::BookCatalog => json!(store.book_catalog()?),
+        Action::ChangeBook {
+            book,
+            stamp,
+            change,
+        } => {
+            store.change_book(book, &stamp, change)?;
+            Value::Null
+        }
         Action::EnsureNotebookDocument { book } => json!(store.ensure_notebook_document(book)?),
         Action::AddWorkspaceBook { workspace, name } => {
             json!(store.add_workspace_book(workspace, &name)?)
@@ -1219,6 +1234,14 @@ fn main() {
         })
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if std::env::var_os("OBOBSANG_TEST_BOOK_STATE").is_some() {
+                    if window.label() == "main" {
+                        window
+                            .eval(include_str!("../tests/book_state_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if let Ok(scenario) = std::env::var("OBOBSANG_TEST_SPACES") {
                     window
                         .eval(format!("window.spaceScenario={};", json!(scenario)))

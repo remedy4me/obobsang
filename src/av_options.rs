@@ -294,7 +294,9 @@ impl Store {
     ) -> Result<Vec<(i64, String)>> {
         let books = self
             .0
-            .prepare("SELECT source_path FROM books WHERE workspace=? AND source_path IS NOT NULL")?
+            .prepare(
+                "SELECT source_path FROM main.books WHERE workspace=? AND source_path IS NOT NULL",
+            )?
             .query_map([workspace], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<HashSet<_>>>()?;
         let mut query = self.0.prepare(
@@ -461,7 +463,7 @@ mod tests {
     fn fixture() -> Store {
         let db = Store::open(":memory:").unwrap();
         db.0.execute_batch("INSERT INTO workspaces(id) VALUES (10),(11);
-            INSERT INTO books(name,workspace,source_path) VALUES ('One',10,'book'),('Two',11,'book');").unwrap();
+            INSERT INTO main.books(name,workspace,source_path) VALUES ('One',10,'book'),('Two',11,'book');").unwrap();
         let source = json!({"id":"primary","spec":8,
             "views":[{"id":"table","type":"table","table":{}}],
             "keyValues":[{"key":{"id":"pk","type":"block"}},

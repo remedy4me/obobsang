@@ -32,7 +32,7 @@ impl Store {
     )
     SELECT id,path,size,CASE WHEN lower(substr(path,-4))='.pdf' THEN (SELECT origin FROM scope) END FROM (
        SELECT id,substr(path,prefix+1) AS path,size,prefix FROM candidates WHERE prefix IS NOT NULL
-       UNION ALL SELECT -id,path,length(data),2147483647 FROM attachments WHERE note=?1
+       UNION ALL SELECT -id,path,length(data),2147483647 FROM attachments WHERE note=?1 AND EXISTS(SELECT 1 FROM notes WHERE id=?1)
     ) ORDER BY prefix DESC,id",
         )?;
         Ok(q.query_map([note], |r| {
@@ -46,8 +46,8 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn asset_bytes(&self, id: i64) -> Result<Vec<u8>> {
-        self.0.query_row("SELECT data FROM resources WHERE id=?1 AND instr('/'||path,'/assets/')>0 AND length(data)<=33554432
-  UNION ALL SELECT data FROM attachments WHERE id=-?1 AND length(data)<=33554432",
+        self.0.query_row("SELECT data FROM accessible_resources WHERE id=?1 AND instr('/'||path,'/assets/')>0 AND length(data)<=33554432
+  UNION ALL SELECT data FROM attachments a WHERE id=-?1 AND EXISTS(SELECT 1 FROM notes WHERE id=a.note) AND length(data)<=33554432",
   [id],|r|r.get(0)).optional()?.ok_or(Error::Invalid("资源不存在或超过 32 MiB 预览上限"))
     }
     pub fn resolve_block(&self, from: i64, target: &str) -> Result<Option<i64>> {
@@ -125,8 +125,8 @@ impl Store {
     }
     pub fn attachment(&self, id: i64) -> Result<(String, Vec<u8>)> {
         let (path, data): (String, Vec<u8>) = self.0.query_row(
-            "SELECT path,data FROM resources WHERE id=?1 AND instr('/'||path,'/assets/')>0
-             UNION ALL SELECT path,data FROM attachments WHERE id=-?1",
+            "SELECT path,data FROM accessible_resources WHERE id=?1 AND instr('/'||path,'/assets/')>0
+             UNION ALL SELECT path,data FROM attachments a WHERE id=-?1 AND EXISTS(SELECT 1 FROM notes WHERE id=a.note)",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;

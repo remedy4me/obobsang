@@ -28,8 +28,8 @@ pub(crate) fn project_name(title: &str) -> &str {
 pub(crate) fn fresh_folder(db: &Connection) -> Result<String> {
     let stamp = blocks::stamp(db)?;
     let mut used = db.prepare(
-        "SELECT 1 FROM books WHERE source_path=?1
-         UNION ALL SELECT 1 FROM notes WHERE source_id=?1
+        "SELECT 1 FROM main.books WHERE source_path=?1
+         UNION ALL SELECT 1 FROM main.notes WHERE source_id=?1
          UNION ALL SELECT 1 FROM source_blocks WHERE block=?1 LIMIT 1",
     )?;
     for _ in 0..8 {
@@ -45,7 +45,7 @@ pub(crate) fn fresh_folder(db: &Connection) -> Result<String> {
 fn next_sort(db: &Connection, workspace: i64) -> Result<i64> {
     let mut stmt = db.prepare(
         "SELECT json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.sort')
-         FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
+         FROM main.books b LEFT JOIN resources r ON r.workspace=b.workspace
           AND r.path=b.source_path||'/.siyuan/conf.json' WHERE b.workspace=?",
     )?;
     let mut rows = stmt.query([workspace])?;
@@ -75,7 +75,11 @@ pub(crate) fn new_config(name: &str, sort: i64) -> Vec<u8> {
     .into_bytes()
 }
 
-fn renamed(raw: &str, name: &str) -> Result<(Option<String>, Vec<u8>)> {
+pub(crate) fn replace_field(
+    raw: &str,
+    field: &str,
+    encoded: &str,
+) -> Result<(Option<String>, Vec<u8>)> {
     crate::unique_json::check(raw).map_err(|_| BAD_CONF)?;
     let fields: BTreeMap<String, &RawValue> = serde_json::from_str(raw).map_err(|_| BAD_CONF)?;
     if fields
@@ -83,29 +87,38 @@ fn renamed(raw: &str, name: &str) -> Result<(Option<String>, Vec<u8>)> {
         .is_some_and(|v| !matches!(v.get(), "false" | "null"))
         || fields.get("boxCrypt").is_some_and(|v| v.get() != "null")
         || fields.keys().any(|key| {
-            ["name", "encrypted", "boxCrypt"]
+            ["name", "encrypted", "boxCrypt", field]
                 .iter()
                 .any(|&known| key != known && key.eq_ignore_ascii_case(known))
         })
     {
         return Err(BAD_CONF);
     }
-    let encoded = serde_json::to_string(name).map_err(|_| BAD_CONF)?;
+
     let mut out = raw.to_owned();
-    let previous = if let Some(old) = fields.get("name") {
+    let previous = if let Some(old) = fields.get(field) {
         // RawValue is a borrowed slice of raw. Replacing that one token
         // preserves unknown extensions, numeric precision and whitespace.
         let token = old.get();
-        if !token.starts_with('"') {
+        if !match field {
+            "name" => token.starts_with('"'),
+            "closed" => matches!(token, "true" | "false"),
+            "sort" => token.parse::<i64>().is_ok(),
+            _ => false,
+        } {
             return Err(BAD_CONF);
         }
         let start = token.as_ptr().addr() - raw.as_ptr().addr();
-        out.replace_range(start..start + token.len(), &encoded);
-        Some(serde_json::from_str::<String>(token).map_err(|_| BAD_CONF)?)
+        out.replace_range(start..start + token.len(), encoded);
+        if field == "name" {
+            Some(serde_json::from_str::<String>(token).map_err(|_| BAD_CONF)?)
+        } else {
+            None
+        }
     } else {
         let pos = raw.rfind('}').ok_or(BAD_CONF)?;
         let comma = if fields.is_empty() { "" } else { "," };
-        out.insert_str(pos, &format!(r#"{comma}"name":{encoded}"#));
+        out.insert_str(pos, &format!(r#"{comma}"{field}":{encoded}"#));
         None
     };
     if out.len() > 16 * 1024 * 1024 {
@@ -134,7 +147,7 @@ fn set_name(
     name: &str,
 ) -> Result<Option<String>> {
     if db.execute(
-        "UPDATE OR IGNORE books SET name=? WHERE id=?",
+        "UPDATE OR IGNORE main.books SET name=? WHERE id=?",
         params![name, book],
     )? == 0
     {
@@ -149,8 +162,11 @@ fn set_name(
             )
             .optional()?
             .ok_or(BAD_CONF)?;
-        let (previous, updated) =
-            renamed(std::str::from_utf8(&bytes).map_err(|_| BAD_CONF)?, name)?;
+        let (previous, updated) = replace_field(
+            std::str::from_utf8(&bytes).map_err(|_| BAD_CONF)?,
+            "name",
+            &serde_json::to_string(name).map_err(|_| BAD_CONF)?,
+        )?;
         if db.execute(
             "UPDATE resources SET edited=nullif(?1,data),revision=revision+1 WHERE id=?2",
             params![updated, id],
@@ -214,7 +230,7 @@ impl Store {
         let folder = fresh_folder(&tx)?;
         let sort = workspace.map(|id| next_sort(&tx, id)).transpose()?;
         if tx.execute(
-            "INSERT INTO books(name,workspace,source_path) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING",
+            "INSERT INTO main.books(name,workspace,source_path) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING",
             params![name, workspace, folder],
         )? == 0 {
             return Err(DUPLICATE);
@@ -234,6 +250,17 @@ impl Store {
                 return Err(BAD_CONF);
             }
         }
+        // A tie appends a new local book after existing books (ID ascending).
+        let position = match sort {
+            Some(n)=>n,
+            None=>tx.query_row(
+                "SELECT coalesce(max(f.sort),0) FROM book_flags f JOIN main.books b ON b.id=f.book WHERE b.workspace IS NULL",
+                [],|r|r.get::<_,i64>(0))?,
+        };
+        tx.execute(
+            "INSERT INTO book_flags(book,closed,sort) VALUES(?,0,?)",
+            (id, position),
+        )?;
         tx.commit()?;
         Ok(id)
     }
@@ -280,8 +307,8 @@ impl Store {
             "SELECT n.id,n.book=?1 AND n.parent IS NULL AND n.trash=0
                         AND (n.title=?2 OR (n.title='' AND ?2=?5) OR n.title=?6)
                         AND coalesce(json_extract(ltrim(n.structure,char(65279)),'$.Properties.custom-hidden')='true',0)
-             FROM notes n JOIN books b ON n.book=b.id
-             WHERE n.id IN (SELECT id FROM notes WHERE source_id=?3
+             FROM main.notes n JOIN main.books b ON n.book=b.id
+             WHERE n.id IN (SELECT id FROM main.notes WHERE source_id=?3
                             UNION SELECT note FROM source_blocks WHERE block=?3)
                AND b.workspace IS ?4
                AND (n.source_id=?3 OR json_extract(ltrim(n.structure,char(65279)),'$.ID')=?3)

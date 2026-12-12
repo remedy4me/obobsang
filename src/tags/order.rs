@@ -93,7 +93,12 @@ impl State {
 }
 
 pub(crate) fn overlay(db: &Connection, book: i64) -> Result<Option<Vec<u8>>> {
-    Ok(State::load(db, scope(db, book)?)?.edited)
+    let key: i64 = db.query_row(
+        "SELECT coalesce(workspace,-id) FROM available_books WHERE id=?",
+        [book],
+        |r| r.get(0),
+    )?;
+    Ok(State::load(db, key)?.edited)
 }
 
 fn save(db: &Connection, key: i64, content: Option<&[u8]>) -> Result<()> {
@@ -307,7 +312,11 @@ pub(super) fn bind(
         hash.update(key.to_le_bytes());
         hash.update(state.revision.to_le_bytes());
         let groups = state.groups(db, key)?;
-        if groups.is_empty() {
+        // Do not rename or remove shared ordering slots while another
+        // book in this workspace is hidden and its labels are outside scope.
+        if groups.is_empty() || (key>0 && db.prepare_cached(
+            "SELECT 1 FROM main.books b JOIN book_flags f ON f.book=b.id WHERE b.workspace=? AND (f.closed OR f.trashed)"
+        )?.exists([key])?) {
             names.clear();
             continue;
         }

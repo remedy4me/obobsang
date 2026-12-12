@@ -22,7 +22,7 @@ pub(crate) fn local_metadata(db: &Connection, book: i64, folder: &str) -> Result
     }
     let hidden = db
         .prepare_cached(
-            "SELECT 1 FROM source_blocks s JOIN notes n ON n.id=s.note
+            "SELECT 1 FROM source_blocks s JOIN main.notes n ON n.id=s.note
          WHERE s.block=?1 AND n.book=?2 AND n.parent IS NULL AND n.trash=0
          AND json_extract(ltrim(n.structure,char(65279)),'$.ID')=?1
          AND json_extract(ltrim(n.structure,char(65279)),'$.Properties.custom-hidden')='true'",
@@ -108,8 +108,8 @@ fn existing(db: &Connection, book: i64, folder: &str) -> Result<Option<i64>> {
             AND coalesce(json_extract(ltrim(n.structure,char(65279)),'$.Properties.id'),?2)=?2
             AND (SELECT count(*) FROM json_tree(ltrim(n.structure,char(65279)))
                 WHERE key='ID' AND value=?2)=1,0)
-         FROM notes n WHERE n.id IN (
-            SELECT id FROM notes WHERE source_id=?2
+         FROM main.notes n WHERE n.id IN (
+            SELECT id FROM main.notes WHERE source_id=?2
             UNION SELECT note FROM source_blocks WHERE block=?2
          ) LIMIT 2",
     )?;
@@ -150,11 +150,11 @@ fn create(db: &Connection, book: i64, folder: &str, name: &str, icon: &str) -> R
     // Assign structure via UPDATE so index_structure sees both IDs, without
     // forging an imported source, touching history or incrementing revision.
     let note: i64 = db.query_row(
-        "INSERT INTO notes(book,title,body) VALUES(?,?,'') RETURNING id",
+        "INSERT INTO main.notes(book,title,body) VALUES(?,?,'') RETURNING id",
         (book, title),
         |r| r.get(0),
     )?;
-    if db.execute("UPDATE notes SET structure=? WHERE id=?", (raw, note))? != 1 {
+    if db.execute("UPDATE main.notes SET structure=? WHERE id=?", (raw, note))? != 1 {
         return Err(Error::Conflict);
     }
     Ok(note)
@@ -175,7 +175,7 @@ impl Store {
             return Err(Error::Invalid("笔记本 ID 不符合思源原生格式"));
         }
         if tx
-            .prepare("SELECT 1 FROM books WHERE source_path=? AND id<>?")?
+            .prepare("SELECT 1 FROM main.books WHERE source_path=? AND id<>?")?
             .exists((&folder, book))?
         {
             return Err(Error::Invalid("存在重复笔记本 ID"));

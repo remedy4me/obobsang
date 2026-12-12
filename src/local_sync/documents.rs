@@ -63,7 +63,7 @@ fn existing(
 ) -> Result<BTreeMap<String, Existing>> {
     let mut stmt=db.prepare(
         "SELECT n.id,n.source_id,n.source_path,n.revision,n.trash,n.source,h.digest,coalesce(h.revision,1),n.book,n.parent
-         FROM notes n JOIN books b ON b.id=n.book LEFT JOIN sync_heads h ON h.note=n.id
+         FROM main.notes n JOIN main.books b ON b.id=n.book LEFT JOIN sync_heads h ON h.note=n.id
          WHERE b.workspace=? AND (n.source_path IS NOT NULL OR EXISTS(
              SELECT 1 FROM source_blocks WHERE block=b.source_path AND note=n.id
          )) ORDER BY n.id")?;
@@ -138,7 +138,7 @@ impl Ids {
     ) -> Result<()> {
         let mut stmt=db.prepare_cached(
             "SELECT j.value,EXISTS(
-                SELECT 1 FROM source_blocks s JOIN notes n ON s.note=n.id JOIN books b ON b.id=n.book
+                SELECT 1 FROM source_blocks s JOIN main.notes n ON s.note=n.id JOIN main.books b ON b.id=n.book
                 WHERE s.block=j.value AND b.workspace=?2 AND (?3 IS NULL OR s.note<>?3)
              ) FROM json_tree(ltrim(?1,char(65279))) j WHERE j.key='ID' AND j.type='text' AND j.value<>''")?;
         let mut rows = stmt.query(params![raw, workspace, owner])?;
@@ -232,7 +232,7 @@ pub(super) fn collect(
             if key.is_empty()
                 || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                 || db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM notes WHERE source_id=?)",
+                    "SELECT EXISTS(SELECT 1 FROM main.notes WHERE source_id=?)",
                     [&key],
                     |r| r.get::<_, bool>(0),
                 )?

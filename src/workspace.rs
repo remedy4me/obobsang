@@ -192,7 +192,7 @@ impl Loader<'_> {
         let mut title = label.to_owned();
         let mut n = 1;
         while self.db.execute(
-            "INSERT OR IGNORE INTO books(name,workspace,source_path) VALUES(?,?,?)",
+            "INSERT OR IGNORE INTO main.books(name,workspace,source_path) VALUES(?,?,?)",
             params![title, self.report.workspace, self.relative(dir)?],
         )? == 0
         {
@@ -252,7 +252,7 @@ impl Loader<'_> {
             }
             let pos = order[&id].as_i64().unwrap_or(i64::MAX);
             self.db.execute(
-                "INSERT INTO notes(book,title,body,source_id,source,parent,position,source_path)
+                "INSERT INTO main.notes(book,title,body,source_id,source,parent,position,source_path)
                  VALUES(?,?,?,?,?,?,?,?)",
                 params![
                     book,
@@ -352,6 +352,7 @@ impl Store {
             "INSERT INTO workspace_origins(workspace, full_import) VALUES(?,?)",
             params![report.workspace, !single],
         )?;
+        crate::book_state::register(&tx)?;
         tx.commit()?;
         Ok(report)
     }
@@ -384,7 +385,7 @@ impl Store {
                  FROM resources r JOIN books b ON r.workspace=b.workspace WHERE b.id=?1
              )
              SELECT f.id,f.path,f.bytes FROM files f
-             LEFT JOIN notes n ON f.marker>0
+             LEFT JOIN main.notes n ON f.marker>0
                  AND n.source_path=substr(f.path,1,f.marker-1)||'.sy'
              WHERE CASE WHEN n.id IS NOT NULL THEN n.book=?1
                         ELSE instr(f.path,f.source_path||'/')=1
@@ -402,7 +403,7 @@ impl Store {
     }
     pub fn export_snapshot(&self, book: i64, output: &Path) -> Result<()> {
         let workspace: i64 = self.0.query_row(
-            "SELECT workspace FROM books WHERE id=? AND workspace IS NOT NULL",
+            "SELECT workspace FROM main.books WHERE id=? AND workspace IS NOT NULL",
             [book],
             |r| r.get(0),
         )?;
@@ -415,8 +416,8 @@ impl Store {
             ""
         };
         let mut q = self.0.prepare(&format!(
-            "SELECT source_path,CAST(source AS BLOB) FROM notes
-    WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
+            "SELECT source_path,CAST(source AS BLOB) FROM main.notes
+    WHERE book IN (SELECT id FROM main.books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
     AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json'
               OR path='storage/av/relations.msgpack' OR path GLOB '*/.siyuan/conf.json' OR path GLOB '*/.siyuan/boxDoc.json') AND length(data)=0 AND edited IS NOT NULL)"
@@ -560,13 +561,13 @@ impl Store {
                 "WITH RECURSIVE children(id) AS (
                     SELECT id FROM notes WHERE parent=?1
                     UNION SELECT n.id FROM notes n JOIN children c ON n.parent=c.id
-                ) UPDATE notes SET book=?2,revision=revision+1,updated=unixepoch()
+                ) UPDATE main.notes SET book=?2,revision=revision+1,updated=unixepoch()
                   WHERE id IN children",
                 params![id, book],
             )?;
         }
         let count = tx.execute(
-            "UPDATE notes SET book=?,parent=?,position=0,revision=revision+1,updated=unixepoch()
+            "UPDATE main.notes SET book=?,parent=?,position=0,revision=revision+1,updated=unixepoch()
              WHERE id=? AND revision=?",
             params![book, parent, id, revision],
         )?;

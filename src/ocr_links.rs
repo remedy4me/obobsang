@@ -19,18 +19,18 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
          CREATE INDEX IF NOT EXISTS ocr_links_asset ON ocr_links(asset,note);
          CREATE TABLE IF NOT EXISTS ocr_pending(note INTEGER PRIMARY KEY);
 
-         CREATE TRIGGER IF NOT EXISTS ocr_note_insert AFTER INSERT ON notes BEGIN
+         CREATE TRIGGER IF NOT EXISTS ocr_note_insert AFTER INSERT ON main.notes BEGIN
             INSERT OR IGNORE INTO ocr_pending VALUES(new.id);
          END;
          CREATE TRIGGER IF NOT EXISTS ocr_note_update
-         AFTER UPDATE OF structure,book,parent,source_path,trash ON notes BEGIN
+         AFTER UPDATE OF structure,book,parent,source_path,trash ON main.notes BEGIN
             INSERT OR IGNORE INTO ocr_pending VALUES(new.id);
          END;
-         CREATE TRIGGER IF NOT EXISTS ocr_note_delete AFTER DELETE ON notes BEGIN
+         CREATE TRIGGER IF NOT EXISTS ocr_note_delete AFTER DELETE ON main.notes BEGIN
             INSERT OR IGNORE INTO ocr_pending VALUES(old.id);
          END;
          CREATE TRIGGER IF NOT EXISTS ocr_book_update
-         AFTER UPDATE OF workspace,source_path ON books
+         AFTER UPDATE OF workspace,source_path ON main.books
          WHEN new.workspace IS NOT old.workspace OR new.source_path IS NOT old.source_path BEGIN
             INSERT OR IGNORE INTO ocr_pending SELECT id FROM notes WHERE book=new.id;
          END;
@@ -122,8 +122,8 @@ pub(crate) fn refresh(db: &Connection) -> Result<()> {
     let mut pending = db.prepare_cached(
         "SELECT p.note,n.structure,b.workspace,b.source_path,
                 substr(n.source_path,1,length(n.source_path)-3)
-         FROM ocr_pending p LEFT JOIN notes n ON n.id=p.note AND n.trash=0
-         LEFT JOIN books b ON b.id=n.book",
+         FROM ocr_pending p LEFT JOIN main.notes n ON n.id=p.note AND n.trash=0
+         LEFT JOIN main.books b ON b.id=n.book",
     )?;
     let mut rows = pending.query([])?;
     let Some(mut row) = rows.next()? else {
@@ -201,7 +201,7 @@ mod tests {
         init(&db)?;
         db.execute_batch(
             "INSERT INTO workspaces(id) VALUES (10),(11);
-             INSERT INTO books(id,name,workspace,source_path) VALUES(2,'A',10,'A'),(3,'B',10,'B'),(4,'C',11,'C');"
+             INSERT INTO main.books(id,name,workspace,source_path) VALUES(2,'A',10,'A'),(3,'B',10,'B'),(4,'C',11,'C');"
         )?;
         let img = image("assets/a%20%E4%B9%A6%23.JpEg?width=2#frag");
         let title = json!([image("assets/title.PNG#page")]);
@@ -213,7 +213,7 @@ mod tests {
             {"Type":"NodeParagraph","ID":"owner","Children":[img,img,link,
             image("assets/skip.webp"),image("assets/missing.jpg"),image("https://host/assets/other.jpg")]}]}]});
         db.execute(
-            "INSERT INTO notes(id,book,title,body,source,source_path)
+            "INSERT INTO main.notes(id,book,title,body,source,source_path)
             VALUES(7,2,'Title','',?,'A/doc.sy')",
             [format!("\u{feff}{root}")],
         )?;
@@ -234,10 +234,10 @@ mod tests {
         db.execute("DELETE FROM resources WHERE id=3", [])?;
         refresh(&db)?;
         assert_eq!(links(&db), expected(2));
-        db.execute("UPDATE notes SET source_path=NULL WHERE id=7", [])?;
+        db.execute("UPDATE main.notes SET source_path=NULL WHERE id=7", [])?;
         refresh(&db)?;
         assert_eq!(links(&db), expected(2));
-        db.execute("UPDATE notes SET book=3 WHERE id=7", [])?;
+        db.execute("UPDATE main.notes SET book=3 WHERE id=7", [])?;
         refresh(&db)?;
         assert_eq!(links(&db), expected(1));
         db.execute(
@@ -246,15 +246,15 @@ mod tests {
         )?;
         refresh(&db)?;
         assert_eq!(links(&db), expected(-15));
-        db.execute("UPDATE notes SET trash=1 WHERE id=7", [])?;
+        db.execute("UPDATE main.notes SET trash=1 WHERE id=7", [])?;
         refresh(&db)?;
         assert!(links(&db).is_empty());
         db.execute_batch(
-            "UPDATE notes SET trash=0, book=4 WHERE id=7; DELETE FROM attachments WHERE id=15;",
+            "UPDATE main.notes SET trash=0, book=4 WHERE id=7; DELETE FROM attachments WHERE id=15;",
         )?;
         refresh(&db)?;
         assert_eq!(links(&db), vec![(7, 7, "owner".into())]);
-        db.execute("UPDATE notes SET structure=NULL WHERE id=7", [])?;
+        db.execute("UPDATE main.notes SET structure=NULL WHERE id=7", [])?;
         refresh(&db)?;
         assert!(links(&db).is_empty());
         Ok(())
@@ -268,12 +268,12 @@ mod tests {
              CREATE TABLE notes(id INTEGER PRIMARY KEY,book INTEGER,parent INTEGER,source_path TEXT,structure TEXT,trash INTEGER);
              CREATE TABLE resources(id INTEGER PRIMARY KEY,workspace INTEGER,path TEXT);
              CREATE TABLE attachments(id INTEGER PRIMARY KEY,note INTEGER,path TEXT);
-             INSERT INTO books VALUES(1,NULL,NULL);
+             INSERT INTO main.books VALUES(1,NULL,NULL);
              INSERT INTO attachments VALUES(1,1,'assets/test.jpg');"
         )?;
         let root = json!({"Type":"NodeDocument","ID":"doc","Children":[image("assets/test.jpg")]});
         db.execute(
-            "INSERT INTO notes VALUES(1,1,NULL,NULL,?,0)",
+            "INSERT INTO main.notes VALUES(1,1,NULL,NULL,?,0)",
             [root.to_string()],
         )?;
         init(&db)?;
@@ -287,7 +287,7 @@ mod tests {
         let tx = db.unchecked_transaction()?;
         refresh(&tx)?;
         assert_eq!(links(&tx), vec![(1, -1, "doc".into())]);
-        tx.execute("DELETE FROM notes WHERE id=1", [])?;
+        tx.execute("DELETE FROM main.notes WHERE id=1", [])?;
         refresh(&tx)?;
         assert!(links(&tx).is_empty());
         Ok(())

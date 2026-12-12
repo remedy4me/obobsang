@@ -498,8 +498,8 @@ const CARD_OWNER: &str = "
     WITH owner AS (
         SELECT count(*) AS matches, min(s.note) AS note
         FROM source_blocks s
-        JOIN notes n ON n.id=s.note
-        JOIN books b ON b.id=n.book
+        JOIN main.notes n ON n.id=s.note
+        JOIN main.books b ON b.id=n.book
         WHERE s.block=?2 AND b.workspace=(SELECT workspace FROM books WHERE id=?1)
     )
     SELECT owner.matches, n.id, n.title, n.structure, n.revision FROM owner

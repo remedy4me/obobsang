@@ -48,7 +48,15 @@ impl Store {
     // serialized size. The native reader accepts compact JSON, and the
     // same limit must apply both to individual files and whole notebooks.
     pub fn sy_bytes(&self, id: i64, revision: i64) -> Result<(String, Vec<u8>)> {
-        let doc = self.document(id, revision)?;
+        self.sy_bytes_inner(id, revision, None)
+    }
+    fn sy_bytes_inner(
+        &self,
+        id: i64,
+        revision: i64,
+        closed_key: Option<&str>,
+    ) -> Result<(String, Vec<u8>)> {
+        let doc = self.document_inner(id, revision, closed_key.is_none(), closed_key)?;
         let key = doc["ID"]
             .as_str()
             .ok_or(Error::Invalid("文档缺少 ID"))?
@@ -64,26 +72,41 @@ impl Store {
         output: &Path,
         moved: &mut HashMap<String, String>,
     ) -> Result<()> {
+        let closed: bool = self.0.query_row(
+            "SELECT closed FROM available_books WHERE id=?",
+            [book],
+            |r| r.get(0),
+        )?;
         let mut docs = HashMap::new();
         let mut q = self.0.prepare(
-            "SELECT n.id,n.revision,p.id,n.source_path
-   FROM notes n LEFT JOIN notes p ON p.id=n.parent AND p.trash=0
+            "SELECT n.id,n.revision,p.id,n.source_path,
+          CASE WHEN n.structure IS NULL THEN n.source_id ELSE json_extract(ltrim(n.structure,char(65279)),'$.ID') END
+   FROM main.notes n LEFT JOIN main.notes p ON p.id=n.parent AND p.trash=0
    WHERE n.book=? AND n.trash=0",
         )?;
         let entries = q
             .query_map([book], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (id, revision, parent, source) in entries {
-            let root = self.document(id, revision)?;
-            let key = root["ID"]
-                .as_str()
-                .filter(|v| {
-                    !v.is_empty() && v.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                })
-                .ok_or(Error::Invalid("无效的思源文档 ID"))?
-                .to_owned();
+        for (id, revision, parent, source, key) in entries {
+            let key = match key {
+                Some(key) => key,
+                None if closed => crate::blocks::new_id(&self.0, &crate::blocks::stamp(&self.0)?)?,
+                None => self.document(id, revision)?["ID"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+            };
+            if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+                return Err(Error::Invalid("无效的思源文档 ID"));
+            }
             docs.insert(
                 id,
                 Document {
@@ -99,12 +122,16 @@ impl Store {
             if let Some(src) = doc.source.as_ref().and_then(|s| s.strip_suffix(".sy")) {
                 moved.insert(src.to_owned(), target.clone());
             }
-            let (_, payload) = self.sy_bytes(id, doc.revision)?;
+            let (key, payload) =
+                self.sy_bytes_inner(id, doc.revision, closed.then_some(doc.key.as_str()))?;
+            if key != doc.key {
+                return Err(Error::Invalid("导出文档 ID 不一致"));
+            }
             write_file(output, &format!("{target}.sy"), &payload)?;
         }
         let mut assets = crate::pdf::select(
             &self.0,
-            "SELECT a.path,a.data,p.payload FROM attachments a JOIN notes n ON a.note=n.id
+            "SELECT a.path,a.data,p.payload FROM attachments a JOIN main.notes n ON a.note=n.id
              LEFT JOIN pdf_annotations p ON p.asset=-a.id
              WHERE n.book=? AND n.trash=0 AND instr(n.structure,a.path)>0",
         )?;
@@ -121,7 +148,7 @@ impl Store {
     pub fn export_current(&self, book: i64, output: &Path) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
         let (workspace, dir): (Option<i64>, Option<String>) = tx.query_row(
-            "SELECT workspace,source_path FROM books WHERE id=?",
+            "SELECT workspace,source_path FROM available_books WHERE id=?",
             [book],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -130,13 +157,16 @@ impl Store {
         let order = crate::tags::order::overlay(&tx, book)?;
         let ocr = crate::ocr::export(&tx, workspace, book)?;
         if let Some(workspace) = workspace {
-            let mut stmt = tx.prepare("SELECT id,source_path FROM books WHERE workspace=?")?;
+            let mut stmt =
+                tx.prepare("SELECT id,source_path FROM available_books WHERE workspace=?")?;
             let books = stmt
                 .query_map([workspace], |r| {
                     Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut roots = HashSet::new();
+            let removed=tx.prepare("SELECT b.source_path FROM main.books b JOIN book_flags f ON f.book=b.id WHERE b.workspace=? AND f.trashed=1")?
+                .query_map([workspace],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
             for (id, folder) in books {
                 self.write_book(id, &folder, output, &mut moved)?;
                 roots.insert(folder);
@@ -163,7 +193,12 @@ impl Store {
                 let root = parts.next().unwrap_or_default();
                 let section = parts.next().unwrap_or_default();
                 let mut dest = path.clone();
-                if roots.contains(root) && !matches!(section, ".siyuan" | "assets" | "storage") {
+                if removed.contains(root) && matches!(section, ".siyuan" | "assets" | "storage") {
+                    continue;
+                }
+                if (removed.contains(root) || roots.contains(root))
+                    && !matches!(section, ".siyuan" | "assets" | "storage")
+                {
                     let (prefix, suffix) = path
                         .split_once("/assets/")
                         .or_else(|| path.split_once("/storage/av/"))
@@ -187,19 +222,30 @@ impl Store {
                 }
             }
         } else {
-            let name: String =
-                tx.query_row("SELECT name FROM books WHERE id=?", [book], |r| r.get(0))?;
+            let (name, sort, closed): (String, i64, bool) = tx.query_row(
+                "SELECT name,sort,closed FROM available_books WHERE id=?",
+                [book],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
             let folder = if let Some(path) = dir {
                 path
             } else {
                 let path:String=tx.query_row("SELECT strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7))",[],|r|r.get(0))?;
                 tx.execute(
-                    "UPDATE books SET source_path=? WHERE id=?",
+                    "UPDATE main.books SET source_path=? WHERE id=?",
                     params![path, book],
                 )?;
                 path
             };
-            let config = crate::notebook::new_config(&name, 0);
+            let mut config = crate::notebook::new_config(&name, sort);
+            if closed {
+                config = crate::notebook::replace_field(
+                    std::str::from_utf8(&config).map_err(|_| Error::Invalid("无效配置"))?,
+                    "closed",
+                    "true",
+                )?
+                .1;
+            }
             write_file(output, &format!("{folder}/.siyuan/conf.json"), &config)?;
             self.write_book(book, &folder, output, &mut moved)?;
             if let Some(meta) = crate::notebook_document::local_metadata(&tx, book, &folder)? {

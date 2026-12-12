@@ -376,9 +376,9 @@ fn notebooks(db: &Connection, body: &Value) -> Result<Value> {
         }
     }
     let mut stmt = db.prepare(
-        "SELECT coalesce(b.source_path,'local-'||b.id),b.name,coalesce(r.edited,r.data)
-      FROM books b LEFT JOIN resources r ON b.workspace=r.workspace
-      AND r.path=b.source_path||'/.siyuan/conf.json' ORDER BY b.id",
+        "SELECT coalesce(b.source_path,'local-'||b.id),b.name,coalesce(r.edited,r.data),b.sort,b.closed
+      FROM available_books b LEFT JOIN resources r ON b.workspace=r.workspace
+      AND r.path=b.source_path||'/.siyuan/conf.json' ORDER BY b.workspace,CASE WHEN b.workspace IS NOT NULL THEN b.source_path END DESC,b.id",
     )?;
     let mut rows = stmt.query([])?;
     let mut books = vec![];
@@ -389,7 +389,7 @@ fn notebooks(db: &Connection, body: &Value) -> Result<Value> {
             Some(bytes) => {
                 serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("笔记本配置无效"))?
             }
-            None => Value::Null,
+            None => json!({"sort":row.get::<_,i64>(3)?,"closed":row.get::<_,bool>(4)?}),
         };
         // The reference kernel reports zero counters unless flashcard or
         // notebook-as-document mode is explicitly enabled.

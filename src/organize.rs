@@ -71,7 +71,7 @@ impl Store {
                         created = true;
                     }
                     tx.execute(
-                        "INSERT INTO notes(book,parent,title,body) VALUES(?,?,?,'')",
+                        "INSERT INTO main.notes(book,parent,title,body) VALUES(?,?,?,'')",
                         params![book, parent, title],
                     )?;
                     let inserted = tx.last_insert_rowid();

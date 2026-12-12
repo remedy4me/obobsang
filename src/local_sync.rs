@@ -671,7 +671,7 @@ impl Store {
                                 .ok_or(Error::Invalid("请同时选择新增父文档"))?,
                         ),
                     };
-                    tx.execute("INSERT INTO notes(book,title,body,source_id,source,parent,position,source_path)
+                    tx.execute("INSERT INTO main.notes(book,title,body,source_id,source,parent,position,source_path)
                         VALUES(?,?,?,?,?,?,?,?)",
                         params![book,draft.title,draft.body,key,raw,parent,position,job.name])?;
                     let id = tx.last_insert_rowid();

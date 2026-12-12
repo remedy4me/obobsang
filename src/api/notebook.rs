@@ -44,8 +44,8 @@ pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> 
     }
 
     let mut stmt = db.prepare_cached(
-        "SELECT b.id,b.name,b.workspace IS NOT NULL,coalesce(r.edited,r.data)
-         FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
+        "SELECT b.id,b.name,b.workspace IS NOT NULL,coalesce(r.edited,r.data),b.sort,b.closed
+         FROM available_books b LEFT JOIN resources r ON r.workspace=b.workspace
              AND r.path=b.source_path||'/.siyuan/conf.json'
          WHERE b.source_path=? LIMIT 2",
     )?;
@@ -63,7 +63,11 @@ pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> 
         }
         serde_json::from_slice::<Settings>(bytes).map_err(|_| INVALID_CONF)?
     } else {
-        Settings::default()
+        Settings {
+            sort: Some(row.get(4)?),
+            closed: Some(row.get(5)?),
+            ..Settings::default()
+        }
     };
     if rows.next()?.is_some() {
         return Err(Error::Invalid("存在重复笔记本 ID"));

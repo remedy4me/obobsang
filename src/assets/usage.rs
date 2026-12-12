@@ -406,6 +406,10 @@ impl Store {
             tx.query_row("SELECT workspace FROM books WHERE id=?", [book], |r| {
                 r.get(0)
             })?;
+        // Do not label an asset unused because another book was hidden.
+        if tx.prepare("SELECT 1 FROM main.books b JOIN book_flags f ON b.id=f.book WHERE b.workspace=? AND (closed OR trashed)")?.exists([ws])?{
+            return Err(Error::Invalid("统计引用需要完整的工作空间，请先还原并打开全部笔记本"));
+        }
         let mut scan = Scan::default();
         let mut q = tx.prepare(
             "SELECT id,path,length(data),NULL FROM resources WHERE workspace=?1 AND instr('/'||path,'/assets/')>0
