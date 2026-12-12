@@ -12,6 +12,7 @@ default = ["desktop"]
 desktop = ["dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
+rquickjs = "0.15"
 axum = {version="0.8",optional=true,default-features=false,features=["http1","tokio","json"]}
 tokio = {version="1",optional=true,features=["rt","net","time"]}
 subtle = {version="2",optional=true}

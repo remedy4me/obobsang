@@ -1,0 +1,188 @@
+function element(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+}
+
+function button(cls, text) {
+    const node = element("button", cls, text);
+    node.type = "button";
+    return node;
+}
+
+export async function openPlugins(api) {
+    if (document.querySelector("#pluginsDialog[open]")) return;
+    const panel = element("dialog");
+    panel.id = "pluginsDialog";
+    panel.setAttribute("aria-labelledby", "pluginsTitle");
+    const header = element("div", "row");
+    const heading = element("h3", "", "本地插件");
+    heading.id = "pluginsTitle";
+    const close = button("", "关闭");
+    close.id = "pluginsClose";
+    header.append(heading, close);
+
+    const help = element("p", "plugin-help",
+        "仅支持无界面的简单思源命令。插件不能使用 Node.js，也不能访问文件、网络或笔记。每次运行都从头加载，不保存插件运行状态。");
+    const warning = element("p", "plugin-warning",
+        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中文语言文件，默认禁用。启用后也不会自动运行，点击「读取命令」时会执行插件初始化代码。");
+    const form = element("form", "row");
+    const path = element("input");
+    path.id = "pluginPath";
+    path.autocomplete = "off";
+    path.spellcheck = false;
+    path.placeholder = "本地插件目录的绝对路径";
+    path.setAttribute("aria-label", path.placeholder);
+    const install = button("", "安装副本");
+    install.type = "submit";
+    install.id = "pluginInstall";
+    form.append(path, install);
+
+    const summary = element("div", "row");
+    const status = element("p");
+    status.id = "pluginStatus";
+    status.setAttribute("role", "status");
+    const refresh = button("", "刷新列表");
+    refresh.id = "pluginRefresh";
+    summary.append(status, refresh);
+    const error = element("p");
+    error.id = "pluginError";
+    error.setAttribute("role", "alert");
+    const list = element("div");
+    list.id = "pluginList";
+    panel.append(header, help, warning, form, summary, error, list);
+
+    let busy = false;
+    let confirmation;
+    function dismiss() {
+        if (confirmation) confirmation.hidden = true;
+        confirmation = null;
+    }
+    async function perform(message, task) {
+        if (busy) return;
+        busy = true;
+        panel.setAttribute("aria-busy","true");
+        dismiss();
+        const active = document.activeElement;
+        const controls = panel.querySelectorAll("input:enabled, button:enabled");
+        for (const control of controls) control.disabled = true;
+        error.textContent = "";
+        status.textContent = message;
+        try {
+            status.textContent = await task();
+        } catch (err) {
+            status.textContent = "";
+            error.textContent = String(err);
+        } finally {
+            for (const control of controls) control.disabled = false;
+            busy = false;
+            panel.setAttribute("aria-busy","false");
+            if (panel.contains(active) && !active.closest("[hidden]")) active.focus({preventScroll:true});
+        }
+    }
+
+    function card(plugin) {
+        const {name, title, version, author, description, enabled} = plugin;
+        const box = element("article","plugin-card");
+        box.dataset.name = name;
+        const info = element("div","row");
+        const label = element("h4","",title || name);
+        const toggle = button("plugin-toggle",enabled ? "停用" : "启用");
+        toggle.setAttribute("aria-pressed",String(enabled));
+        toggle.setAttribute("aria-label",(enabled ? "停用 " : "启用 ")+name);
+        info.append(label,toggle);
+        const metadata = element("p","plugin-meta",[name,version,author].filter(Boolean).join(" · "));
+        const desc = element("p","plugin-description",description);
+        const controls = element("div","row");
+        const load = button("plugin-load","读取命令");
+        load.disabled = !enabled;
+        const state = element("span","",enabled ? "已启用" : "已禁用");
+        const remove = button("plugin-remove","移除副本");
+        controls.append(state,load,remove);
+        const confirm = element("div","plugin-confirmation");
+        confirm.hidden = true;
+        const cancel = button("plugin-cancel","取消");
+        const accept = button("plugin-confirm","确认移除");
+        confirm.append(element("p","","移除已安装的「" + name + "」副本？原始目录会保留。"),cancel,accept);
+
+        const commands = element("div","plugin-commands");
+        const messages = element("div","plugin-messages");
+        messages.setAttribute("role","log");
+        messages.setAttribute("aria-label","插件消息");
+        box.append(info,metadata,desc,controls,confirm,commands,messages);
+
+        async function run(key) {
+            messages.replaceChildren();
+            commands.replaceChildren();
+            const response = await api("run_plugin",{name,command:key});
+            for (const command of response.commands) {
+                const btn = button("plugin-command",command.label || command.key);
+                btn.dataset.key = command.key;
+                btn.title = command.key;
+                btn.onclick = () => perform("正在执行命令…", () => run(command.key));
+                commands.append(btn);
+            }
+            for (const text of response.messages) messages.append(element("p","",text));
+            const count = response.commands.length;
+            if (response.messages.length) messages.scrollIntoView({block:"nearest"});
+            return key === null ? "已读取 " + count + " 条命令" : "命令已执行";
+        }
+        load.onclick = () => perform("正在读取命令…", () => run(null));
+        toggle.onclick = () => perform("正在更新插件…", async () => {
+            await api("set_plugin",{name,enabled:!enabled});
+            await reload();
+            return enabled ? "插件已停用" : "插件已启用，点击「读取命令」运行初始化";
+        });
+        remove.onclick = () => {
+            dismiss();
+            confirmation = confirm;
+            confirm.hidden = false;
+            cancel.focus();
+        };
+        cancel.onclick = () => {
+            dismiss();
+            remove.focus();
+        };
+        accept.onclick = () => {
+            if (confirmation !== confirm) return;
+            return perform("正在移除插件副本…", async () => {
+                await api("remove_plugin",{name});
+                await reload();
+                return "已移除安装副本，原始目录已保留";
+            });
+        };
+        return box;
+    }
+
+    async function reload() {
+        const plugins = await api("plugins");
+        list.replaceChildren(...plugins.map(card));
+        if (!plugins.length) list.append(element("p","plugin-empty","尚未安装本地插件"));
+        return "已安装 " + plugins.length + " 个插件";
+    }
+    form.onsubmit = event => {
+        event.preventDefault();
+        if (busy) return;
+        const dir = path.value;
+        if (!/^(?:\/|[A-Za-z]:[\\/])/.test(dir)) {
+            error.textContent = "请输入本地插件目录的绝对路径。";
+            path.focus();
+            return;
+        }
+        return perform("正在安装本地副本…", async () => {
+            await api("install_plugin",{path:dir});
+            path.value = "";
+            await reload();
+            return "已安装，默认禁用";
+        });
+    };
+    refresh.onclick = () => perform("正在读取插件列表…",reload);
+    close.onclick = () => { if (!busy) panel.close(); };
+    panel.oncancel = event => { if (busy) event.preventDefault(); };
+    panel.onclose = () => panel.remove();
+    document.body.append(panel);
+    panel.showModal();
+    await refresh.onclick();
+    path.focus();
+}

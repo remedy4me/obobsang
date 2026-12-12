@@ -99,3 +99,6 @@ button:disabled{opacity:.45;cursor:default}
 #appearance{font-size:12px;margin-left:auto;font-weight:500;letter-spacing:0}
 #tools{gap:1px}
 #tools button{white-space:nowrap;padding:5px 4px}
+header{gap:5px}
+header #plugins,header #appearance{font-size:12px;font-weight:500;letter-spacing:0;white-space:nowrap;padding:5px}
+@media(max-width:990px){header{font-size:19px}}

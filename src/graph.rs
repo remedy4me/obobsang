@@ -24,6 +24,8 @@ impl Store {
     pub fn graph(&self, id: i64) -> Result<Graph> {
         // Match resolve_block's workspace and duplicate-ID precedence before
         // counting edges, even when the current note is a potential target.
+        // Count over the narrow set of IDs. A window on the outer query
+        // would buffer the root title once for every neighbor before LIMIT.
         let mut query = self.0.prepare(
             "WITH candidates AS (
                 SELECT note,target FROM source_refs WHERE note=?1
@@ -49,7 +51,7 @@ impl Store {
                 WHERE priority=1 AND src<>dst AND (src=?1 OR dst=?1)
                 GROUP BY other
              )
-             SELECT root.title, count(a.other) OVER (), n.id,n.title,b.name,
+             SELECT root.title, (SELECT count(*) FROM adjacent), n.id,n.title,b.name,
                     a.incoming,a.outgoing
              FROM notes root LEFT JOIN adjacent a ON TRUE
              LEFT JOIN notes n ON n.id=a.other LEFT JOIN books b ON b.id=n.book

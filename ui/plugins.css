@@ -1,0 +1,24 @@
+#pluginsDialog{width:min(94vw,690px);max-height:92vh;overflow:auto}
+#pluginsDialog h3,#pluginsDialog h4,#pluginsDialog p{margin:7px 0;line-height:1.55;overflow-wrap:anywhere;unicode-bidi:isolate}
+#pluginsDialog h4{font-size:16px}
+#pluginsDialog p:empty{display:none}
+#pluginsDialog button{flex-shrink:0}
+#pluginsDialog[aria-busy=true]{cursor:progress}
+#pluginsDialog .plugin-help,#pluginsDialog .plugin-meta,#pluginsDialog .plugin-empty,#pluginStatus,#pluginsDialog .plugin-card span{font-size:13px;color:var(--muted)}
+#pluginsDialog .plugin-warning{border-left:3px solid #bc783e;padding-left:10px;font-size:13px}
+#pluginsDialog form{margin:16px 0 8px}
+#pluginPath{flex:1;border:1px solid var(--line);padding:10px}
+#pluginInstall{background:var(--accent);color:white;padding:10px 16px}
+#pluginList{overflow:auto;max-height:clamp(140px,47vh,560px)}
+#pluginsDialog .plugin-card{padding:10px 16px 14px;background:var(--side);border-radius:10px;margin-top:10px}
+#pluginsDialog .plugin-card span{margin-right:auto}
+#pluginsDialog .plugin-empty{padding:18px;text-align:center}
+#pluginsDialog :is(.plugin-toggle,.plugin-load,.plugin-command){background:var(--paper)}
+#pluginsDialog :is(.plugin-toggle,.plugin-load,.plugin-command):enabled:hover,#pluginsDialog .plugin-toggle[aria-pressed=true]{background:var(--active)}
+#pluginsDialog .plugin-confirmation{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--paper)}
+#pluginsDialog .plugin-confirm{background:#a3382b;color:white}
+#pluginsDialog .plugin-commands{display:flex;flex-wrap:wrap;gap:6px}
+#pluginsDialog .plugin-command{max-width:100%;margin-top:8px;overflow-wrap:anywhere;unicode-bidi:isolate}
+#pluginsDialog .plugin-messages:not(:empty){margin-top:10px;border-left:3px solid var(--accent);padding:4px 12px;background:var(--paper);max-height:26vh;overflow:auto;white-space:pre-wrap}
+#pluginError{color:#a3382b}
+:root[data-scheme=dark] #pluginError{color:#f8a193}

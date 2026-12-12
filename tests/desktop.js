@@ -9,7 +9,7 @@
             if (condition()) return;
             await new Promise(resolve => setTimeout(resolve, 50));
         }
-        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText);
+        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + (el("pluginError")?.innerText || ""));
     }
     const finish = error => window.__TAURI__.core.invoke("finish", {error});
     try {
@@ -34,6 +34,22 @@
             return;
         }
         if (el("editor").hidden) {
+            el("plugins").click();
+            const pluginReady = () => el("pluginsDialog")?.getAttribute("aria-busy") === "false";
+            await wait("plugins",pluginReady);
+            input("pluginPath",window.testPlugin);
+            el("pluginInstall").click();
+            await wait("disabled plugin", () => pluginReady() && document.querySelector(".plugin-load")?.disabled);
+            document.querySelector(".plugin-toggle").click();
+            await wait("enable plugin", () => pluginReady() && !document.querySelector(".plugin-load").disabled);
+            document.querySelector(".plugin-load").click();
+            await wait("list commands", () => pluginReady() && document.querySelector(".plugin-command")?.textContent === "显示问候");
+            document.querySelector(".plugin-command").click();
+            await wait("plugin message", () => pluginReady() && document.querySelector(".plugin-messages").innerText.includes("你好，来自 obobsang-hello"));
+            document.querySelector(".plugin-remove").click();
+            document.querySelector(".plugin-confirm").click();
+            await wait("remove plugin", () => pluginReady() && !document.querySelector(".plugin-card"));
+            el("pluginsClose").click();
             el("appearance").click();
             await wait("appearance", () => el("appearanceDialog")?.open);
             input("appearanceMode","dark");

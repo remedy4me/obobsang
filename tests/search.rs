@@ -143,3 +143,58 @@ fn cursor_resumes_inside_document_and_after_filtered_pages() {
     assert_eq!(third.hits[0].block, "50");
     assert!(third.next.is_none());
 }
+
+#[test]
+fn legacy_recency_ties_and_scoped_search_survive_index_migration() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("legacy.sqlite");
+    {
+        let legacy = rusqlite::Connection::open(&file).unwrap();
+        legacy
+            .execute_batch(include_str!("../src/schema.sql"))
+            .unwrap();
+        legacy
+            .execute_batch(
+                "INSERT INTO books(name) VALUES('第二本');
+             WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<240)
+             INSERT INTO notes(id,book,title,body,updated,trash)
+             SELECT i,1+i%2,'笔记'||i,'中文 Project',42,i%17=0 FROM seq;",
+            )
+            .unwrap();
+    }
+    for _ in 0..2 {
+        let db = Store::open(&file).unwrap();
+        for book in [None, Some(1), Some(2)] {
+            for trash in [false, true] {
+                let expected: Vec<_> = (1..=240)
+                    .rev()
+                    .filter(|i| book.is_none_or(|b| 1 + i % 2 == b) && (i % 17 == 0) == trash)
+                    .collect();
+                for needle in ["", "中文", "pRojEcT"] {
+                    let actual: Vec<_> = (0..240)
+                        .step_by(100)
+                        .flat_map(|offset| db.list(book, trash, needle, offset).unwrap())
+                        .map(|n| n.id)
+                        .collect();
+                    assert_eq!(actual, expected);
+                    if trash {
+                        continue;
+                    }
+                    let mut hits = Vec::new();
+                    let mut cursor = None;
+                    loop {
+                        let page = db
+                            .search(book, needle, "NodeParagraph", "", cursor)
+                            .unwrap();
+                        hits.extend(page.hits.iter().map(|hit| hit.id));
+                        if page.next.is_none() {
+                            break;
+                        }
+                        cursor = page.next;
+                    }
+                    assert_eq!(hits, expected);
+                }
+            }
+        }
+    }
+}

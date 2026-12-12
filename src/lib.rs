@@ -13,6 +13,8 @@ pub mod local_sync;
 pub mod markdown;
 pub mod md_import;
 pub mod organize;
+pub mod plugin_runtime;
+pub mod plugins;
 pub mod repository;
 pub mod search;
 mod siyuan;
@@ -143,7 +145,16 @@ impl Store {
             full_import INTEGER NOT NULL);
             UPDATE books SET source_path=strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7))
             WHERE workspace IS NULL AND source_path IS NULL;")?;
+        // The old by_book prefix could filter trash, but could not serve
+        // global recency or break timestamp ties without a temporary sort.
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS recent_notes ON notes(trash,updated DESC,id DESC);
+             CREATE INDEX IF NOT EXISTS recent_book ON notes(trash,book,updated DESC,id DESC);
+             CREATE INDEX IF NOT EXISTS active_book ON notes(book,id DESC) WHERE trash=0;
+             DROP INDEX IF EXISTS by_book;",
+        )?;
         local_sync::init(&tx)?;
+        plugins::init(&tx)?;
         tx.commit()?;
         Ok(Self(db))
     }
@@ -196,9 +207,10 @@ impl Store {
         } else {
             query.to_string()
         };
+        let scope = if book.is_some() { "book=?1 AND" } else { "" };
         let mut q = self.0.prepare(&format!(
             "SELECT id,title,substr(body,1,100),updated FROM notes
-             WHERE (?1 IS NULL OR book=?1) AND trash=?2 AND {clause}
+             WHERE {scope} trash=?2 AND {clause}
              ORDER BY updated DESC,id DESC LIMIT 100 OFFSET ?4"
         ))?;
         Ok(q.query_map(params![book, trash, needle, offset], |r| {

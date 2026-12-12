@@ -162,10 +162,18 @@ impl Store {
                 needle.clone(),
             )
         };
+        // Unscoped pages already have an ordered index in the INTEGER PRIMARY
+        // KEY. A recency index would sort full JSON rows before applying LIMIT.
+        // Scoped pages use active_book. FTS still supplies rowids in either case.
+        let (access, scope) = if book.is_some() {
+            ("", "n.book=?1 AND")
+        } else {
+            ("NOT INDEXED", "")
+        };
         let sql = format!(
             "SELECT n.id,n.title,b.name,n.structure,CASE WHEN n.structure IS NULL THEN n.body END
-            FROM notes n JOIN books b ON b.id=n.book
-            WHERE n.trash=0 AND (?1 IS NULL OR n.book=?1) AND n.id<=?2 AND {condition}
+            FROM notes n {access} JOIN books b ON b.id=n.book
+            WHERE n.trash=0 AND {scope} n.id<=?2 AND {condition}
             ORDER BY n.id DESC LIMIT 65"
         );
         let mut statement = self.0.prepare(&sql)?;

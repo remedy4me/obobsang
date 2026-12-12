@@ -9,6 +9,21 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Plugins,
+    InstallPlugin {
+        path: std::path::PathBuf,
+    },
+    RemovePlugin {
+        name: String,
+    },
+    SetPlugin {
+        name: String,
+        enabled: bool,
+    },
+    RunPlugin {
+        name: String,
+        command: Option<String>,
+    },
     Cards {
         book: i64,
     },
@@ -194,6 +209,10 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
+        Action::RunPlugin { name, command } => {
+            let request = lock()?.prepare_plugin(&name, command)?;
+            return Ok(json!(request.run()?));
+        }
         Action::RepoList { path, secret } => {
             let secret = zeroize::Zeroizing::new(secret);
             if !path.is_absolute() {
@@ -246,7 +265,14 @@ fn run(
         Action::ApplyLocalSync { book, path, token } => {
             json!(store.apply_local_sync(book, &path, &token)?)
         }
-        Action::RepoList { .. } | Action::RepoCreate { .. } | Action::RepoRestore { .. } => {
+        Action::Plugins => json!(store.plugins()?),
+        Action::InstallPlugin { path } => json!(store.install_plugin(&path)?),
+        Action::RemovePlugin { name } => json!(store.remove_plugin(&name)?),
+        Action::SetPlugin { name, enabled } => json!(store.set_plugin(&name, enabled)?),
+        Action::RunPlugin { .. }
+        | Action::RepoList { .. }
+        | Action::RepoCreate { .. }
+        | Action::RepoRestore { .. } => {
             unreachable!()
         }
         Action::ImportText { book, files } => json!(store.import_text(book, files)?),
@@ -522,11 +548,27 @@ fn profile(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == obobsang::plugin_runtime::WORKER_FLAG)
+    {
+        let status = obobsang::plugin_runtime::worker();
+        std::process::exit(if status.is_ok() { 0 } else { 1 });
+    }
     let builder = tauri::Builder::default();
     #[cfg(feature = "smoke")]
     let builder = builder
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                window
+                    .eval(format!(
+                        "window.testPlugin={};",
+                        json!(concat!(
+                            env!("CARGO_MANIFEST_DIR"),
+                            "/examples/hello-plugin"
+                        ))
+                    ))
+                    .unwrap();
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_TEMPLATES") {
                     window
                         .eval(format!("window.testTemplates={};", json!(path)))

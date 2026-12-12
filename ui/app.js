@@ -1,3 +1,4 @@
+import {openPlugins} from "./plugins.js";
 import {openAppearance} from "./appearance.js";
 import {openLocalSync} from "./local_sync.js";
 import {openCards} from "./cards.js";
@@ -382,7 +383,7 @@ queue(async () => {
 
     await win.onCloseRequested(event => {
         event.preventDefault();
-        if (document.querySelector('#repoDialog[aria-busy="true"]')) return;
+        if (document.querySelector('dialog[aria-busy="true"]')) return;
         if ($("attributeEditor")?.open) {
             $("attrError").textContent = "请先保存或关闭属性编辑器";
             return;
@@ -685,3 +686,5 @@ $("localSync").onclick = () => transition(() => openLocalSync(api, selectedBook(
     if (note && ids.includes(note.id) && !dirty) await show(note.id);
     await refresh();
 }));
+
+$("plugins").onclick = () => transition(() => openPlugins(api));
