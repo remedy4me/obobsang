@@ -249,13 +249,13 @@ impl Space {
         if !valid_id(&id) {
             return Err(UNAVAILABLE);
         }
-        let mut key = format!("{}:{}:{}", profile(&self.base), self.current.id, id);
+        let key = format!("{}:{}:{}", profile(&self.base), self.current.id, id);
         #[cfg(unix)]
-        {
+        let key = {
             use std::os::unix::fs::MetadataExt;
             let meta = path.metadata()?;
-            key.push_str(&format!(":{}:{}", meta.dev(), meta.ino()));
-        }
+            format!("{key}:{}:{}", meta.dev(), meta.ino())
+        };
         Ok(hash(key.as_bytes()))
     }
 

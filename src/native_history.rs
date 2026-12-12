@@ -14,6 +14,7 @@ const SCOPE: Error = Error::Invalid("请选择已打开、从原工作空间导�
 const STALE: Error = Error::Invalid("笔记本或当前文档已变化，请重新核对历史版本");
 const INVALID: Error = Error::Invalid("历史文档格式、文件名或块 ID 无效");
 const CONFLICT: Error = Error::Invalid("文档或块 ID 冲突，无法安全恢复");
+#[cfg(target_os = "linux")]
 const TOO_MUCH: Error = Error::Invalid("历史记录过多，请缩小日期范围（单次最多 5000 份、96 MiB）");
 const OPS: [&str; 7] = [
     "clean", "update", "delete", "format", "sync", "replace", "outline",

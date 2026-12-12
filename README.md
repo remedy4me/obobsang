@@ -18,6 +18,8 @@
 
 ## 构建与验证
 
+[Windows x64 开发版说明](docs/windows.md)包含交叉编译、打包和隔离试用步骤。已在 Wine 下验证命令行程序，尚待真实 Windows 图形界面测试。
+
 使用 Rust stable（2024 edition），已在 Debian 13 x86_64 上用 Rust 1.100.1 验证。Linux 需要 C 编译器、pkg-config、GTK 3、WebKitGTK 4.1 和 librsvg 开发包及运行时。桌面调试需要可用的图形会话。前端静态文件由 Cargo 内嵌。
 
 ```sh

@@ -312,7 +312,7 @@ impl Remote {
             rustix::fs::OFlags::PATH | rustix::fs::OFlags::DIRECTORY,
         )?;
         #[cfg(target_os = "linux")]
-        let parent = {
+        let parent = &{
             use std::os::fd::AsRawFd;
             std::path::PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
         };
@@ -332,7 +332,7 @@ impl Remote {
             .latest
             .as_deref()
             .ok_or(Error::Invalid("远端没有可拉取的快照"))?;
-        let stage = private_dir(&parent)?;
+        let stage = private_dir(parent)?;
         let name = format!("indexes/{id}");
         let packed = dav.required(&name, INDEX_MAX)?.data;
         let snapshot = graph::index(&cipher, id, &packed)?;

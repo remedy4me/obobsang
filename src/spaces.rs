@@ -170,7 +170,7 @@ fn read_entry(base: &Path, id: &str) -> Result<Entry> {
 }
 
 fn create_dir(path: &Path) -> Result<()> {
-    let mut builder = fs::DirBuilder::new();
+    let builder = &mut fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
