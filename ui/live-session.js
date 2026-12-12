@@ -195,7 +195,9 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         submit([left,right],join(prepare(left),prepare(right)),{start:0},false);
     }
     function replay(back) {
-        if (sent) return false;
+        // Only the in-flight prefix is immutable. Edits made while awaiting
+        // IPC must still undo one at a time without saving the entire draft.
+        if (back && pending.length <= sent) return false;
         const frame = (back ? pending : redo).pop();
         if (!frame) return false;
         (back ? redo : pending).push(frame);

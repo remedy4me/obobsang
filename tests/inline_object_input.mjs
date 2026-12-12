@@ -118,3 +118,35 @@ test("search cancels queued work, ignores late results and errors",async()=>{
     assert.equal(cancelled,1);
     assert.deepEqual(updates.at(-1),{loading:true});
 });
+
+test("undo and redo only unsent object edits during delayed saves, including retries",async()=>{
+    for (const fail of [false,true]) {
+        const {model,row,token}=setup(plain("正文"));
+        model.object(row,pos(1),tag);
+        let accept, reject;
+        const writing=model.flush(()=>new Promise((ok,error)=>{accept=ok;reject=error;}));
+        const edited={...tag,text:"项目/完成"};
+        model.object(row,pos(1),edited,token());
+        assert.equal(model.replay(true),true);
+        assert.deepEqual(objectValue(token()),tag);
+        assert.equal(model.replay(true),false); // The earlier tag is already in flight.
+        assert.equal(model.replay(false),true);
+        assert.deepEqual(objectValue(token()),edited);
+        assert.equal(model.replay(true),true);
+        if (fail) {
+            reject(Error("版本冲突"));
+            await assert.rejects(writing,/版本冲突/);
+        } else {
+            accept({ids:[row.id]});
+            await writing;
+        }
+        assert.equal(model.dirty,fail);
+        assert.equal(model.replay(false),true);
+        assert.deepEqual(objectValue(token()),edited);
+        await model.flush(({edits})=>{
+            assert.equal(edits.length,fail?2:1);
+            return {ids:[row.id]};
+        });
+        assert.ok(!model.dirty && !model.busy);
+    }
+});
