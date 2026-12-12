@@ -97,9 +97,8 @@ struct Column<'a> {
     values: HashMap<&'a str, &'a Value>,
 }
 
-fn columns<'a>(av: &'a Database, view: &Value, table: bool) -> Result<(Vec<Column<'a>>, Value)> {
-    let mut fields = av
-        .fields()
+fn columns<'a>(all: &'a [Value], view: &Value, table: bool) -> Result<(Vec<Column<'a>>, Value)> {
+    let mut fields = all
         .iter()
         .map(|f| (text(&f["key"]["id"]), f))
         .collect::<HashMap<_, _>>();
@@ -136,7 +135,7 @@ fn columns<'a>(av: &'a Database, view: &Value, table: bool) -> Result<(Vec<Colum
     for config in rows(&cfg[if table { "columns" } else { "fields" }]) {
         add(fields.remove(text(&config["id"])).ok_or(INVALID)?, config)?;
     }
-    for f in av.fields() {
+    for f in all {
         if fields.contains_key(text(&f["key"]["id"])) {
             add(f, &Value::Null)?
         }
@@ -152,7 +151,7 @@ pub(super) fn sort_collections<'a, 'b: 'a>(
     if rows(&view["sorts"]).is_empty() {
         return Ok(());
     }
-    let (cols, _) = columns(av, view, view["type"] == "table")?;
+    let (cols, _) = columns(av.fields(), view, view["type"] == "table")?;
     let mut remaining = 500000usize;
     for items in collections {
         remaining = remaining
@@ -161,6 +160,16 @@ pub(super) fn sort_collections<'a, 'b: 'a>(
         sort_rows(items, &cols, &view["sorts"])?;
     }
     Ok(())
+}
+
+// Add-row defaults must use the renderer's comparison and tie-breaking rules
+// on the current transaction snapshot, not a second read of the saved AV.
+pub(crate) fn sort_av_rows(doc: &Value, view: &Value, ids: &mut [&str]) -> Result<()> {
+    if rows(&view["sorts"]).is_empty() {
+        return Ok(());
+    }
+    let (cols, _) = columns(rows(&doc["keyValues"]), view, view["type"] == "table")?;
+    sort_rows(ids, &cols, &view["sorts"])
 }
 
 fn sort_rows(ids: &mut [&str], columns: &[Column], sorts: &Value) -> Result<()> {
@@ -430,7 +439,7 @@ pub(super) fn render(db: &Connection, v: &Value) -> Result<(Value, i64)> {
     if !v["temporarySort"].is_null() {
         out["sorts"] = json!([{"column":field(&v["temporarySort"],"column")?,"order":field(&v["temporarySort"],"order")?}])
     }
-    let (columns, meta) = columns(&av, view, table)?;
+    let (columns, meta) = columns(av.fields(), view, table)?;
     out[if table { "columns" } else { "fields" }] = meta;
     let mut related = HashMap::new();
     let mut context = vec![];

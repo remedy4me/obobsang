@@ -1,23 +1,23 @@
-//! The Protyle ghost row and the inserted row must agree on group defaults.
+//! The Protyle ghost row and the inserted row must use the same visible neighbour.
 //! Only the preview allocates temporary IDs. It never saves a resource.
 use super::*;
 
-pub(super) fn group_value(
+fn group_value(
     doc: &Value,
     view: &Value,
     group_id: &str,
     previous: &str,
     values: &mut HashMap<String, Value>,
-) -> Result<()> {
+) -> Result<Option<Group>> {
     if group_id.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     group_write::check_rule(doc, view)?;
     let item_ids = group_write::rows(doc, view)?;
     let grouping = groups::build(doc, view, &item_ids)?.ok_or(BAD)?;
     let target = grouping
         .groups
-        .iter()
+        .into_iter()
         .find(|g| g.id == group_id)
         .ok_or(BAD)?;
     if !previous.is_empty() && !target.rows.iter().any(|id| id == previous) {
@@ -32,7 +32,67 @@ pub(super) fn group_value(
         json!([{"content":target.label,"color":color}])
     };
     values.insert(grouping.field, json!({"mSelect":choice}));
-    Ok(())
+    Ok(Some(target))
+}
+
+fn neighbour<'a>(
+    doc: &'a Value,
+    view: &'a Value,
+    group: Option<&'a Group>,
+    previous: &'a str,
+    mut matched: HashSet<String>,
+) -> Result<Option<&'a str>> {
+    if group.is_some_and(|g| g.hidden) {
+        return Ok(None);
+    }
+    if !previous.is_empty() {
+        // The explicit anchor belongs to this group (checked above), but it
+        // may no longer pass the filter. Never substitute an unrelated row.
+        return Ok(matched.contains(previous).then_some(previous));
+    }
+    // Inserting at the start uses the first visible item, before pagination.
+    // An incomplete manual order is followed by the remaining primary rows.
+    let mut ids: Vec<_> = if let Some(group) = group {
+        group
+            .rows
+            .iter()
+            .map(String::as_str)
+            .filter(|id| matched.contains(*id))
+            .collect()
+    } else {
+        row_order(view)
+            .iter()
+            .map(text)
+            .chain(
+                array(&primary(doc)?["values"])
+                    .iter()
+                    .map(|v| text(&v["blockID"])),
+            )
+            .filter(|id| matched.remove(*id))
+            .collect()
+    };
+    crate::api::sort_av_rows(doc, view, &mut ids)?;
+    Ok(ids.first().copied())
+}
+
+pub(super) fn row_values(
+    doc: &Value,
+    view: &Value,
+    group_id: &str,
+    previous: &str,
+    matched: HashSet<String>,
+    now: i64,
+) -> Result<HashMap<String, Value>> {
+    let mut explicit = HashMap::new();
+    let group = group_value(doc, view, group_id, previous, &mut explicit)?;
+    if !has_filters(view) {
+        return Ok(explicit);
+    }
+    let mut values = filter::initial_values(doc, view, now, || {
+        neighbour(doc, view, group.as_ref(), previous, matched)
+    })?;
+    values.extend(explicit);
+    Ok(values)
 }
 
 pub(crate) fn api_defaults(
@@ -56,13 +116,12 @@ pub(crate) fn api_defaults(
         [],
         |row| row.get(0),
     )?;
-    let mut values = if has_filters(view) {
-        let matched = filter::evaluate(doc, view)?;
-        filter::initial_values(doc, view, &matched, now)?
+    let matched = if has_filters(view) {
+        filter::evaluate(doc, view)?
     } else {
-        HashMap::new()
+        HashSet::new()
     };
-    group_value(doc, view, group, previous, &mut values)?;
+    let mut values = row_values(doc, view, group, previous, matched, now)?;
     if values.is_empty() {
         return Ok(json!({"values":null}));
     }

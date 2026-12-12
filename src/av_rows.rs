@@ -116,17 +116,38 @@ pub(super) fn defaults(
     now: i64,
 ) -> Result<HashMap<String, Value>> {
     let v = &doc["views"][writable_view_index(doc, view)?];
+    let matched = default_matches(store, workspace, id, doc, v, versions)?;
+    if !has_filters(v) {
+        return Ok(HashMap::new());
+    }
+    // The legacy append command targets the end, not Protyle's insert-at-start.
+    filter::initial_values(doc, v, now, || {
+        Ok(row_order(v)
+            .iter()
+            .rev()
+            .map(text)
+            .find(|id| matched.contains(*id)))
+    })
+}
+
+pub(super) fn default_matches(
+    store: &Store,
+    workspace: i64,
+    id: i64,
+    doc: &Value,
+    v: &Value,
+    versions: &HashMap<String, String>,
+) -> Result<HashSet<String>> {
     let catalog = store.filter_catalog(workspace, id, doc)?;
     let supported = filter_write::editable(doc, v, &catalog);
     if !controls(doc, v, supported).add {
         return Err(LOCKED);
     }
     if !has_filters(v) {
-        return Ok(HashMap::new());
+        return Ok(HashSet::new());
     }
     filter_write::normalize(doc, v["filters"].clone(), &catalog, Some(versions))?;
-    let matched = filter::with_links(doc, v, Some(&catalog))?;
-    filter::initial_values(doc, v, &matched, now)
+    filter::with_links(doc, v, Some(&catalog))
 }
 
 impl Store {

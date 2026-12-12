@@ -157,11 +157,22 @@ impl Plan<'_> {
     }
 }
 
-pub(in crate::av) fn initial_values(
+fn needs_neighbour(nodes: &[Value]) -> bool {
+    nodes.iter().any(|node| {
+        (node["operator"] == FILLED
+            && matches!(
+                text(&node["value"]["type"]),
+                "block" | "text" | "url" | "phone" | "email"
+            ))
+            || needs_neighbour(array(&node["filters"]))
+    })
+}
+
+pub(in crate::av) fn initial_values<'a>(
     doc: &Value,
     view: &Value,
-    matched: &HashSet<String>,
     now: i64,
+    neighbour: impl FnOnce() -> Result<Option<&'a str>>,
 ) -> Result<Defaults> {
     let rules = rules(view);
     if !safe_defaults(rules) {
@@ -171,11 +182,12 @@ pub(in crate::av) fn initial_values(
         .iter()
         .map(|f| (text(&f["key"]["id"]), f))
         .collect();
-    let previous = crate::av::row_order(view)
-        .iter()
-        .rev()
-        .map(text)
-        .find(|id| matched.contains(*id));
+    // Constant defaults do not require sorting or reading a neighbouring row.
+    let previous = if needs_neighbour(array(rules)) {
+        neighbour()?
+    } else {
+        None
+    };
     let today = chrono::DateTime::from_timestamp_millis(now)
         .ok_or(BAD)?
         .with_timezone(&chrono::Local)

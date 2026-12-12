@@ -831,6 +831,120 @@ fn protyle_new_row_previews_defaults_without_writing() {
     assert_eq!(version(), old);
 }
 
+const INSERTED_AUTHOR_ROW: &str = "20261212123456-newrow1";
+
+fn author_filter() -> Value {
+    let mut doc = editable_av();
+    doc["views"][0]["filters"] = json!([{"combination":"and","filters":[
+        {"column":TEXT,"operator":"Is not empty","value":{"type":"text","text":{"content":""}}}
+    ]}]);
+    doc["keyValues"][1]["values"][0]["text"]["content"] = "Alice".into();
+    doc["keyValues"][1]["values"].as_array_mut().unwrap().push(json!({
+        "id":"20240208155932-xyjs1nd","keyID":TEXT,"type":"text","blockID":SECOND,"text":{"content":"Bob"}
+    }));
+    doc
+}
+
+fn author_insertion(
+    db: &Store,
+    previous: &str,
+    group: &str,
+    expected: Option<&str>,
+) -> (Value, i64) {
+    let row = INSERTED_AUTHOR_ROW;
+    let version = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+            .1
+    };
+    let before = version();
+    let preview = read(
+        db,
+        "getAttributeViewAddingBlockDefaultValues",
+        json!({"avID":AV,"blockID":CARRIER,"viewID":VIEW,"groupID":group,"previousID":previous,"addingBlockID":row}),
+    );
+    assert_eq!(
+        preview["values"][TEXT]["text"]["content"].as_str(),
+        expected,
+        "preview after {previous}"
+    );
+    assert_eq!(version(), before);
+    let insert = batch(json!([{
+        "action":"insertAttrViewBlock","avID":AV,"blockID":CARRIER,"viewID":VIEW,"groupID":group,"previousID":previous,
+        "srcs":[{"id":"20261212123456-source1","itemID":row,"isDetached":true,"content":""}]
+    }]));
+    (insert, before)
+}
+
+fn check_new_author(db: &Store, previous: &str, group: &str, expected: Option<&str>) {
+    let (insert, before) = author_insertion(db, previous, group, expected);
+    let row = INSERTED_AUTHOR_ROW;
+    let (_, next) = db
+        .renderer_av_transactions_for(AV, &insert, before)
+        .unwrap();
+    assert_eq!(next, before + 1);
+    let stored = read(db, "getAttributeView", json!({"id":AV}));
+    let authors = stored["av"]["keyValues"][1]["values"].as_array().unwrap();
+    assert_eq!(
+        authors
+            .iter()
+            .find(|v| v["blockID"] == row)
+            .and_then(|v| v["text"]["content"].as_str()),
+        expected
+    );
+    let statuses = read(
+        db,
+        "getAttributeViewItemStatuses",
+        json!({"id":AV,"blockID":CARRIER,"viewID":VIEW,"itemIDs":[row]}),
+    );
+    assert_eq!(
+        statuses[row],
+        if expected.is_some() {
+            "visible"
+        } else {
+            "filtered"
+        }
+    );
+}
+
+#[test]
+fn filtered_insertion_samples_the_visible_anchor_or_first_rendered_row() {
+    let mut doc = author_filter();
+    check_new_author(&fixture(&doc), FIRST, "", Some("Alice"));
+    check_new_author(&fixture(&doc), SECOND, "", Some("Bob"));
+    check_new_author(&fixture(&doc), "", "", Some("Alice"));
+    doc["views"][0]["sorts"] = json!([{"column":TEXT,"order":"DESC"}]);
+    check_new_author(&fixture(&doc), "", "", Some("Bob"));
+    check_new_author(&fixture(&doc), FIRST, "", Some("Alice"));
+    doc["views"][0]["itemIds"] = json!([]);
+    check_new_author(&fixture(&doc), "", "", Some("Bob"));
+}
+
+#[test]
+fn filtered_insertion_never_substitutes_another_row_for_a_missing_anchor() {
+    let mut doc = author_filter();
+    let db = fixture(&doc);
+    let (insert, before) = author_insertion(&db, DOC, "", None);
+    assert!(
+        db.renderer_av_transactions_for(AV, &insert, before)
+            .is_err()
+    );
+    assert_eq!(
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+            .1,
+        before
+    );
+    // Bob still has a text value but no longer passes the independent title filter.
+    doc["views"][0]["filters"][0]["filters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "column":KEY,"operator":"=","value":{"type":"block","block":{"content":"三体"}}
+        }));
+    check_new_author(&fixture(&doc), SECOND, "", None);
+}
+
 #[test]
 fn drag_receipts_check_full_order_sort_conflicts_and_undo() {
     let mut doc = editable_av();
@@ -879,10 +993,7 @@ fn drag_receipts_check_full_order_sort_conflicts_and_undo() {
     );
 }
 
-#[test]
-fn grouped_rows_refresh_membership_and_preserve_other_choices() {
-    let mut doc = editable_av();
-    let status = "20261025000000-status1";
+fn with_status(mut doc: Value, status: &str) -> Value {
     doc["keyIDs"].as_array_mut().unwrap().push(status.into());
     doc["keyValues"].as_array_mut().unwrap().push(json!({
         "key":{"id":status,"name":"Status","type":"mSelect","options":[{"name":"Red","color":"5"},{"name":"Green","color":"2"},{"name":"Blue","color":"4"}]},
@@ -892,6 +1003,40 @@ fn grouped_rows_refresh_membership_and_preserve_other_choices() {
         .as_array_mut()
         .unwrap()
         .push(json!({"id":status}));
+    doc
+}
+
+#[test]
+fn filtered_insertion_never_samples_a_different_group() {
+    let status = "20261025000000-status1";
+    let doc = with_status(author_filter(), status);
+    for (name, expected) in [("Red", Some("Alice")), ("Blue", None)] {
+        let db = fixture(&doc);
+        let snap = || {
+            db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+                .unwrap()
+        };
+        let group = json!({"action":"setAttrViewGroup","avID":AV,"blockID":CARRIER,
+            "data":{"field":status,"method":0,"range":null,"order":0,"hideEmpty":false}});
+        db.renderer_av_transactions_for(AV, &batch(json!([group])), snap().1)
+            .unwrap();
+        let rendered = snap().0;
+        let id = rendered["data"]["view"]["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == name)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap();
+        check_new_author(&db, "", id, expected);
+    }
+}
+
+#[test]
+fn grouped_rows_refresh_membership_and_preserve_other_choices() {
+    let status = "20261025000000-status1";
+    let doc = with_status(editable_av(), status);
     let db = fixture(&doc);
     let snap = || {
         db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))

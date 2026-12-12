@@ -7,6 +7,7 @@ mod order;
 mod render;
 mod schema;
 mod search;
+pub(crate) use render::sort_av_rows;
 pub(super) use search::similarity;
 
 use super::{INVALID_ID, bad_type, optional_bool, required_string, string_array, valid};

@@ -344,10 +344,10 @@ impl Store {
             |r| r.get(0),
         )?;
         let stamp = blocks::stamp(&self.0)?;
-        let mut defaults = rows::defaults(self, workspace, file, doc, name, &HashMap::new(), now)?;
         let group_id = text(&op["groupID"]);
         let previous = text(&op["previousID"]);
-        defaults::group_value(doc, selected, group_id, previous, &mut defaults)?;
+        let matched = rows::default_matches(self, workspace, file, doc, selected, &HashMap::new())?;
+        let defaults = defaults::row_values(doc, selected, group_id, previous, matched, now)?;
         let sources = op["srcs"]
             .as_array()
             .filter(|a| !a.is_empty() && a.len() <= 256)
