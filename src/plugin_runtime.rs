@@ -1,89 +1,220 @@
 //! Each explicit command gets a new QuickJS runtime in a short-lived child.
 //! No host functions, module loader, Tauri window or SQLite handle are exposed.
-use crate::{Error, Result, Store};
+use crate::{
+    Error, Result, Store,
+    plugin_data::{self, Files, STALE, Storage},
+};
 use rquickjs::{Context, Function, Promise, Runtime};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
+    sync::{
+        Arc,
+        atomic::{AtomicIsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
+// Only this part crosses the process boundary. A worker cannot choose the
+// target plugin, make a preview writable or supply a newer revision.
 #[derive(Serialize, Deserialize)]
-pub struct Invocation {
+#[serde(deny_unknown_fields)]
+struct Request {
     source: String,
     options: String,
     selected: Option<String>,
+    snapshot: String,
+}
+
+struct Origin {
+    name: String,
+    token: String,
+    original: Files,
+    command: Option<String>,
+}
+
+pub struct Invocation {
+    origin: Origin,
+    request: Request,
+}
+
+pub struct Pending {
+    origin: Origin,
+    result: WorkerOutput,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct WorkerOutput {
+    commands: Vec<PluginCommand>,
+    messages: Vec<String>,
+    files: Files,
+}
+
+#[derive(Serialize, Debug)]
 pub struct PluginOutput {
     pub commands: Vec<PluginCommand>,
     pub messages: Vec<String>,
+    pub storage: Storage,
 }
+
 #[derive(Serialize, Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
 pub struct PluginCommand {
     pub key: String,
     pub label: String,
 }
 
-const LIMIT: u64 = 512 * 1024;
+// JSON-encoded file strings can expand to twice the storage quota. Retain
+// the previous independent limit on the visible commands and messages.
+const LIMIT: u64 = 1152 * 1024;
 const FAILURE_MESSAGE: &str = "插件运行失败，可能使用了不支持的功能或超出资源限制";
 const FAILURE: Error = Error::Invalid(FAILURE_MESSAGE);
 pub const WORKER_FLAG: &str = "--obobsang-plugin-worker";
 
+fn valid_key(key: &str) -> bool {
+    !key.trim().is_empty()
+        && key.encode_utf16().count() <= 128
+        && !key.chars().any(char::is_control)
+}
+
+impl WorkerOutput {
+    fn check(&self, selected: Option<&str>) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        if self.commands.len() > 100
+            || self.messages.len() > 32
+            || self.commands.iter().any(|c| {
+                !valid_key(&c.key)
+                    || c.label.encode_utf16().count() > 256
+                    || !seen.insert(c.key.as_str())
+            })
+            || selected.is_some_and(|key| !seen.contains(key))
+            || self
+                .messages
+                .iter()
+                .any(|m| m.encode_utf16().count() > 2048)
+            || serde_json::to_vec(&(&self.commands, &self.messages))
+                .map_err(|_| FAILURE)?
+                .len()
+                > 512 * 1024
+        {
+            return Err(FAILURE);
+        }
+        plugin_data::validate(&self.files)?;
+        Ok(())
+    }
+}
+
 impl Store {
+    pub fn prepare_plugin_at(
+        &self,
+        name: &str,
+        selected: Option<String>,
+        token: &str,
+    ) -> Result<Invocation> {
+        let request = self.prepare_plugin(name, selected)?;
+        if request.origin.token != token {
+            return Err(STALE);
+        }
+        Ok(request)
+    }
+
     pub fn prepare_plugin(&self, name: &str, selected: Option<String>) -> Result<Invocation> {
+        if selected.as_deref().is_some_and(|key| !valid_key(key)) {
+            return Err(FAILURE);
+        }
         let code = self.plugin_code(name)?;
-        let meta = self
-            .plugins()?
-            .into_iter()
-            .find(|p| p.name == name && p.enabled)
-            .ok_or(FAILURE)?;
         let options =
-            serde_json::json!({"name":code.name,"i18n":code.i18n,"displayName":meta.title})
+            serde_json::json!({"name":code.name,"i18n":code.i18n,"displayName":code.title})
                 .to_string();
+        let snapshot = serde_json::to_string(&code.files).map_err(|_| FAILURE)?;
         Ok(Invocation {
-            source: code.js,
-            options,
-            selected,
+            origin: Origin {
+                name: code.name,
+                token: code.token,
+                original: code.files,
+                command: selected.clone(),
+            },
+            request: Request {
+                source: code.js,
+                options,
+                selected,
+                snapshot,
+            },
+        })
+    }
+
+    pub fn finish_plugin(&self, pending: Pending) -> Result<PluginOutput> {
+        let Pending { origin, result } = pending;
+        result.check(origin.command.as_deref())?;
+        let storage = if origin.command.is_some() && origin.original != result.files {
+            self.save_plugin_data(&origin.name, &origin.token, &result.files)?
+        } else {
+            let current = self.storage(&origin.name)?;
+            if current.token != origin.token {
+                return Err(STALE);
+            }
+            current
+        };
+        Ok(PluginOutput {
+            commands: result.commands,
+            messages: result.messages,
+            storage,
         })
     }
 }
 
 impl Invocation {
-    fn evaluate(self) -> Result<PluginOutput> {
+    pub fn run(self) -> Result<Pending> {
+        let result = crate::worker::invoke(
+            self.request,
+            WORKER_FLAG,
+            LIMIT,
+            FAILURE_MESSAGE,
+            "插件运行超时",
+        )?;
+        Ok(Pending {
+            origin: self.origin,
+            result,
+        })
+    }
+}
+
+impl Request {
+    fn evaluate(self) -> Result<WorkerOutput> {
         let runtime = Runtime::new().map_err(|_| FAILURE)?;
         runtime.set_memory_limit(64 << 20);
         runtime.set_max_stack_size(384 << 10);
         let deadline = Instant::now() + Duration::from_millis(500);
         runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+        let rejected = Arc::new(AtomicIsize::new(0));
+        let counter = rejected.clone();
+        runtime.set_host_promise_rejection_tracker(Some(Box::new(move |_, _, _, handled| {
+            counter.fetch_add(if handled { -1 } else { 1 }, Ordering::Relaxed);
+        })));
         let context = Context::full(&runtime).map_err(|_| FAILURE)?;
         let result = context
             .with(|ctx| -> rquickjs::Result<String> {
                 let runner: Function = ctx.eval(include_str!("plugin_host.js"))?;
-                let promise: Promise = runner.call((self.source, self.options, self.selected))?;
+                let promise: Promise =
+                    runner.call((self.source, self.options, self.selected, self.snapshot))?;
                 promise.finish()
             })
             .map_err(|_| FAILURE)?;
-        if result.len() as u64 > LIMIT {
+        if result.len() as u64 > LIMIT
+            || rejected.load(Ordering::Relaxed) != 0
+            || runtime.is_job_pending()
+        {
             return Err(FAILURE);
         }
-        let output: PluginOutput = serde_json::from_str(&result).map_err(|_| FAILURE)?;
-        if output.commands.len() > 100 || output.messages.len() > 32 {
-            return Err(FAILURE);
-        }
-        Ok(output)
-    }
-
-    pub fn run(self) -> Result<PluginOutput> {
-        crate::worker::invoke(self, WORKER_FLAG, LIMIT, FAILURE_MESSAGE, "插件运行超时")
+        serde_json::from_str(&result).map_err(|_| FAILURE)
     }
 }
 
 pub fn worker() -> Result<()> {
     let mut input = Vec::new();
     io::stdin().lock().take(128 << 20).read_to_end(&mut input)?;
-    let request: Invocation = serde_json::from_slice(&input).map_err(|_| FAILURE)?;
+    let request: Request = serde_json::from_slice(&input).map_err(|_| FAILURE)?;
     drop(input);
     let out = request.evaluate()?;
     let data = serde_json::to_vec(&out).map_err(|_| FAILURE)?;
@@ -94,8 +225,9 @@ pub fn worker() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn run(src: &str, selected: Option<&str>) -> Result<PluginOutput> {
-        Invocation {
+    fn run(src: &str, selected: Option<&str>) -> Result<WorkerOutput> {
+        Request {
+            snapshot: "{}".into(),
             source: src.to_owned(),
             options: r#"{"name":"local","displayName":"本地","i18n":{"hello":"问候"}}"#.into(),
             selected: selected.map(String::from),

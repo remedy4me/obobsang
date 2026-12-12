@@ -4,7 +4,7 @@
 #pluginsDialog p:empty{display:none}
 #pluginsDialog button{flex-shrink:0}
 #pluginsDialog[aria-busy=true]{cursor:progress}
-#pluginsDialog .plugin-help,#pluginsDialog .plugin-meta,#pluginsDialog .plugin-empty,#pluginStatus,#pluginsDialog .plugin-card span{font-size:13px;color:var(--muted)}
+#pluginsDialog .plugin-usage,#pluginsDialog .plugin-help,#pluginsDialog .plugin-meta,#pluginsDialog .plugin-empty,#pluginStatus,#pluginsDialog .plugin-card span{font-size:13px;color:var(--muted)}
 #pluginsDialog .plugin-warning{border-left:3px solid #bc783e;padding-left:10px;font-size:13px}
 #pluginsDialog form{margin:16px 0 8px}
 #pluginPath{flex:1;border:1px solid var(--line);padding:10px}
@@ -22,3 +22,5 @@
 #pluginsDialog .plugin-messages:not(:empty){margin-top:10px;border-left:3px solid var(--accent);padding:4px 12px;background:var(--paper);max-height:26vh;overflow:auto;white-space:pre-wrap}
 #pluginError{color:#a3382b}
 :root[data-scheme=dark] #pluginError{color:#f8a193}
+#pluginsDialog .plugin-card .row{flex-wrap:wrap}
+#pluginsDialog .plugin-card h4{min-width:0}

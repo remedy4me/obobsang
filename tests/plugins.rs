@@ -146,3 +146,36 @@ fn refuses_links_and_non_files_even_for_optional_locale() {
     assert!(db.install_plugin(root).is_err());
     assert!(db.plugins().unwrap().is_empty());
 }
+
+#[test]
+fn existing_installations_get_independent_storage_once() {
+    let tmp = tempdir().unwrap();
+    let path = tmp.path().join("upgrade.sqlite");
+    {
+        let db = Store::open(&path).unwrap();
+        fixture(tmp.path());
+        db.install_plugin(tmp.path()).unwrap();
+        db.set_plugin("时间线-Timeline", true).unwrap();
+    }
+    // Simulate the exact plugin schema before private data support.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "DROP TRIGGER create_plugin_storage;
+         DROP TRIGGER invalidate_plugin_storage;
+         DROP TABLE plugin_storage;",
+    )
+    .unwrap();
+    drop(conn);
+    let db = Store::open(&path).unwrap();
+    let info = db.plugins().unwrap().pop().unwrap();
+    assert!(info.enabled);
+    assert_eq!(info.storage.keys, 0);
+    drop(db);
+    let db = Store::open(&path).unwrap();
+    let again = db.plugins().unwrap().pop().unwrap();
+    assert_eq!(info.storage.token, again.storage.token);
+    assert!(
+        db.prepare_plugin_at(&info.name, None, &again.storage.token)
+            .is_ok()
+    );
+}

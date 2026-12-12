@@ -152,15 +152,22 @@ enum Action {
     InstallPlugin {
         path: std::path::PathBuf,
     },
+    ClearPluginData {
+        name: String,
+        token: String,
+    },
     RemovePlugin {
         name: String,
+        token: String,
     },
     SetPlugin {
         name: String,
+        token: String,
         enabled: bool,
     },
     RunPlugin {
         name: String,
+        token: String,
         command: Option<String>,
     },
     Cards {
@@ -424,9 +431,15 @@ fn run(
             return Ok(json!(obobsang::ocr_engine::recognize(&image, &language)?));
         }
         Action::Preview { text } => return Ok(obobsang::preview::parse(&text)?),
-        Action::RunPlugin { name, command } => {
-            let request = lock()?.prepare_plugin(&name, command)?;
-            return Ok(json!(request.run()?));
+        Action::RunPlugin {
+            name,
+            token,
+            command,
+        } => {
+            let request = lock()?.prepare_plugin_at(&name, command, &token)?;
+            // Never run JS while holding the database lock.
+            let result = request.run()?;
+            return Ok(json!(lock()?.finish_plugin(result)?));
         }
         Action::RepoList { path, secret } => {
             let secret = zeroize::Zeroizing::new(secret);
@@ -596,8 +609,13 @@ fn run(
         }
         Action::Plugins => json!(store.plugins()?),
         Action::InstallPlugin { path } => json!(store.install_plugin(&path)?),
-        Action::RemovePlugin { name } => json!(store.remove_plugin(&name)?),
-        Action::SetPlugin { name, enabled } => json!(store.set_plugin(&name, enabled)?),
+        Action::ClearPluginData { name, token } => json!(store.clear_plugin_data(&name, &token)?),
+        Action::RemovePlugin { name, token } => json!(store.remove_plugin_at(&name, &token)?),
+        Action::SetPlugin {
+            name,
+            token,
+            enabled,
+        } => json!(store.set_plugin_at(&name, enabled, &token)?),
         Action::OcrGet { id, asset } => json!(store.ocr_get(id, asset)?),
         Action::OcrSave {
             id,

@@ -3,5 +3,5 @@
   "version": "1.0.0",
   "author": "obobsang",
   "displayName": {"default": "Local greeting", "zh_CN": "本地问候"},
-  "description": {"default": "A sample command with no data access.", "zh_CN": "本地测试命令，无需访问笔记。"}
+  "description": {"default": "A greeting counter using private plugin data.", "zh_CN": "记录本地问候次数，无需访问笔记。"}
 }

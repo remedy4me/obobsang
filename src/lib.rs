@@ -28,6 +28,7 @@ pub mod ocr_engine;
 mod ocr_links;
 pub mod organize;
 mod paragraph;
+pub mod plugin_data;
 pub mod plugin_runtime;
 pub mod plugins;
 pub mod preview;

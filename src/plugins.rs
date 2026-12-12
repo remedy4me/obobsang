@@ -1,7 +1,10 @@
 //! Local package copies. Never resolve package-provided paths, load dependencies,
 //! or evaluate scripts during installation or activation.
-use crate::{Error, Result, Store};
-use rusqlite::{Connection, OptionalExtension, params};
+use crate::{
+    Error, Result, Store,
+    plugin_data::{self, STALE, Storage},
+};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -15,6 +18,9 @@ use std::{
 const MANIFEST_LIMIT: u64 = 256 * 1024;
 const SCRIPT_LIMIT: u64 = 16 * 1024 * 1024;
 const LOCALE_LIMIT: u64 = 1024 * 1024;
+// Modern Chinese, legacy Chinese and English. Never enumerate the package
+// or trust a locale path from its manifest.
+const LOCALES: [&str; 3] = ["zh-CN.json", "zh_CN.json", "en.json"];
 
 pub(crate) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -29,7 +35,7 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
         BEFORE UPDATE OF name, manifest, js, i18n ON plugins
         BEGIN SELECT RAISE(ABORT,'plugin copy is immutable'); END;",
     )?;
-    Ok(())
+    plugin_data::init(db)
 }
 
 #[derive(Debug, Serialize)]
@@ -40,12 +46,16 @@ pub struct PluginInfo {
     pub author: String,
     pub description: String,
     pub enabled: bool,
+    pub storage: Storage,
 }
 
 pub(crate) struct PluginCode {
     pub name: String,
     pub js: String,
     pub i18n: Value,
+    pub title: String,
+    pub files: plugin_data::Files,
+    pub token: String,
 }
 
 #[derive(Deserialize)]
@@ -92,7 +102,7 @@ fn valid_name(name: &str) -> bool {
         )
 }
 
-fn parse(raw: &str, enabled: bool) -> Result<PluginInfo> {
+fn parse(raw: &str, enabled: bool, storage: Storage) -> Result<PluginInfo> {
     let m: Manifest = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
         .map_err(|_| Error::Invalid("插件清单格式无效"))?;
     if !valid_name(&m.name) {
@@ -113,6 +123,7 @@ fn parse(raw: &str, enabled: bool) -> Result<PluginInfo> {
         author: m.author,
         description,
         enabled,
+        storage,
     })
 }
 
@@ -136,7 +147,7 @@ impl Directory {
     fn file(&self, name: &str) -> io::Result<File> {
         use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
         let dir;
-        let parent = if name == "zh_CN.json" {
+        let parent = if LOCALES.contains(&name) {
             dir = openat(
                 &self.0,
                 "i18n",
@@ -176,7 +187,7 @@ impl Directory {
         Ok(Self(path.to_owned()))
     }
     fn file(&self, name: &str) -> io::Result<File> {
-        let parent = if name == "zh_CN.json" {
+        let parent = if LOCALES.contains(&name) {
             Self::open(&self.0.join("i18n"))?.0
         } else {
             self.0.clone()
@@ -206,7 +217,7 @@ fn parse_locale(raw: &str) -> Result<Value> {
     serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}'))
         .ok()
         .filter(Value::is_object)
-        .ok_or(Error::Invalid("插件中文语言文件必须是 JSON 对象"))
+        .ok_or(Error::Invalid("插件语言文件必须是 JSON 对象"))
 }
 
 impl Store {
@@ -216,67 +227,116 @@ impl Store {
         }
         let directory = Directory::open(path)?;
         let manifest = read(directory.file("plugin.json")?, MANIFEST_LIMIT)?;
-        let info = parse(&manifest, false)?;
+        let mut info = parse(
+            &manifest,
+            false,
+            Storage {
+                token: String::new(),
+                keys: 0,
+                bytes: 0,
+            },
+        )?;
         let js = read(directory.file("index.js")?, SCRIPT_LIMIT)?;
         if js.trim_start_matches('\u{feff}').trim().is_empty() {
             return Err(Error::Invalid("插件入口为空"));
         }
-        let locale = match directory.file("zh_CN.json") {
-            Ok(file) => read(file, LOCALE_LIMIT)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => "{}".to_owned(),
-            Err(e) => return Err(e.into()),
-        };
+        let mut locale = "{}".to_owned();
+        for path in LOCALES {
+            match directory.file(path) {
+                Ok(file) => {
+                    locale = read(file, LOCALE_LIMIT)?;
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
         parse_locale(&locale)?;
-        if self.0.execute("INSERT INTO plugins(name,manifest,js,i18n) VALUES (?,?,?,?) ON CONFLICT(name) DO NOTHING",params![info.name,manifest,js,locale])?!=1 {
+        let tx = self.0.unchecked_transaction()?;
+        if tx.execute(
+            "INSERT INTO plugins(name,manifest,js,i18n) VALUES (?,?,?,?) ON CONFLICT(name) DO NOTHING",
+            params![info.name, manifest, js, locale],
+        )? != 1 {
             return Err(Error::Invalid("已安装同名插件"));
         }
+        info.storage = self.storage(&info.name)?;
+        tx.commit()?;
         Ok(info)
     }
 
     pub fn plugins(&self) -> Result<Vec<PluginInfo>> {
         let mut query = self
             .0
-            .prepare("SELECT manifest,enabled FROM plugins ORDER BY name")?;
+            .prepare("SELECT manifest,enabled,token,keys,bytes FROM plugins JOIN plugin_storage USING(name) ORDER BY name")?;
         let mut rows = query.query([])?;
         let mut plugins = vec![];
         while let Some(row) = rows.next()? {
-            plugins.push(parse(&row.get::<_, String>(0)?, row.get(1)?)?);
+            plugins.push(parse(
+                &row.get::<_, String>(0)?,
+                row.get(1)?,
+                plugin_data::read(row)?,
+            )?);
         }
         Ok(plugins)
     }
 
     pub fn set_plugin(&self, name: &str, enabled: bool) -> Result<()> {
+        self.set_plugin_at(name, enabled, &self.storage(name)?.token)
+    }
+    pub fn set_plugin_at(&self, name: &str, enabled: bool, token: &str) -> Result<()> {
         if self.0.execute(
-            "UPDATE plugins SET enabled=? WHERE name=?",
-            params![enabled, name],
+            "UPDATE plugins SET enabled=?1 WHERE name=?2
+             AND EXISTS(SELECT 1 FROM plugin_storage WHERE name=?2 AND token=?3)",
+            params![enabled, name, token],
         )? != 1
         {
-            return Err(Error::Invalid("插件未安装"));
+            return Err(STALE);
         }
         Ok(())
     }
 
     pub fn remove_plugin(&self, name: &str) -> Result<()> {
-        if self.0.execute("DELETE FROM plugins WHERE name=?", [name])? != 1 {
-            return Err(Error::Invalid("插件未安装"));
+        self.remove_plugin_at(name, &self.storage(name)?.token)
+    }
+    pub fn remove_plugin_at(&self, name: &str, token: &str) -> Result<()> {
+        if self.0.execute(
+            "DELETE FROM plugins WHERE name=?1
+             AND EXISTS(SELECT 1 FROM plugin_storage WHERE name=?1 AND token=?2)",
+            [name, token],
+        )? != 1
+        {
+            return Err(STALE);
         }
         Ok(())
     }
 
     pub(crate) fn plugin_code(&self, name: &str) -> Result<PluginCode> {
-        let (js, locale): (String, String) = self
-            .0
-            .query_row(
-                "SELECT js,i18n FROM plugins WHERE name=? AND enabled=1",
-                [name],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-            .ok_or(Error::Invalid("插件未安装或已禁用"))?;
+        let mut stmt = self.0.prepare(
+            "SELECT js,i18n,manifest,token,files,keys,bytes FROM plugins JOIN plugin_storage USING(name)
+             WHERE name=? AND enabled=1")?;
+        let mut rows = stmt.query([name])?;
+        let row = rows.next()?.ok_or(Error::Invalid("插件未安装或已禁用"))?;
+        let info = parse(
+            &row.get::<_, String>("manifest")?,
+            true,
+            plugin_data::read(row)?,
+        )?;
+        let raw: String = row.get("files")?;
+        let files: plugin_data::Files =
+            serde_json::from_str(&raw).map_err(|_| Error::Invalid("插件数据损坏"))?;
+        if info.name != name
+            || files.len() != info.storage.keys
+            || plugin_data::validate(&files)? != info.storage.bytes
+        {
+            return Err(Error::Invalid("插件数据不一致"));
+        }
         Ok(PluginCode {
             name: name.to_owned(),
-            js,
-            i18n: parse_locale(&locale)?,
+            js: row.get("js")?,
+            i18n: parse_locale(&row.get::<_, String>("i18n")?)?,
+            title: info.title,
+            files,
+            token: info.storage.token,
         })
     }
 }
@@ -285,6 +345,27 @@ impl Store {
 mod tests {
     use crate::Store;
     use std::fs;
+
+    #[test]
+    fn prefer_modern_chinese_then_legacy_then_english() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("plugin.json"), r#"{"name":"demo","version":"1"}"#).unwrap();
+        fs::write(root.join("index.js"), "/* fixture */").unwrap();
+        fs::create_dir(root.join("i18n")).unwrap();
+        let db = Store::open(":memory:").unwrap();
+        for locale in ["en", "zh_CN", "zh-CN"] {
+            fs::write(
+                root.join("i18n").join(format!("{locale}.json")),
+                serde_json::json!({"key":locale}).to_string(),
+            )
+            .unwrap();
+            db.install_plugin(root).unwrap();
+            db.set_plugin("demo", true).unwrap();
+            assert_eq!(db.plugin_code("demo").unwrap().i18n["key"], locale);
+            db.remove_plugin("demo").unwrap();
+        }
+    }
 
     #[test]
     fn code_is_available_only_while_enabled_and_never_rereads_sources() {

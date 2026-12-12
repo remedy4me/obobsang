@@ -363,9 +363,11 @@ python3 tests/api_native.py --http "${CARGO_TARGET_DIR:-target}/debug/obobsang-c
 
 ### 本地命令插件
 
-从「插件」输入本机可信插件目录的绝对路径。可使用仓库自带的 examples/hello-plugin。安装只复制 plugin.json、index.js 和可选的 i18n/zh_CN.json 到本地数据库。必须先启用，再点击「读取命令」。安装和启用都不会自动运行代码。移除操作只删除本地数据库副本。
+从「插件」输入本机可信插件目录的绝对路径。可使用仓库自带的 examples/hello-plugin。安装只复制 plugin.json、index.js 和一种可选语言文件到本地数据库。按 i18n/zh-CN.json、i18n/zh_CN.json、i18n/en.json 顺序选择第一个可用文件。必须先启用，再点击「读取命令」。安装和启用都不会自动运行代码。卸载时会要求确认，移除本地数据库中的插件及其保存的数据。原始目录保持不变。
 
-每次读取或执行命令会在新的短时子进程里运行 QuickJS，支持 CommonJS 的 require("siyuan")、Plugin、addCommand 的 callback、showMessage 及基础生命周期钩子。提供的接口不包括 DOM、网络、文件、笔记访问和持久状态。单次运行的 JS 堆上限为 64 MiB，执行配有中断与子进程超时。此机制没有操作系统级沙箱，请只运行可信代码。依赖原版工作台、Node.js、样式注入或异步外部服务的插件无法直接使用。
+每次读取或执行命令会在新的短时子进程里运行 QuickJS，支持 CommonJS 的 require("siyuan")、Plugin、addCommand 的 callback、showMessage 及基础生命周期钩子。提供的接口不包括 DOM、网络、本机文件和笔记访问。单次运行的 JS 堆上限为 64 MiB，执行配有中断与子进程超时。此机制没有操作系统级沙箱，请只运行可信代码。依赖原版工作台、Node.js、样式注入或异步外部服务的插件无法直接使用。
+
+支持实例的 `data` 缓存及 `loadData`、`saveData`、`removeData`。插件数据按本地安装副本隔离，以未加密的 JSON 存在 SQLite，包含在全库备份内。每个插件最多 128 项，每项最多 64 KiB，总计 256 KiB。命令预览中的变更不会保留。用户执行命令且全部生命周期执行成功后，应用才校验结果并一次性写入。超时、异常、其他窗口已修改、清空或重新安装时丢弃旧结果。面板可查看用量和清空数据。可以执行示例插件的问候命令，重新启动后再次执行，确认次数累加。
 
 ### 性能验证
 

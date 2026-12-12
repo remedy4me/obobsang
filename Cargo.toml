@@ -55,3 +55,8 @@ opt-level = 3
 
 [profile.dev.package.salsa20]
 opt-level = 3
+
+# This test executable also handles the application's real plugin worker flag.
+[[test]]
+name = "plugin_data"
+harness = false

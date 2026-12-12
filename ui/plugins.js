@@ -24,9 +24,9 @@ export async function openPlugins(api) {
     header.append(heading, close);
 
     const help = element("p", "plugin-help",
-        "仅支持无界面的简单思源命令。插件不能使用 Node.js，也不能访问文件、网络或笔记。每次运行都从头加载，不保存插件运行状态。");
+        "仅支持无界面的简单思源命令。插件不能使用 Node.js，也不能访问文件、网络或笔记。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
     const warning = element("p", "plugin-warning",
-        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中文语言文件，默认禁用。启用后也不会自动运行，点击「读取命令」时会执行插件初始化代码。");
+        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」会执行初始化代码并丢弃数据变更。点击具体命令并成功完成后才会保存变更。");
     const form = element("form", "row");
     const path = element("input");
     path.id = "pluginPath";
@@ -99,23 +99,33 @@ export async function openPlugins(api) {
         load.disabled = !enabled;
         const state = element("span","",enabled ? "已启用" : "已禁用");
         const remove = button("plugin-remove","移除副本");
-        controls.append(state,load,remove);
+        const clear = button("plugin-clear","清空数据");
+        controls.append(state,load,clear,remove);
+        const usage = element("p","plugin-usage");
+        function showUsage(storage) {
+            plugin.storage = storage;
+            usage.textContent = "本地数据 · " + storage.keys + " 项 · " + storage.bytes + " 字节";
+            clear.hidden = !storage.keys;
+        }
+        showUsage(plugin.storage);
         const confirm = element("div","plugin-confirmation");
         confirm.hidden = true;
         const cancel = button("plugin-cancel","取消");
         const accept = button("plugin-confirm","确认移除");
-        confirm.append(element("p","","移除已安装的「" + name + "」副本？原始目录会保留。"),cancel,accept);
+        const question = element("p");
+        confirm.append(question,cancel,accept);
 
         const commands = element("div","plugin-commands");
         const messages = element("div","plugin-messages");
         messages.setAttribute("role","log");
         messages.setAttribute("aria-label","插件消息");
-        box.append(info,metadata,desc,controls,confirm,commands,messages);
+        box.append(info,metadata,desc,usage,controls,confirm,commands,messages);
 
         async function run(key) {
             messages.replaceChildren();
             commands.replaceChildren();
-            const response = await api("run_plugin",{name,command:key});
+            const response = await api("run_plugin",{name,token:plugin.storage.token,command:key});
+            showUsage(response.storage);
             for (const command of response.commands) {
                 const btn = button("plugin-command",command.label || command.key);
                 btn.dataset.key = command.key;
@@ -130,28 +140,36 @@ export async function openPlugins(api) {
         }
         load.onclick = () => perform("正在读取命令…", () => run(null));
         toggle.onclick = () => perform("正在更新插件…", async () => {
-            await api("set_plugin",{name,enabled:!enabled});
+            await api("set_plugin",{name,token:plugin.storage.token,enabled:!enabled});
             await reload();
             return enabled ? "插件已停用" : "插件已启用，点击「读取命令」运行初始化";
         });
-        remove.onclick = () => {
+        function ask(action) {
+            if (busy) return;
             dismiss();
+            const clearing = action === clear;
+            question.textContent = clearing
+                ? "清空「" + name + "」的全部本地数据？此操作无法撤销。"
+                : "移除已安装的「" + name + "」副本及其全部本地数据？原始目录会保留。";
+            accept.textContent = clearing ? "确认清空" : "确认移除";
+            cancel.onclick = () => {
+                dismiss();
+                action.focus();
+            };
+            accept.onclick = () => {
+                if (confirmation !== confirm) return;
+                return perform(clearing ? "正在清空数据…" : "正在移除插件副本…", async () => {
+                    await api(clearing ? "clear_plugin_data" : "remove_plugin",{name,token:plugin.storage.token});
+                    await reload();
+                    return clearing ? "已清空本地数据" : "已移除安装副本和本地数据，原始目录已保留";
+                });
+            };
             confirmation = confirm;
             confirm.hidden = false;
             cancel.focus();
-        };
-        cancel.onclick = () => {
-            dismiss();
-            remove.focus();
-        };
-        accept.onclick = () => {
-            if (confirmation !== confirm) return;
-            return perform("正在移除插件副本…", async () => {
-                await api("remove_plugin",{name});
-                await reload();
-                return "已移除安装副本，原始目录已保留";
-            });
-        };
+        }
+        remove.onclick = () => ask(remove);
+        clear.onclick = () => ask(clear);
         return box;
     }
 

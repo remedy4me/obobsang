@@ -33,23 +33,52 @@
             await win.destroy();
             return;
         }
-        if (el("editor").hidden) {
+        async function pluginSmoke(restart) {
             el("plugins").click();
-            const pluginReady = () => el("pluginsDialog")?.getAttribute("aria-busy") === "false";
-            await wait("plugins",pluginReady);
-            input("pluginPath",window.testPlugin);
-            el("pluginInstall").click();
-            await wait("disabled plugin", () => pluginReady() && document.querySelector(".plugin-load")?.disabled);
-            document.querySelector(".plugin-toggle").click();
-            await wait("enable plugin", () => pluginReady() && !document.querySelector(".plugin-load").disabled);
-            document.querySelector(".plugin-load").click();
-            await wait("list commands", () => pluginReady() && document.querySelector(".plugin-command")?.textContent === "显示问候");
-            document.querySelector(".plugin-command").click();
-            await wait("plugin message", () => pluginReady() && document.querySelector(".plugin-messages").innerText.includes("你好，来自 obobsang-hello"));
-            document.querySelector(".plugin-remove").click();
-            document.querySelector(".plugin-confirm").click();
-            await wait("remove plugin", () => pluginReady() && !document.querySelector(".plugin-card"));
+            const ready = () => el("pluginsDialog")?.getAttribute("aria-busy") === "false";
+            const find = cls => document.querySelector(".plugin-" + cls);
+            const usage = count => find("usage")?.textContent.includes("· " + count + " 项");
+            await wait("plugins",ready);
+            if (!restart) {
+                input("pluginPath",window.testPlugin);
+                el("pluginInstall").click();
+                await wait("disabled plugin", () => ready() && find("load")?.disabled);
+                find("toggle").click();
+                await wait("enable plugin", () => ready() && !find("load").disabled);
+            }
+            if (!usage(restart ? 1 : 0)) throw Error("unexpected plugin storage at startup");
+            find("load").click();
+            await wait("list commands", () => ready() && find("command")?.textContent === "显示问候");
+            async function greet(number) {
+                find('command[data-key="hello"]').click();
+                await wait("plugin greeting " + number, () => ready() && usage(1) &&
+                    find("messages").innerText.includes("你好，来自 obobsang-hello · 第 " + number + " 次问候"));
+            }
+            await greet(restart ? 2 : 1);
+            if (restart) {
+                find('command[data-key="reset"]').click();
+                await wait("remove plugin data", () => ready() && usage(0) &&
+                    find("messages").innerText.includes("问候计数已重置"));
+                await greet(1);
+                find("clear").click();
+                find("cancel").click();
+                if (!usage(1) || !find("confirmation").hidden) throw Error("plugin clear cancellation");
+                await greet(2);
+                find("clear").click();
+                find("confirm").click();
+                await wait("confirm plugin data reset", () => ready() && usage(0) && find("clear").hidden);
+                find("load").click();
+                await wait("reload after plugin reset", () => ready() && find("command"));
+                await greet(1);
+                find("remove").click();
+                find("confirm").click();
+                await wait("remove plugin", () => ready() && !find("card"));
+            }
             el("pluginsClose").click();
+            await wait("close plugins", () => !el("pluginsDialog")?.open && !el("editor").inert);
+        }
+        if (el("editor").hidden) {
+            await pluginSmoke(false);
             el("appearance").click();
             await wait("appearance", () => el("appearanceDialog")?.open);
             input("appearanceMode","dark");
@@ -104,6 +133,7 @@
         } else {
             await wait("restart", () => el("title").value === "测试笔记" && el("body").value === "Rust 保存到磁盘");
             if (document.documentElement.dataset.palette !== "ocean") throw Error("appearance not persisted");
+            await pluginSmoke(true);
             const files = new DataTransfer();
             const docs = [
                 {ID: "test-a", Children: [{Type:"NodeParagraph", ID:"source-p", Children:[
