@@ -25,3 +25,13 @@
 - 在仓库根目录运行 README 中的命令。
 - 有原版指南时运行 `cargo run --locked --no-default-features --example workspace -- ../siyuanVIP/app/guide`。仅对上述版本的固定样本断言 434 篇文档，跳过 .gitignore。
 - 没有经过兼容性测试的格式一律保留源文件。当前快照仅含受支持的文档、资源与配置，不能取代原工作空间备份。
+
+## 原版 API 清单
+
+运行以下命令可生成逐路径 CSV，其中包括模块、原版请求方法和注册行号。只读取原项目的路由源码，在 Rust 内存库创建测试段落并调用本地查询分派函数。不会向任何服务器发送请求。
+
+```sh
+cargo run --locked --no-default-features --example api_inventory -- ../siyuanVIP/kernel/api/router.go > api-inventory.csv
+```
+
+对照版本的 `kernel/api/router.go` 中有 789 条直接注册的 `/api/` 路由，按路径去重后为 785 条。当前有 10 条只读路径在样本上返回成功，另有 775 条未接入。样本只传入一个块的 `id` 和对应的 `ids` 列表，不能证明参数、异常、鉴权或全部返回字段与原版一致。多个请求方法共用同一路径时只测试一次。桌面多数功能直接调用 Rust，接口数量不能用来计算整项重构的完成率。
