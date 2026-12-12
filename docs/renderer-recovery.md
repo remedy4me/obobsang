@@ -28,12 +28,13 @@ dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
   sh "${CARGO_TARGET_DIR:-target}/debug/obobsang-siyuan" "$OUT"
 ```
 
-[回归脚本](../tests/renderer_desktop.py) 每组都创建独立的临时配置。可追加 `--case blank`、`--case quick` 或 `--case conflict` 单独验证。脚本不会复用现有资料。
+[回归脚本](../tests/renderer_desktop.py) 每组都创建独立的临时配置。可追加 `--case blank`、`--case quick`、`--case conflict` 或 `--case split` 单独验证。脚本不会复用现有资料。
 
 | 场景 | 复测要求 |
 |---|---|
 | 空白首篇 | Ctrl+N，新标题输入 hello，正文输入 world。退出再开，标题、正文、原生结构一致，恢复表为空。 |
 | 快速退出 | 打开导入的合成文档，追加 hello 后立即点击关闭。重启后正文和结构均含最后一个字符，原始文件字节未变。 |
 | 修订冲突 | 只增加测试副本的数据库修订号。旧会话的请求被拒绝，关闭被拦截。中断应用后再开，能调出失败的内容，原文未被覆盖。 |
+| 同篇分屏 | 用原版命令在两个 Protyle 中打开同篇合成文档。左侧保存后，从右侧输入并立即切页。核对过期输入未覆盖左侧保存内容，重启后仍能查看并复制右侧的恢复文本。 |
 
-该冲突用例通过外部修改测试副本模拟另一次保存。还需用真实的两个编辑器同时打开同篇文档复测，另验快速切页、磁盘满和输入法。
+`conflict` 通过外部修改测试副本模拟另一次保存；`split` 不修改数据库来制造冲突。编译或无界面测试通过不代表 `split` 已通过。磁盘满和输入法需另测。

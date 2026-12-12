@@ -1,9 +1,11 @@
 """Input and recovery smoke checks in an empty, disposable X11 display.
 
-Use a debug build, dbus-run-session and a private Xvfb or dummy Xorg server.
+Use a debug build, dbus-run-session and a private Xvfb or dummy Xorg server
+without clipboard sharing. The split case copies synthetic recovery text.
 Never point this program at the user's desktop. The only database it edits
 directly is created by the test inside a temporary directory.
 """
+from contextlib import closing
 from pathlib import Path
 import argparse
 import ctypes as C
@@ -43,6 +45,7 @@ class Display:
         children = re.search(r"(?m)^\s*(\d+) (?:child|children)\b", windows())
         check(children and children[1] == "0",
               "The test requires a newly started X server with no other windows")
+        os.environ["GDK_BACKEND"] = "x11"
         self.x = C.CDLL("libX11.so.6")
         self.fake = C.CDLL("libXtst.so.6")
         self.x.XOpenDisplay.restype = C.c_void_p
@@ -82,6 +85,29 @@ class Display:
         for key in reversed(codes):
             self.fake.XTestFakeKeyEvent(self.d, key, 0, 0)
         self.sync()
+
+    def check_recovery_copy(self, expected):
+        # Verify the visible, copyable result, not just the IPC status code.
+        gtk = C.CDLL("libgtk-3.so.0")
+        check(gtk.gtk_init_check(None, None), "GTK unavailable")
+        gtk.gdk_atom_intern.restype = C.c_void_p
+        gtk.gtk_clipboard_get.restype = C.c_void_p
+        gtk.gtk_clipboard_wait_for_text.restype = C.c_void_p
+        atom = C.c_void_p(gtk.gdk_atom_intern(b"CLIPBOARD", 0))
+        clip = C.c_void_p(gtk.gtk_clipboard_get(atom))
+
+        def copied():
+            data = gtk.gtk_clipboard_wait_for_text(clip)
+            if data:
+                try:
+                    return expected.encode() in C.string_at(data)
+                finally:
+                    gtk.g_free(C.c_void_p(data))
+
+        self.click(560, 380)  # center of the startup recovery textarea
+        self.key("Control_L", "a")
+        self.key("Control_L", "c")
+        wait_for(copied, "The recovered edit could not be copied from the dialog")
 
 
 def seed(root):
@@ -131,10 +157,10 @@ class Run:
                 os.killpg(self.p.pid, signal.SIGKILL)
                 self.p.wait(5)
 
-    def until(self, marker):
+    def until(self, marker, offset=0):
         def is_ready():
             check(self.p.poll() is None, "Application exited before " + marker)
-            return marker in self.log.read_text(errors="replace")
+            return marker.encode() in self.log.read_bytes()[offset:]
         wait_for(is_ready, marker)
 
     def shot(self, name):
@@ -163,6 +189,112 @@ class Run:
         finally:
             journal.close()
 
+    def enable_split(self):
+        # Bind the upstream splitLR action (copyTab -> new Editor/Protyle).
+        # Its default shortcut is empty. Only seed this disposable profile.
+        def bindings(node):
+            if isinstance(node, dict):
+                return {name: bindings(value) for name, value in node.items()}
+            return {"default": node, "custom": node}
+
+        schema = Path(__file__).resolve().parents[1] / "src/renderer_config/shortcuts.json"
+        keymap = bindings(json.loads(schema.read_text(encoding="utf-8")))
+        keymap["general"]["splitLR"]["custom"] = "F8"
+        self.profile.mkdir()
+        (self.profile / "renderer-settings-v1.json").write_text(
+            json.dumps({"keymap": {"revision": 1, "value": keymap}}), encoding="utf-8")
+
+    def rows(self, name, sql, *values):
+        with closing(sqlite3.connect(f"file:{self.profile}/{name}.sqlite?mode=ro", uri=True)) as db:
+            return db.execute(sql, values).fetchall()
+
+    def active_documents(self):
+        # A second getDoc can also be a preview. Require two distinct panes
+        # with active native Editor tabs, as persisted by layoutToJSON.
+        def walk(node):
+            if node.get("instance") == "Wnd":
+                for tab in node.get("children", []):
+                    model = tab.get("children", {})
+                    if tab.get("active") and model.get("instance") == "Editor":
+                        yield model.get("rootId")
+            else:
+                for child in node.get("children", []):
+                    yield from walk(child)
+
+        rows = self.rows("renderer-storage", "SELECT value FROM prefs WHERE section='ui' AND key='layout'")
+        return list(walk(json.loads(rows[0][0])["layout"])) if rows else []
+
+    def exercise_split(self, source):
+        d = self.display
+        root = source.stem
+        block = json.loads(source.read_bytes())["Children"][-1]["ID"]
+
+        def snapshot():
+            rows = self.rows("notes", "SELECT n.id,n.revision,n.body,n.structure FROM notes n "
+                             "JOIN source_blocks b ON n.id=b.note WHERE b.block=? AND n.trash=0", root)
+            check(len(rows) == 1, "Missing or duplicated imported document")
+            return rows[0]
+
+        def pending():
+            return self.rows("renderer-recovery", "SELECT note,root,body FROM pending ORDER BY id")
+
+        before = snapshot()
+        offset = self.log.stat().st_size
+        d.key("F8")
+        self.until("API /api/filetree/getDoc 0", offset)
+        wait_for(lambda: self.active_documents() == [root, root], "Two live editors did not open")
+        self.shot("two-editors")
+        d.click(454, 265)
+        d.key("End")
+        for letter in "alpha":
+            d.key(letter)
+        self.until("API /api/transactions 0", offset)
+
+        def committed():
+            state = snapshot()
+            return (state[1] > before[1] and all("Daily notes.alpha" in part for part in state[2:])
+                    and not pending() and state)
+
+        saved = wait_for(committed, "The left editor did not commit its entire edit")
+        d.click(850, 265)
+        d.key("End")
+        offset = self.log.stat().st_size
+        for letter in "bravo":
+            d.key(letter)
+        d.key("Control_L", "n")  # switch immediately, without waiting for the stale save
+        self.until("API /api/filetree/createDocByParent 0", offset)
+        self.until("API /api/filetree/getDoc 0", offset)
+        self.until("API /api/transactions -1", offset)
+
+        def switched():
+            ids = self.active_documents()
+            return len(ids) == 2 and ids[0] == root and ids[1] and ids[1] != root
+
+        wait_for(switched, "The right pane did not switch documents")
+        d.click(1099, 20)
+        time.sleep(1)
+        check(self.p.poll() is None, "The stale edit did not block closing")
+        self.shot("blocked")
+        self.stop()
+
+        def verify():
+            check(snapshot() == saved, "Stale edit replaced the committed version")
+            entries = pending()
+            check(entries and all(note == saved[0] and doc == root for note, doc, _ in entries),
+                  "Stale edit missing or attributed to another document")
+            check(any(op.get("id") == block and op.get("action") == "update" and
+                      "bravo" in str(op.get("data")) for op in json.loads(entries[-1][2])),
+                  "The final stale input was not journaled")
+
+        verify()
+        self.start(restart=True)
+        self.until("API /api/filetree/getDoc 0")
+        self.until("API /api/obobsang/getRecovery 0")
+        time.sleep(1)
+        self.shot("restart")
+        d.check_recovery_copy("bravo")
+        verify()
+
     def exercise(self):
         d = self.display
         empty = self.case == "blank"
@@ -170,6 +302,8 @@ class Run:
         if not empty:
             source = seed(self.root / "source")
             original = source.read_bytes()
+        if self.case == "split":
+            self.enable_split()
         self.start(importing=not empty)
         if empty:
             d.key("Control_L", "n")
@@ -180,6 +314,11 @@ class Run:
             d.click(149, 130)
         self.until("API /api/filetree/getDoc 0")
         time.sleep(1)
+        if self.case == "split":
+            self.exercise_split(source)
+            check(source.read_bytes() == original, "The import source changed")
+            print(self.case, "passed", flush=True)
+            return
         if failure:
             # Simulate a conflicting save in the isolated copy. Do not
             # touch the imported source or use any shared desktop profile.
@@ -230,12 +369,13 @@ def main():
     parser.add_argument("--binary", required=True, type=Path)
     parser.add_argument("--private-display", required=True)
     parser.add_argument("--screenshots", type=Path, help="new, empty output directory")
-    parser.add_argument("--case", choices=["blank", "quick", "conflict", "all"], default="all")
+    cases = ["blank", "quick", "conflict", "split"]
+    parser.add_argument("--case", choices=cases + ["all"], default="all")
     args = parser.parse_args()
     display = Display(args.private_display)
     if args.screenshots:
         args.screenshots.mkdir(mode=0o700)
-    for case in (["blank", "quick", "conflict"] if args.case == "all" else [args.case]):
+    for case in (cases if args.case == "all" else [args.case]):
         with tempfile.TemporaryDirectory() as root:
             app = Run(display, Path(root), args.binary.resolve(), args.screenshots, case)
             try:

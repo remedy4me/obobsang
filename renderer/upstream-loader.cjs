@@ -60,6 +60,18 @@ module.exports = function edit(source) {
     if (file==="protyle/index.ts") {
         source=source.replaceAll('fetchPost("/api/filetree/getDoc", getDocParam,',
             'fetchPost("/api/filetree/getDoc", {...getDocParam, obobsangSession: this.protyle.id},');
+        // A restored tab loads its initial snapshot via getDocByScroll, not getDoc.
+        const restored='if (savedScroll) {\n            getDocByScroll({';
+        if(source.split(restored).length!==2)throw Error("SiYuan initial scroll restore hook changed");
+        source=source.replace(restored,restored+'\n                obobsangBindSession: true,');
+    }
+    if (file==="protyle/scroll/saveScroll.ts") {
+        const options='export const getDocByScroll = (options: {';
+        const request='fetchPost("/api/filetree/getDoc", params,';
+        if(source.split(options).length!==2 || source.split(request).length!==2)
+            throw Error("SiYuan scroll document hook changed");
+        source=source.replace(options,options+'\n    obobsangBindSession?: boolean;')
+            .replace(request,'fetchPost("/api/filetree/getDoc", options.obobsangBindSession ? {...params, obobsangSession: options.protyle.id} : params,');
     }
     if (file==="layout/Model.ts") {
         source=source.replace("new WebSocket(","new window.obobsangSocket(");
