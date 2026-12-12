@@ -5,8 +5,13 @@ pub use block_view::DatabaseView;
 mod cover;
 pub(crate) use cover::CoverCache;
 pub use cover::CoverSettings;
+#[path = "av_group.rs"]
+mod groups;
+pub use groups::{Group, Grouping};
 #[path = "av_choices.rs"]
 mod choices;
+#[path = "av_group_write.rs"]
+mod group_write;
 use crate::{Error, Result, Store, blocks};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -52,6 +57,10 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub grouping: Option<Grouping>,
+    pub group_fields: Vec<TableView>,
+    pub group_error: Option<String>,
+    pub has_filters: bool,
     pub gallery: Option<Gallery>,
     pub galleries: Vec<TableView>,
     pub view: String,
@@ -154,6 +163,25 @@ fn gallery_layout(view: &Value) -> bool {
     view["type"] == "gallery" && view["gallery"].is_object()
 }
 
+// A newly created native view can contain a placeholder filter group
+// with no condition. It does not restrict membership or hide empty groups.
+fn has_filters(view: &Value) -> bool {
+    let layout = &view[text(&view["type"])];
+    [&view["filters"], &layout["filters"]]
+        .into_iter()
+        .any(|rules| {
+            !rules.is_null()
+                && rules.as_array().is_none_or(|list| {
+                    list.iter().any(|f| {
+                        !f.is_object()
+                            || !array(&f["filters"]).is_empty()
+                            || !text(&f["column"]).is_empty()
+                            || !text(&f["operator"]).is_empty()
+                    })
+                })
+        })
+}
+
 fn gallery_settings(view: &Value) -> Gallery {
     let config = &view["gallery"];
     let preset = match config["cardSize"].as_u64() {
@@ -177,11 +205,7 @@ fn gallery_settings(view: &Value) -> Gallery {
             .collect(),
         show_labels: config["displayFieldName"] == true,
         show_empty: config["displayEmptyFields"] == true,
-        has_rules: !view["group"].is_null()
-            || !array(&config["filters"]).is_empty()
-            || array(&view["filters"])
-                .iter()
-                .any(|f| !array(&f["filters"]).is_empty() || !text(&f["column"]).is_empty()),
+        has_rules: !view["group"].is_null() || has_filters(view),
     }
 }
 
@@ -358,13 +382,15 @@ fn can_add_row(doc: &Value) -> bool {
     let views = array(&doc["views"]);
     primary == 1
         && matches!(doc["spec"].as_u64(), Some(1..=17))
+        && doc["subItems"]["enabled"] != true
         && views.iter().any(|v| v["type"] == "table")
         && views.iter().all(|v| {
             let kind = text(&v["type"]);
             matches!(kind, "table" | "gallery")
                 && v[kind].is_object()
-                && v["group"].is_null()
-                && array(&v["groups"]).is_empty()
+                && group_write::check_rule(doc, v).is_ok()
+                && (v["group"].is_null() || !text(&v["id"]).is_empty())
+                && !has_filters(v)
                 && array(&v[kind]["filters"]).is_empty()
                 && array(&v["filters"]).iter().all(|f| {
                     f["column"] == ""
@@ -406,7 +432,12 @@ impl Store {
         let (workspace,revision,bytes):(i64,i64,Vec<u8>)=self.0.query_row(
     "SELECT workspace,revision,coalesce(edited,data) FROM resources WHERE id=? AND ('/'||path) LIKE '%/storage/av/%.json'",
     [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        let doc: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+        // A rewrite of a duplicate-key file would silently discard one of
+        // the group's settings before we could check or preserve it.
+        let raw = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
+        crate::unique_json::check(raw)?;
+        let doc: Value =
+            serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| invalid())?;
         validate_addresses(&doc)?;
         Ok((workspace, revision, doc))
     }
@@ -644,12 +675,43 @@ impl Store {
                 row.cells.truncate(visible);
             }
         }
+        // A multi-select row may be present in several groups. Keep a single
+        // canonical row for editing, even if the grouping is unsupported.
+        let (grouping, group_error) = match selected.map(|v| groups::read(&doc, v, &rows)) {
+            Some(Ok(value)) => (value, None),
+            Some(Err(error)) => (None, Some(error.to_string())),
+            None => (None, None),
+        };
+        let can_add_view = can_add_view(&doc);
+        let group_fields = if can_add_view
+            && group_error.is_none()
+            && doc["subItems"]["enabled"] != true
+            && selected.is_some_and(|v| v["subItemsDisplay"] != "nested")
+        {
+            fields
+                .iter()
+                .map(|field| &field["key"])
+                .filter(|key| {
+                    choices::catalog(key).is_some_and(|o| !o.contains_key(groups::DEFAULT))
+                })
+                .map(|key| TableView {
+                    id: text(&key["id"]).to_owned(),
+                    name: text(&key["name"]).to_owned(),
+                })
+                .collect()
+        } else {
+            vec![]
+        };
         Ok(Table {
+            grouping,
+            group_fields,
+            group_error,
+            has_filters: selected.is_some_and(has_filters),
             gallery: gallery_view.map(gallery_settings),
             galleries,
             view: selected.map(|v| text(&v["id"])).unwrap_or_default().into(),
             views,
-            can_add_view: can_add_view(&doc),
+            can_add_view,
             name: text(&doc["name"]).into(),
             columns,
             rows,
@@ -725,6 +787,7 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
+        let changed: HashSet<_> = edits.iter().map(|edit| edit.column.clone()).collect();
         for edit in edits {
             if edit.text.contains('\0') || edit.text.len() > 1024 * 1024 {
                 return Err(invalid());
@@ -770,6 +833,9 @@ impl Store {
                 }
             }
         }
+        // Update every dependent group in the same in-memory document.
+        // The revision-checked UPDATE persists both cells and membership.
+        group_write::refresh(&self.0, &mut doc, &changed)?;
         self.write_table(id, revision, &doc)
     }
     pub fn add_table_row(&self, id: i64, revision: i64, title: &str) -> Result<String> {
@@ -832,7 +898,11 @@ impl Store {
                 .ok_or_else(invalid)?
                 .push(cell);
         }
+        let mut grouped = HashSet::new();
         for view in doc["views"].as_array_mut().ok_or_else(invalid)? {
+            if let Some(field) = view["group"]["field"].as_str() {
+                grouped.insert(field.to_owned());
+            }
             let (layout, legacy) = if view["type"] == "table" {
                 ("table", "rowIds")
             } else {
@@ -853,6 +923,9 @@ impl Store {
                 view["itemIds"] = Value::Array(ids);
             }
         }
+        // A new detached row has no assigned options. Refresh all group
+        // memberships so even formerly empty default groups can show it.
+        group_write::refresh(&self.0, &mut doc, &grouped)?;
         self.write_table(id, revision, &doc)?;
         Ok(row)
     }

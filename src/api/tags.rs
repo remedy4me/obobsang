@@ -94,6 +94,20 @@ fn compare_labels(a: &[u8], b: &[u8], left: &str, right: &str) -> Ordering {
     natural(a, b).then_with(|| left.cmp(right))
 }
 
+// AV groups compare the option itself, whereas tag paths compare HTML.
+pub(crate) fn natural_values(left: &str, right: &str) -> Ordering {
+    if left.is_ascii()
+        && right.is_ascii()
+        && !left
+            .bytes()
+            .chain(right.bytes())
+            .any(|b| b.is_ascii_control())
+    {
+        return compare_labels(left.as_bytes(), right.as_bytes(), left, right);
+    }
+    compare_labels(&key(left, 6), &key(right, 6), left, right)
+}
+
 // Compare the final (unescaped) segment, not the complete tag path.
 // Keep the escaped bytes as a deterministic tie breaker for equal
 // numeric chunks and for labels differing only by ignored characters.

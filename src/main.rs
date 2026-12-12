@@ -94,6 +94,21 @@ enum Action {
         id: i64,
         view: String,
     },
+    SetTableGroup {
+        id: i64,
+        revision: i64,
+        view: String,
+        // Require an explicit null to remove a grouping.
+        field: Value,
+        hide_empty: bool,
+    },
+    FoldTableGroup {
+        id: i64,
+        revision: i64,
+        view: String,
+        group: String,
+        folded: bool,
+    },
     AddTableView {
         id: i64,
         revision: i64,
@@ -463,6 +478,31 @@ fn run(
             duration_ms,
         } => json!(store.review_card(book, &card, &revision, &rating, duration_ms)?),
         Action::TableView { id, view } => json!(store.table_view(id, &view)?),
+        Action::SetTableGroup {
+            id,
+            revision,
+            view,
+            field,
+            hide_empty,
+        } => {
+            let field = match &field {
+                Value::Null => None,
+                Value::String(name) => Some(name.as_str()),
+                _ => return Err(obobsang::Error::Invalid("分组字段无效").into()),
+            };
+            store.set_table_group(id, revision, &view, field, hide_empty)?;
+            Value::Null
+        }
+        Action::FoldTableGroup {
+            id,
+            revision,
+            view,
+            group,
+            folded,
+        } => {
+            store.fold_table_group(id, revision, &view, &group, folded)?;
+            Value::Null
+        }
         Action::AddTableView { id, revision, name } => {
             json!(store.add_table_view(id, revision, &name)?)
         }
@@ -979,6 +1019,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/tag_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_group_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

@@ -49,12 +49,16 @@ fn edits_are_atomic_versioned_and_separate_from_original() {
 }
 
 fn av_fixture(doc: &serde_json::Value) -> (Store, i64, i64) {
+    av_bytes(&doc.to_string())
+}
+
+fn av_bytes(raw: &str) -> (Store, i64, i64) {
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     fs::create_dir_all(data.join("book/.siyuan")).unwrap();
     fs::write(data.join("book/.siyuan/conf.json"), r#"{"name":"db"}"#).unwrap();
     fs::create_dir_all(data.join("storage/av")).unwrap();
-    fs::write(data.join("storage/av/a.json"), doc.to_string()).unwrap();
+    fs::write(data.join("storage/av/a.json"), raw).unwrap();
     let mut db = Store::open(":memory:").unwrap();
     let book = db.import_workspace(&data).unwrap().books[0];
     let id = db
@@ -65,6 +69,40 @@ fn av_fixture(doc: &serde_json::Value) -> (Store, i64, i64) {
         .unwrap()
         .id;
     (db, book, id)
+}
+
+#[test]
+fn duplicate_group_keys_block_rewrites_without_losing_the_original_file() {
+    let raw = view_fixture().to_string().replacen(
+        r#""id":"overview""#,
+        r#""id":"overview","group":{"field":"title"},"gr\u006fup":null"#,
+        1,
+    );
+    let (db, book, id) = av_bytes(&raw);
+    assert!(db.table(id).is_err());
+    assert!(db.rename_table_view(id, 1, "overview", "new").is_err());
+    assert!(db.set_table_group(id, 1, "overview", None, false).is_err());
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("current");
+    db.export_current(book, &out).unwrap();
+    assert_eq!(
+        fs::read(out.join("storage/av/a.json")).unwrap(),
+        raw.as_bytes()
+    );
+}
+
+#[test]
+fn filter_indicator_distinguishes_placeholders_and_layout_rules() {
+    let mut doc = view_fixture();
+    doc["views"][0]["filters"] =
+        json!([{"column":"","operator":"","value":null,"combination":"and"}]);
+    doc["views"][1]["filters"] =
+        json!([{"combination":"and","filters":[{"column":"title","operator":"Is not empty"}]}]);
+    doc["views"][2]["gallery"]["filters"] = json!([{"column":"title","operator":"Is empty"}]);
+    let (db, _, id) = av_fixture(&doc);
+    assert!(!db.table(id).unwrap().has_filters);
+    assert!(db.table_view(id, "details").unwrap().has_filters);
+    assert!(db.gallery_view(id, "covers").unwrap().has_filters);
 }
 
 #[test]

@@ -20,7 +20,7 @@ pub mod refs;
 mod tags;
 mod tree;
 pub use outline::heading_numbers;
-pub(crate) use tags::natural_labels;
+pub(crate) use tags::{natural_labels, natural_values};
 
 const BOOKS: &str = "/api/notebook/lsNotebooks";
 const EXISTS: &str = "/api/block/checkBlockExist";

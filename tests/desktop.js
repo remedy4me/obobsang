@@ -645,6 +645,7 @@
                 await wait("restored choice", () => choice().textContent === "科幻" && !el("tableSave").disabled);
                 el("tableSave").click();
                 await wait("save restored choices", () => !el("database").open);
+                await window.runGroupSmoke(el,input,wait);
                 const icons = [...el("items").querySelectorAll("button")].find(b => b.textContent === "图标");
                 icons.click();
                 await wait("open icon note", () => el("title").value === "图标" && el("reader").querySelector("article"));

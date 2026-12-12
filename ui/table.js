@@ -1,5 +1,6 @@
 import {choiceEditor} from "./av-choices.js";
 import {galleryCover} from "./av-cover.js";
+import {groupControls, groupRenderer} from "./av-groups.js";
 const $ = id => document.getElementById(id);
 
 // The active view belongs to this window. Reopening a database should not
@@ -31,11 +32,10 @@ export async function openTable(api, file) {
     dialog.showModal();
 }
 
-function galleryCard(row, columns, settings) {
+function galleryCard(row, columns, settings, values) {
     const card = document.createElement("article");
     card.className = "gallery-card";
     card.dataset.row = row.id;
-    const values = row.cells.map(cell => cell.text);
     columns.forEach((column, index) => {
         const primary = column.kind === "block";
         const text = values[index];
@@ -57,10 +57,10 @@ function galleryCard(row, columns, settings) {
         card.append(field);
     });
     if (!card.children.length) card.textContent = "无可见字段";
-    return {element:card, values};
+    return card;
 }
 
-function renderTable(api, file, table) {
+function renderTable(api, file, table, state = {}) {
     const dialog = $("database");
     const chooser = $("tableView");
     const name = $("tableViewName");
@@ -69,19 +69,22 @@ function renderTable(api, file, table) {
     const identity = {id:file.id, revision:table.revision};
     const active = table.view;
     const gallery = table.gallery;
+    const flat = !!table.grouping && !gallery && !!state.flat;
+    const grouped = !!table.grouping && !flat;
     if (!file.mapping) {
         if (active) selections.set(file.id, {view:active, op:gallery ? "gallery_view" : "table_view"});
         else selections.delete(file.id);
     }
     const changes = new Map();
-    let sort = -1;
-    let direction = 1;
+    let sort = table.columns.findIndex(c => c.id === state.sortKey);
+    let direction = state.direction ?? 1;
     const collator = new Intl.Collator("zh-CN", {numeric: true});
     const cards = $("galleryCards");
     const sortField = $("gallerySort");
     const directionButton = $("galleryDirection");
     cards.hidden = $("galleryNotice").hidden = $("galleryTools").hidden = !gallery;
-    $("tableScroll").hidden = $("tableFooter").hidden = !!gallery;
+    $("tableScroll").hidden = !!gallery;
+    $("tableFooter").hidden = !!gallery || grouped;
     cards.replaceChildren();
     $("tableRows").replaceChildren();
     $("tableHeads").replaceChildren();
@@ -89,13 +92,12 @@ function renderTable(api, file, table) {
     if (gallery) {
         cards.style.setProperty("--card-width", gallery.width + "px");
         cards.classList.toggle("compact", gallery.compact);
-        $("galleryNotice").textContent = gallery.has_rules
-            ? "画廊只读，暂未应用原视图分组和筛选规则。"
-            : "画廊只读，临时排序和筛选仅在当前窗口生效。";
+        $("galleryNotice").textContent = "画廊只读，临时排序和筛选仅在当前窗口生效。";
         sortField.replaceChildren(new Option("视图原序", "-1"), ...table.columns.map((c, index) =>
             new Option(c.name || c.kind, String(index))));
-        directionButton.disabled = true;
-        directionButton.textContent = "升序";
+        sortField.value = String(sort);
+        directionButton.disabled = sort < 0;
+        directionButton.textContent = direction === 1 ? "升序" : "降序";
         sortField.onchange = () => {
             sort = Number(sortField.value);
             directionButton.disabled = sort < 0;
@@ -107,19 +109,19 @@ function renderTable(api, file, table) {
             draw();
         };
     }
-    const nodes = table.rows.map(row => {
+    const nodes = table.rows.map(row => ({row, values:row.cells.map(cell => cell.text)}));
+    function buildRow({row, values}) {
         if (gallery) {
-            const card = galleryCard(row, table.columns, gallery);
+            const card = galleryCard(row, table.columns, gallery, values);
             const cover = galleryCover(api, file, table, row);
-            if (cover) card.element.prepend(cover);
+            if (cover) card.prepend(cover);
             return card;
         }
         const tr = document.createElement("tr");
         tr.dataset.row = row.id;
-        const values = row.cells.map(cell => cell.text);
         row.cells.forEach((cell, index) => {
             const td = tr.insertCell();
-            if (!cell.editable) {
+            if (grouped || !cell.editable) {
                 td.textContent = cell.text;
                 return;
             }
@@ -149,25 +151,41 @@ function renderTable(api, file, table) {
             };
             td.append(input);
         });
-        return {element:tr, values};
-    });
+        return tr;
+    }
+    if (!grouped) for (const node of nodes) node.element = buildRow(node);
+    const drawGroups = grouped && groupRenderer(table, nodes, buildRow, (group, folded) =>
+        updateGroup("fold_table_group", {group, folded}), draw);
     function draw() {
         const term = $("tableFilter").value.toLocaleLowerCase();
-        const visible = nodes.filter(row => !term || row.values.some(v => v.toLocaleLowerCase().includes(term)));
+        const matches = row => !term || row.values.some(v => v.toLocaleLowerCase().includes(term));
+        let compare;
         if (sort !== -1) {
             const numeric = ["number", "rollup"].includes(table.columns[sort].kind);
-            visible.sort((a,b) => {
+            compare = (a,b) => {
                 const left = a.values[sort], right = b.values[sort];
                 if (!left || !right) return Number(!left) - Number(!right);
                 if (numeric && Number.isFinite(+left) && Number.isFinite(+right)) return direction * (+left - +right);
                 return direction * collator.compare(left, right);
-            });
+            };
         }
-        (gallery ? cards : $("tableRows")).replaceChildren(...visible.map(row => row.element));
-        $("tableCount").textContent = visible.length + " / " + nodes.length + (gallery ? " 张卡片" : " 行");
+        const host = gallery ? cards : $("tableRows");
+        let count;
+        if (drawGroups) {
+            const result = drawGroups(term, matches, compare);
+            host.replaceChildren(result.elements);
+            count = result.count;
+        } else {
+            const visible = nodes.filter(matches);
+            if (compare) visible.sort(compare);
+            host.replaceChildren(...visible.map(row => row.element));
+            count = visible.length;
+        }
+        $("tableCount").textContent = count + " / " + nodes.length + (gallery ? " 张卡片" : " 行");
     }
     if (!gallery) $("tableHeads").replaceChildren(...table.columns.map((col, index) => {
         const th = document.createElement("th");
+        if (index === sort) th.setAttribute("aria-sort", direction > 0 ? "ascending" : "descending");
         const button = document.createElement("button");
         button.textContent = col.name || col.kind;
         button.title = col.kind;
@@ -183,11 +201,11 @@ function renderTable(api, file, table) {
     }));
     $("tableName").textContent = table.name || "未命名数据库";
     $("tableFilter").placeholder = gallery ? "筛选当前画廊" : "筛选当前表格";
-    $("tableFilter").value = "";
+    $("tableFilter").value = state.filter ?? "";
     $("tableFilter").oninput = draw;
     error.textContent = "";
     name.value = title.value = "";
-    $("tableAddForm").hidden = !table.can_add_row;
+    $("tableAddForm").hidden = grouped || !table.can_add_row;
     $("tableViewTools").hidden = !table.views.length && !table.galleries.length && !table.can_add_view;
     name.parentElement.hidden = $("tableRenameView").hidden = $("tableAddView").hidden = !!gallery;
     $("tableRenameView").disabled = !active || !!gallery;
@@ -228,15 +246,43 @@ function renderTable(api, file, table) {
             dialog.inert = false;
         }
     }
-    async function reload(view) {
+    async function reload(view, state) {
         const operation = table.galleries.some(v => v.id === view) ? "gallery_view" : "table_view";
         const current = view ? await api(operation, {id:file.id, view})
                              : await api("table", {id:file.id});
-        renderTable(api, file, current);
+        renderTable(api, file, current, state);
     }
     function hasDraft() {
         return changes.size || name.value.trim() || title.value.trim();
     }
+    function viewState(flat = false) {
+        return {filter:$("tableFilter").value, sortKey:table.columns[sort]?.id, direction, flat};
+    }
+    function updateGroup(operation, args) {
+        if (dialog.inert) return;
+        if (hasDraft()) {
+            error.textContent = "请先保存单元格修改，并完成或清空视图名称和新行标题。";
+            return;
+        }
+        if (!operation) {
+            renderTable(api, file, table, viewState(!flat));
+            return;
+        }
+        run(async () => {
+            const scroller = gallery ? cards : $("tableScroll");
+            const top = scroller.scrollTop;
+            await api(operation, {...identity,view:active,...args});
+            try {
+                await reload(active, viewState());
+                scroller.scrollTop = top;
+            } catch (reason) {
+                error.textContent = "分组设置已保存，请重新打开视图。" + String(reason);
+            }
+        });
+    }
+    groupControls(table, flat,
+        (field, hide_empty) => updateGroup("set_table_group", {field,hide_empty}),
+        () => updateGroup());
     chooser.onchange = () => {
         const next = chooser.value;
         // Keep the displayed selection consistent if a read fails or is blocked.
@@ -269,7 +315,7 @@ function renderTable(api, file, table) {
                 await api("rename_table_view", {...identity, view, name:label});
             }
             name.value = "";
-            await reload(view);
+            await reload(view, !create && flat ? viewState(true) : undefined);
             title.value = rowDraft;
         });
     }
@@ -286,7 +332,7 @@ function renderTable(api, file, table) {
             const viewDraft = name.value;
             const row = await api("add_table_row", {...identity, title:title.value});
             title.value = "";
-            await reload(active);
+            await reload(active, {flat});
             name.value = viewDraft;
             const inserted = [...$("tableRows").rows].find(tr => tr.dataset.row === row);
             inserted?.scrollIntoView({block:"nearest"});
@@ -297,9 +343,9 @@ function renderTable(api, file, table) {
         await api("save_table", {...identity, edits:[...changes.values()]});
         changes.clear();
         $("tableSave").disabled = true;
-        if (hasDraft()) {
+        if (flat || hasDraft()) {
             const rowDraft = title.value, viewDraft = name.value;
-            await reload(active);
+            await reload(active, flat ? viewState(hasDraft()) : undefined);
             title.value = rowDraft;
             name.value = viewDraft;
         } else {

@@ -1,0 +1,16 @@
+#database .row:has(>#tableGroupTools:not([hidden])){flex-wrap:wrap}
+#tableGroupTools{display:flex;align-items:center;gap:5px;flex-wrap:wrap;min-width:0}
+#tableGroupField{flex:none;max-width:155px;background:var(--side);text-overflow:ellipsis}
+#tableGroupTools label{display:flex;align-items:center;gap:5px;padding:5px;cursor:pointer}
+#database #tableGroupHideEmpty{width:auto;margin:0;accent-color:var(--accent)}
+#tableGroupApply,#tableGroupFlat{background:var(--active);font-weight:600}
+#tableGroupTools button:enabled:hover{box-shadow:inset 0 0 0 1px var(--line)}
+#tableGroupNotice{white-space:normal;line-height:1.5;overflow-wrap:anywhere}
+#galleryCards .av-group{grid-column:1/-1}
+#database .av-group{background:var(--side)}
+#database .av-group th{padding:0}
+#database .av-group-fold{display:flex;align-items:center;text-align:left;gap:8px;font-weight:600;width:100%;padding:9px 12px;overflow-wrap:anywhere}
+.av-group-fold::before{content:"▾";color:var(--muted);width:1em;text-align:center}
+.av-group-fold[aria-expanded=false]::before{content:"▸"}
+.av-group-fold span:last-child{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+#database tr[data-group] td{white-space:pre-wrap}
