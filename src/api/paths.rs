@@ -23,7 +23,7 @@ pub(super) fn unavailable() -> Error {
 pub(super) struct Book {
     pub(super) row: i64,
     pub(super) id: String,
-    name: String,
+    pub(super) name: String,
 }
 
 pub(super) fn notebook(db: &Connection, id: &str) -> Result<Book> {
@@ -67,6 +67,21 @@ pub(super) struct Meta {
     spec: String,
     icon: String,
     rich: Value,
+}
+impl Meta {
+    pub(super) fn file_title(&self) -> Result<Value> {
+        let revision = if self.rich.is_null() {
+            super::docs::revision(&self.title)?
+        } else {
+            super::docs::rich_revision(&self.rich)?
+        };
+        let mut file = json!({"name":self.title.text,"titleFormat":self.title.format,"titleRevision":revision,
+            "icon":super::docs::icon(&self.icon)});
+        if self.title.empty {
+            file["titleEmpty"] = json!(true);
+        }
+        Ok(file)
+    }
 }
 pub(super) type Chain = Vec<Rc<Meta>>;
 #[derive(Default)]
@@ -171,7 +186,7 @@ pub(super) fn find(db: &Connection, id: &str, book: Option<i64>) -> Result<Optio
     Ok(Some(found))
 }
 
-fn human(chain: &Chain) -> String {
+pub(super) fn human(chain: &Chain) -> String {
     let mut path = String::new();
     for meta in chain {
         path.push('/');
@@ -180,7 +195,7 @@ fn human(chain: &Chain) -> String {
     path
 }
 
-fn physical(chain: &Chain) -> String {
+pub(super) fn physical(chain: &Chain) -> String {
     let mut path = String::new();
     for meta in chain {
         path.push('/');

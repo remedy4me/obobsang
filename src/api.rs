@@ -12,11 +12,15 @@ mod counts;
 mod daily;
 mod docs;
 mod labels;
+mod listing;
+mod navigation;
 mod notebook;
 mod order;
 mod outline;
 mod paths;
+mod recent;
 pub mod refs;
+mod search_docs;
 mod tags;
 mod tree;
 pub use outline::heading_numbers;
@@ -86,21 +90,71 @@ fn required<'a>(body: &'a Value, key: &str) -> Result<&'a Value> {
     }
 }
 
-fn bad_type(field: &str, v: &Value, expected: &str) -> Error {
+fn type_error(v: &Value, expected: &str) -> String {
     let actual = match v {
         Value::Bool(_) => "bool",
+        Value::Number(n) if expected == "int" => &format!("number {n}"),
         Value::Number(_) => "number",
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
         Value::Null => "null",
     };
+    format!("json: cannot unmarshal {actual} into Go value of type {expected}")
+}
+
+fn bad_type(field: &str, v: &Value, expected: &str) -> Error {
     Error::Api {
         code: -1,
         msg: format!(
-            "Field [{field}] has an invalid type: json: cannot unmarshal {actual} into Go value of type {expected}"
+            "Field [{field}] has an invalid type: {}",
+            type_error(v, expected)
         ),
         data: Value::Null,
+    }
+}
+
+fn string_array<'a>(body: &'a Value, key: &str, mandatory: bool) -> Result<Vec<&'a str>> {
+    let input = if mandatory {
+        required(body, key)?
+    } else {
+        &body[key]
+    };
+    if input.is_null() {
+        return Ok(Vec::new());
+    }
+    let values = input
+        .as_array()
+        .ok_or_else(|| bad_type(key, input, "[]json.RawMessage"))?;
+    if values.len() > 500 {
+        return Err(Error::Invalid("请求的条目数量过多"));
+    }
+    values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            v.as_str().ok_or_else(|| {
+                let prefix = format!("Field [{key}] has an invalid type: ");
+                let detail = if v.is_null() {
+                    "value must not be null".into()
+                } else {
+                    type_error(v, "string")
+                };
+                Error::Api {
+                    code: -1,
+                    msg: format!("{prefix}element [{i}]: {detail}"),
+                    data: Value::Null,
+                }
+            })
+        })
+        .collect()
+}
+
+fn optional_bool(body: &Value, field: &str) -> Result<bool> {
+    match &body[field] {
+        Value::Null => Ok(false),
+        Value::Bool(v) => Ok(*v),
+        v => Err(bad_type(field, v, "bool")),
     }
 }
 
@@ -165,6 +219,11 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
         }
         "/api/filetree/resolveDocPath" => return address::resolve(db, body),
         "/api/filetree/getDailyNoteInfo" => return daily::info(db, body),
+        "/api/filetree/getPinnedDocs" => return listing::pinned(db),
+        "/api/filetree/searchDocs" => return search_docs::query(db, body),
+        "/api/filetree/listDocsByPath"
+        | "/api/filetree/listDocTreeRange"
+        | "/api/filetree/locateDocTreeItem" => return listing::query(db, path, body),
         "/api/filetree/listDocTree" => return tree::list(db, body),
         "/api/bookmark/getBookmark" => return bookmarks::get(db, body),
         "/api/attr/getBookmarkLabels" => return bookmarks::labels(db, body),
@@ -172,6 +231,7 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
             return outline::query(db, path, body);
         }
         "/api/tag/getTag" => return tags::get(db, body),
+        "/api/block/getRecentUpdatedBlocks" => return recent::query(db),
         "/api/block/getRefIDs" => return refs::ids(db, body),
         "/api/block/getRefText" => return refs::text(db, body),
         "/api/block/getBlockDefIDsByRefText" => return labels::query(db, body),
@@ -179,6 +239,10 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
         | "/api/filetree/getHPathsByPaths"
         | "/api/filetree/getIDsByHPath"
         | "/api/filetree/getDocPaths" => return paths::query(db, path, body),
+        "/api/block/getBlockTreeInfos"
+        | "/api/block/getBlockRelevantIDs"
+        | "/api/block/getBlockBreadcrumb"
+        | "/api/block/getBlockBreadcrumbChildren" => return navigation::query(db, path, body),
         "/api/block/getBlockIndex"
         | "/api/block/getBlocksIndexes"
         | "/api/block/getDocBlocksOrders"

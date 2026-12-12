@@ -331,7 +331,7 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 42 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 52 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
@@ -341,10 +341,12 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 | `/api/outline/` | `getDocOutline`、`getDocHeadingNumbers` |
 | `/api/tag/` | `getTag` |
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
+| `/api/filetree/` | `listDocsByPath`、`listDocTreeRange`、`locateDocTreeItem`、`searchDocs`、`getPinnedDocs` |
 | `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo` |
 | `/api/block/` | `checkBlockExist`、`checkBlocksExist`、`getBlockInfo`、`getBlockKramdown`、`getBlockKramdowns` |
 | `/api/block/` | `getDocInfo`、`getDocsInfo`、`getDocTitle`、`getBlockIndex`、`getBlocksIndexes`、`getDocBlocksOrders`、`getBlockSiblingID` |
 | `/api/block/` | `getHeadingChildrenIDs`、`getChildBlocks`、`getTailChildBlocks`、`getUnfoldedParentID`、`checkBlockFold` |
+| `/api/block/` | `getBlockTreeInfos`、`getBlockRelevantIDs`、`getBlockBreadcrumb`、`getBlockBreadcrumbChildren`、`getRecentUpdatedBlocks` |
 | `/api/block/` | `getRefIDs`、`getRefText`、`getBlockDefIDsByRefText`、`getContentWordCount`、`getBlocksWordCount`、`getTreeStat` |
 
 查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。支持未加密的普通笔记本，不能模拟发布权限、加密租约或笔记本本身作为文档。查询仅访问已保存的本地副本。
@@ -357,6 +359,8 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 - `getDocOutline` 和 `getDocHeadingNumbers` 传文档或正文块的 `id`。前者用 `preview: true` 可在大纲开头插入文档标题。文档属性 `custom-sy-heading-number` 为字符串 `true` 时，阅读器和大纲下拉框也会显示十进制层级编号。编号按当前版本计算，正文和复制内容保持原样。独立的大纲折叠状态、个人编号预设和导出偏好尚未导入。
 - `getBookmark` 和 `getBookmarkLabels` 均可传 `{}`。支持已索引的文档、段落、标题、分隔线和部分简单列表、引用块。复杂容器、图片和数据库书签的完整内容暂不支持，遇到这些类型可单独读取标签列表。
 - `getBlockDefIDsByRefText` 传 `anchor`，按已保存的锚文本、名称、别名和文档标题精确匹配。默认忽略 ASCII 大小写，空值不返回匹配。名称和别名没有专用索引，大库查询可能耗时。多重归属、复杂容器和跨层标题的引用合并可能与原版有差异。
+- `listDocTreeRange` 和 `locateDocTreeItem` 使用只读角色的目录版本。续页时请使用相同库上一次响应中的版本。置顶文档读取完整工作空间导入时保存的 `storage/pinned-docs.json`。旧副本没有此文件时不会读取原目录。
+- `getRecentUpdatedBlocks` 返回至多 16 个最近更新段落，扫描范围限结构化文档，累计 256 MiB。搜索和面包屑仍有部分原版偏好及数据库块未覆盖。
 - `getTag` 查询全部活动笔记的标签树。支持传入 `sort` 选择名称、自然顺序、出现次数或创建时间排序，`ignoreMaxListHint` 设为 true 可取消默认 512 项的提示限制。默认保留越界时的整个顶层分支。父级次数只计直接标记。使用 `sort: 6` 读取自定义顺序。已排序项排在前面，未排序项按自然顺序补齐。若多个工作空间均有标签，则按自然顺序合并显示。接口不保存调用方的排序偏好。
 - `getContentWordCount` 传 `content`，接受文本或 BlockDOM。只读统计不执行嵌入查询。`getTreeStat` 只返回正文统计，即使传入 `includeEmbed: true`。复杂 HTML、图片文字识别内容和部分货币格式尚未完全对齐。
 

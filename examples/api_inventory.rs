@@ -52,10 +52,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "ID":"20261212000000-test004","Type":"NodeDocument","Spec":"2",
         "Properties":{"title":"子项","bookmark":"书签"},"Children":[]
     });
-    let ids = store.import(1, vec![doc.to_string(), child.to_string()])?;
-    store.move_note(ids[1], 1, Some(ids[0]), 1)?;
-    let book =
-        store.api("/api/notebook/lsNotebooks", &json!({}))["data"]["notebooks"][0]["id"].clone();
+    // Use real native notebook and document IDs even for the directory
+    // endpoints. The built-in "local-1" is not a SiYuan notebook ID.
+    let data = tempfile::tempdir()?;
+    let book = "20261212000000-test000";
+    let dir = data.path().join(book);
+    fs::create_dir_all(dir.join(".siyuan"))?;
+    fs::create_dir_all(dir.join(root))?;
+    fs::write(dir.join(".siyuan/conf.json"), r#"{"name":"样本笔记本"}"#)?;
+    fs::write(dir.join(format!("{root}.sy")), doc.to_string())?;
+    fs::write(
+        dir.join(root).join("20261212000000-test004.sy"),
+        child.to_string(),
+    )?;
+    store.import_workspace(data.path())?;
     let doc_path = format!("/{root}.sy");
     let mut output = std::io::stdout().lock();
     writeln!(
@@ -89,6 +99,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let body = match *path {
             "/api/notebook/lsNotebooks"
+            | "/api/block/getRecentUpdatedBlocks"
+            | "/api/filetree/getPinnedDocs"
             | "/api/tag/getTag"
             | "/api/bookmark/getBookmark"
             | "/api/attr/getBookmarkLabels" => json!({}),
@@ -99,7 +111,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/filetree/resolveDocPath" => {
                 json!({"notebook":book,"start":{"kind":"root"},"segments":["样本","子项"]})
             }
-            "/api/filetree/listDocTree" => json!({"notebook":book,"path":doc_path}),
+            "/api/filetree/searchDocs" => json!({"k":"样本"}),
+            "/api/filetree/listDocTreeRange" => json!({"notebook":book,"parentID":"","offset":0}),
+            "/api/filetree/locateDocTreeItem" => json!({"notebook":book,"id":root}),
+            "/api/filetree/listDocsByPath" | "/api/filetree/listDocTree" => {
+                json!({"notebook":book,"path":doc_path})
+            }
             "/api/outline/getDocHeadingNumbers" | "/api/outline/getDocOutline" => {
                 json!({"id":root})
             }
@@ -113,7 +130,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             | "/api/block/getChildBlocks"
             | "/api/block/getTailChildBlocks"
             | "/api/block/getTreeStat" => json!({"id":root}),
-            "/api/block/getHeadingChildrenIDs" => json!({"id":heading}),
+            "/api/block/getBlockTreeInfos" => json!({"ids":[root,heading,block]}),
+            "/api/block/getBlockRelevantIDs" | "/api/block/getBlockBreadcrumb" => {
+                json!({"id":block})
+            }
+            "/api/block/getBlockBreadcrumbChildren" | "/api/block/getHeadingChildrenIDs" => {
+                json!({"id":heading})
+            }
             "/api/block/getDocsInfo" => json!({"ids":[root],"refCount":true,"av":false}),
             "/api/block/getBlockDefIDsByRefText" => json!({"anchor":"样本"}),
             "/api/block/getContentWordCount" => json!({"content":"测试段落"}),

@@ -98,10 +98,25 @@ pub(crate) fn tag_sort_file(data: &Path) -> Result<Option<PathBuf>> {
     if !directory(&data.join(".siyuan"))? {
         return Ok(None);
     }
-    let path = data.join(crate::tags::order::PATH);
+    metadata_file(
+        data.join(crate::tags::order::PATH),
+        "标签排序不是普通文件或超过 16 MiB",
+    )
+}
+
+pub(crate) const PINS: &str = "storage/pinned-docs.json";
+
+pub(crate) fn pinned_file(data: &Path) -> Result<Option<PathBuf>> {
+    if !directory(&data.join("storage"))? {
+        return Ok(None);
+    }
+    metadata_file(data.join(PINS), "置顶文档配置不是普通文件或超过 16 MiB")
+}
+
+fn metadata_file(path: PathBuf, error: &'static str) -> Result<Option<PathBuf>> {
     match fs::symlink_metadata(&path) {
         Ok(m) if m.is_file() && m.len() <= 16 * 1024 * 1024 => Ok(Some(path)),
-        Ok(_) => Err(Error::Invalid("标签排序不是普通文件或超过 16 MiB")),
+        Ok(_) => Err(Error::Invalid(error)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
     }
@@ -316,6 +331,9 @@ impl Store {
             }
             loader.extras(&root)?;
             if let Some(path) = tag_sort_file(&root)? {
+                loader.resource(&path)?;
+            }
+            if let Some(path) = pinned_file(&root)? {
                 loader.resource(&path)?;
             }
             let riff = root.join("storage/riff");

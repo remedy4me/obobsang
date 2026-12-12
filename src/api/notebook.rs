@@ -86,7 +86,7 @@ pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> 
 }
 
 // SI units, rounded upward to two decimal places (humanize.BytesCustomCeil).
-fn human_size(size: u64) -> String {
+pub(super) fn human_size(size: u64) -> String {
     let mut scale = 1_u64;
     for unit in ["B", "kB", "MB", "GB", "TB", "PB", "EB"] {
         if size / scale < 1000 {
@@ -100,7 +100,7 @@ fn human_size(size: u64) -> String {
 
 // The local API has no kernel language setting. Use the kernel's English
 // relative-time labels alongside the exact local date and Unix timestamp.
-fn human_time(text: String, stamp: i64, now: i64) -> String {
+pub(super) fn human_time(text: String, stamp: i64, now: i64) -> String {
     let elapsed = stamp.abs_diff(now);
     if elapsed == 0 {
         return format!("{text}, now");

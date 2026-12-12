@@ -24,7 +24,7 @@ fn field<'a>(node: &'a Value, key: &str) -> &'a str {
     node[key].as_str().unwrap_or_default()
 }
 
-fn ial(raw: &str) -> String {
+pub(super) fn ial(raw: &str) -> String {
     encode_mark(&decode(raw))
         .replace('{', "&#123;")
         .replace('}', "&#125;")
@@ -32,18 +32,16 @@ fn ial(raw: &str) -> String {
 
 // An outline heading owns following siblings down to the next heading
 // of the same or a higher rank. Each nested container has a fresh stack.
-fn walk<'a>(
+pub(super) fn walk<'a>(
     node: &'a Value,
     parent: &'a str,
-    visit: &mut impl FnMut(&'a Value, &'a str, &'a str) -> Result<()>,
+    visit: &mut impl FnMut(&'a Value, &'a str) -> Result<()>,
 ) -> Result<()> {
     if !is_block(node) || node["Type"] == "NodeKramdownBlockIAL" {
         return Ok(());
     }
-    if valid(id(node))
-        && let Some(label) = node["Properties"]["bookmark"].as_str()
-    {
-        visit(node, parent, label)?;
+    if valid(id(node)) {
+        visit(node, parent)?;
     }
     if node["Type"] == "NodeCustomBlock" {
         return Ok(());
@@ -104,7 +102,10 @@ fn scan(
         }
         let mut hits = Vec::new();
         let mut seen = BTreeSet::new();
-        walk(&doc.root, "", &mut |node, parent, label| {
+        walk(&doc.root, "", &mut |node, parent| {
+            let Some(label) = node["Properties"]["bookmark"].as_str() else {
+                return Ok(());
+            };
             let mut owners = indexed.query([id(node)])?;
             let Some(owner) = owners.next()? else {
                 return Ok(());
@@ -407,7 +408,7 @@ impl Render {
     }
 }
 
-fn normalize(s: &str) -> String {
+pub(super) fn normalize(s: &str) -> String {
     s.replace('\u{200b}', "").replace("\u{200d}#", "#")
 }
 

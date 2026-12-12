@@ -30,7 +30,7 @@ fn collect_dates(node: &Value, dates: &mut Dates) {
     }
 }
 
-fn key(escaped: &str, mode: i64) -> Vec<u8> {
+pub(super) fn key(escaped: &str, mode: i64) -> Vec<u8> {
     // SiYuan ignores emoji, invisible characters and private-use characters.
     if matches!(mode, 7 | 8) {
         return Vec::new();
@@ -67,7 +67,7 @@ fn decimal(chunk: &[u8]) -> &[u8] {
     &chunk[first..]
 }
 
-fn natural(left: &[u8], right: &[u8]) -> Ordering {
+pub(super) fn natural(left: &[u8], right: &[u8]) -> Ordering {
     let mut right = chunks(right);
     for a in chunks(left) {
         let Some(b) = right.next() else {

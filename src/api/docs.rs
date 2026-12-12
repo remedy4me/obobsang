@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // Go encoding/json escapes HTML characters and JavaScript line separators.
 // Callers use structs (not maps) for fields with a contractual order.
-fn go_json(value: &impl Serialize) -> Result<String> {
+pub(super) fn go_json(value: &impl Serialize) -> Result<String> {
     Ok(serde_json::to_string(value)
         .map_err(|_| Error::Invalid("无法编码文档版本"))?
         .replace('&', r"\u0026")
@@ -261,7 +261,7 @@ fn views(db: &Connection, note: i64, names: &str) -> Result<Value> {
     })
 }
 
-fn icon(raw: &str) -> &str {
+pub(super) fn icon(raw: &str) -> &str {
     let icon = raw.trim();
     if icon.contains(['<', '>', '&', '"', '\''])
         || icon.chars().any(char::is_control)

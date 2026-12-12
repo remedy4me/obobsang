@@ -6,7 +6,9 @@ inspect the native responses as JSON lines without invoking Cargo or the CLI.
 With --features server on the build command, add --http to test the same
 binary over authenticated loopback. CLI and HTTP responses must agree in full.
 SiYuan and Rust can create different default notebooks. Only the explicitly
-seeded notebook is compared between engines for notebook/lsNotebooks.
+seeded notebook is compared for notebook/lsNotebooks and empty searchDocs.
+Check stable directory revisions in each engine and derive the public reader
+digest from the native listing (admin revisions include private paths).
 
 The loopback kernel has administrator privileges. For the reader-only
 includeEmbed=true contract, see tests/api_counts.rs and the upstream Go test
@@ -18,6 +20,7 @@ mtimes so the two backends compare the same file metadata.
 
 import argparse
 from contextlib import closing, contextmanager, nullcontext
+import hashlib
 import http.client
 import json
 import os
@@ -51,6 +54,11 @@ CHILD = "20261027110200-doc0002"
 CP = "20261027110201-para006"
 GRAND = "20261027110300-doc0003"
 GP = "20261027110301-para007"
+SIBLING = "20261027110400-doc0004"
+HIDDEN = "20261027110500-doc0005"
+LIST = "20261027110502-list001"
+ITEM = "20261027110503-item001"
+LEAF = "20261027110504-para010"
 MISSING = "20261027110300-missing"
 PATH, CHILD_PATH = f"/{DOC}.sy", f"/{DOC}/{CHILD}.sy"
 GRAND_PATH = f"/{DOC}/{CHILD}/{GRAND}.sy"
@@ -77,6 +85,7 @@ def resolve_path(*segments, parent=None):
 
 CASES = [
     ("notebook/lsNotebooks", {}),
+    ("filetree/getPinnedDocs", {}),
     ("notebook/getNotebookInfo", {"notebook": BOX}),
     ("notebook/getNotebookConf", {"notebook": BOX}),
     ("outline/getDocOutline", {}),
@@ -97,6 +106,22 @@ CASES = [
     resolve_path("父文档/子文档"),
     resolve_path("子文档", parent=DOC),
     resolve_path(parent=CHILD),
+    *[("filetree/searchDocs", {"k": q}) for q in
+      ("", DOC, P2, "接口测试", "子文档", " 父文档  周报 ", "别名", "SeCrEt", "来源段落", "隐藏")],
+    ("filetree/searchDocs", {"k": DOC, "excludeIDs": [DOC]}),
+    ("filetree/searchDocs", {"k": "父文档", "excludeIDs": [CHILD]}),
+    *[("filetree/listDocsByPath", {"notebook": BOX, "path": p})
+      for p in ("/", PATH, CHILD_PATH, GRAND_PATH, PATH.removesuffix(".sy"))],
+    *[("filetree/listDocsByPath", {"notebook": BOX, "path": "/", "sort": i,
+        "maxListCount": 1, "ignoreMaxListHint": True, "showHidden": True}) for i in range(15)],
+    *[("filetree/listDocTreeRange", {"notebook": BOX, "parentID": i, "offset": 0})
+      for i in ("", DOC, CHILD, GRAND, SIBLING)],
+    ("filetree/listDocTreeRange", {"notebook": BOX, "parentID": "", "offset": 1, "limit": 1}),
+    ("filetree/listDocTreeRange", {"notebook": BOX, "parentID": DOC, "offset": 42}),
+    ("filetree/listDocTreeRange", {"notebook": BOX, "parentID": "", "offset": 0,
+                                  "revision": "obsolete"}),
+    *[("filetree/locateDocTreeItem", {"notebook": BOX, "id": i})
+      for i in (DOC, CHILD, GRAND, SIBLING)],
     ("filetree/listDocTree", {"notebook": BOX, "path": PATH}),
     ("filetree/listDocTree", {"notebook": BOX, "path": PATH.removesuffix(".sy")}),
     ("filetree/listDocTree", {"notebook": BOX, "path": CHILD_PATH}),
@@ -108,6 +133,20 @@ CASES = [
     ("filetree/getIDsByHPath", {"notebook": BOX, "path": CHILD_HPATH}),
     ("filetree/getDocPaths", {"notebook": BOX, "ids": [CHILD, DOC]}),
     ("filetree/getDocPaths", {"notebook": BOX, "ids": [DOC, CHILD, MISSING], "includeIcons": True}),
+    ("block/getBlockTreeInfos", {"ids": [DOC, P1, H1, H2, H3, P5, CP, DOC, "?"]}),
+    ("block/getRecentUpdatedBlocks", {}),
+    ("block/getBlockTreeInfos", {"ids": []}),
+    ("block/getBlockTreeInfos", {"ids": [LIST, ITEM, LEAF]}),
+    *by_id("block/getBlockBreadcrumb", LIST, ITEM, LEAF),
+    *by_id("block/getBlockRelevantIDs", LIST, ITEM, LEAF),
+    *by_id("block/getBlockBreadcrumbChildren", HIDDEN, LIST, ITEM),
+    *by_id("block/getBlockRelevantIDs", DOC, H2, P1, P5, CP),
+    *by_id("block/getBlockBreadcrumb", DOC, P1, P3, P4, H2, CP, GP, "?"),
+    ("block/getBlockBreadcrumb", {"id": P4, "excludeTypes": ["NodeText"]}),
+    *by_id("block/getBlockBreadcrumbChildren", DOC, P1, H1, H2, H3, CHILD),
+    ("block/getBlockBreadcrumbChildren", {"id": DOC, "limit": 1, "offset": 1}),
+    ("block/getBlockBreadcrumbChildren", {"id": CHILD, "excludeTypes": ["NodeTextMark"]}),
+    ("block/getBlockBreadcrumbChildren", {"id": CHILD, "excludeTypes": ["NodeTextMark-block-ref"]}),
     *by_id("block/getBlockIndex", DOC, P1, H1, P3, P5, CP),
     ("block/getBlocksIndexes", {"ids": [P1, H1, P2, H2, P3, H3, P4, H1B, P5, CP]}),
     *by_id("block/getDocBlocksOrders", DOC, CHILD),
@@ -150,6 +189,25 @@ CASES = [
 ]
 
 
+ERROR_CASES = [
+    ("filetree/listDocsByPath", {"notebook": BOX, "path": "../"}),
+    ("filetree/listDocsByPath", {"notebook": BOX, "path": "/", "sort": "6"}),
+    ("filetree/searchDocs", {"excludeIDs": []}),
+    ("filetree/searchDocs", {"k": "text", "excludeIDs": [1]}),
+    *[("filetree/listDocTreeRange", {"notebook": BOX, "parentID": "", **args})
+      for args in ({}, {"offset": -1}, {"offset": 0, "limit": 0}, {"offset": 0, "limit": 10241},
+                   {"offset": 1.4}, {"offset": 0, "parentID": HIDDEN})],
+    *[("filetree/locateDocTreeItem", {"notebook": BOX, "id": i}) for i in (P1, HIDDEN, MISSING)],
+    ("block/getBlockTreeInfos", {"ids": [P1, MISSING]}),
+    ("block/getBlockTreeInfos", {"ids": [42]}),
+    *by_id("block/getBlockRelevantIDs", "?", MISSING),
+    *by_id("block/getBlockBreadcrumbChildren", "?", MISSING),
+    ("block/getBlockBreadcrumbChildren", {"id": P1, "offset": "0"}),
+    ("block/getBlockBreadcrumb", {"id": P1, "excludeTypes": 42}),
+]
+CASES.extend(ERROR_CASES)
+
+
 def seed(data):
     def write(path, value):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -161,6 +219,8 @@ def seed(data):
                 "Children": [{"Type": "NodeText", "Data": text}]}
         if level:
             node["HeadingLevel"] = level
+        if i == LEAF:
+            node["Properties"].update({"memo": "私密备注", "alias": "A &amp; B", "name": "列表段落"})
         if i == H2:
             node["Properties"]["fold"] = "1"
         if i in (P2, P5, H3):
@@ -172,6 +232,11 @@ def seed(data):
                       "icon": "1f4d8" if i == DOC else "1f4d7"}
         if i == DOC:
             properties["custom-sy-heading-number"] = "true"
+            properties["custom-sy-subdoc-sort-mode"] = "9"
+        if i == SIBLING:
+            properties.update({"alias": "别名,备选", "memo": "secret &amp; test", "name": "命名"})
+        if i == HIDDEN:
+            properties["custom-hidden"] = "true"
         if i == CHILD:
             properties["custom-dailynote-20240229"] = "20240229"
         # A literal slash in a plain title requires Spec 6. Starting the
@@ -186,6 +251,15 @@ def seed(data):
         "dailyNoteSavePath": '/日记/{{now | date "2006/01"}}/{{now | date "2006-01-02"}}',
         "docCreateTemplatePath": "/templates/笔记.md",
     })
+    write(box / f"{SIBLING}.sy", document(SIBLING, "样本10", [block("20261027110401-para008", "同级")]))
+    nested = {"ID": LIST, "Properties": {"id": LIST}, "Type": "NodeList", "ListData": {"Typ": 0}, "Children": [
+        {"ID": ITEM, "Properties": {"id": ITEM}, "Type": "NodeListItem", "ListData": {"Typ": 0},
+         "Children": [block(LEAF, "A & B <C>")]}]}
+    write(box / f"{HIDDEN}.sy", document(HIDDEN, "样本2 隐藏", [
+        block("20261027110501-para009", "隐藏"), nested]))
+    write(data / "storage/pinned-docs.json", {"version": 1,
+          "docs": [{"id": i, "notebook": BOX} for i in (CHILD, DOC, HIDDEN, MISSING, P1, SIBLING)]})
+    write(box / ".siyuan/sort.json", {DOC: 1, SIBLING: 2, HIDDEN: 3})
     write(box / PATH[1:], document(DOC, "父文档", [
         block(P1, "起始 First paragraph"),
         block(H1, "第一节", 1),
@@ -210,7 +284,7 @@ def align_file_times(data, db):
     # Change only the temporary .sy metadata, never the database or payloads.
     with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
         stamps = dict(connection.execute("SELECT source_id,updated FROM notes WHERE trash=0"))
-    for i, path in [(DOC, PATH), (CHILD, CHILD_PATH), (GRAND, GRAND_PATH)]:
+    for i, path in [(HIDDEN, f"/{HIDDEN}.sy"), (SIBLING, f"/{SIBLING}.sy"), (DOC, PATH), (CHILD, CHILD_PATH), (GRAND, GRAND_PATH)]:
         os.utime(data / BOX / path[1:], (stamps[i], stamps[i]))
 
 
@@ -338,32 +412,79 @@ def differences(expected, actual, key="SiYuan"):
         yield f"{key}={expected!r} CLI={actual!r}"
 
 
+def reader_revision(endpoint, data, versions):
+    # Admin tokens include the private Go workspace and cache generations.
+    # Use the Go reader's exact public scope and ordered visible IDs instead
+    # (model/doc_tree_range.go and cache/doc_tree.go). Check each admin token
+    # is stable between paging, stale responses and locate in the same scope.
+    for row in data["steps"] if endpoint.endswith("locateDocTreeItem") else [data]:
+        scope = (data["box"], row["parentID"], row["path"], row["effectiveSortMode"])
+        admin = row["revision"]
+        if not re.fullmatch("[0-9a-f]{64}", admin):
+            raise AssertionError(f"invalid admin revision {admin!r}")
+        if scope not in versions:
+            if row["offset"] or row["total"] != len(row["files"]) or row["stale"]:
+                raise AssertionError(f"sample full range first: {scope}")
+            payload = b"publish:" + json.dumps(scope, separators=(",", ":")).encode() + b"\0"
+            payload += b"".join(f["id"].encode() + b"\0" for f in row["files"])
+            versions[scope] = (admin, hashlib.sha256(payload).hexdigest())
+        if versions[scope][0] != admin:
+            raise AssertionError(f"inconsistent admin revision at {scope}")
+        row["revision"] = versions[scope][1]
+
+
 def compare(base, cli, db, request=None):
+    versions = {}
     failed = 0
+    root_revision = None
     for endpoint, body in CASES:
+        # Reuse each engine's actual root token on the next page. An
+        # unrelated token is also present in CASES to exercise stale=true.
+        resume = endpoint == "filetree/listDocTreeRange" and body.get("offset") == 1
+        native_body, rust_body = body, body
+        if resume:
+            native_body = dict(body, revision=root_revision[0])
+            rust_body = dict(body, revision=root_revision[1])
         # Human-readable notebook times include seconds. If the clock ticks
         # between readers, resample in the same second without changing values.
         for _ in range(3):
             started = int(time.time())
-            native = post(base, endpoint, body)
+            native = post(base, endpoint, native_body)
             if cli is None:
                 break
-            result = query(cli, db, endpoint, body)
+            result = query(cli, db, endpoint, rust_body)
             if request is not None:
-                served = request(endpoint, body)
+                served = request(endpoint, rust_body)
             if endpoint != "notebook/getNotebookInfo" or int(time.time()) == started:
                 break
+        if endpoint == "filetree/listDocTreeRange" and root_revision is None:
+            root_revision = (native["data"]["revision"], None if cli is None else result["data"]["revision"])
         if cli is None:
-            print(json.dumps({"endpoint": endpoint, "body": body, "response": native},
+            print(json.dumps({"endpoint": endpoint, "body": native_body, "response": native},
                              ensure_ascii=False))
         problems = []
-        if native.get("code") != 0:
+        if resume and native["data"]["stale"]:
+            problems.append("unexpected stale token on native continuation")
+        if (native.get("code") != 0) != ((endpoint, body) in ERROR_CASES):
             problems.append(f"native request failed {native!r}")
         if cli is not None:
             if request is not None:
                 problems.extend(differences(served, result, "HTTP"))
+            if endpoint == "block/getRecentUpdatedBlocks" and native["code"] == 0:
+                # kernel/api/contract_search_block.go: searchReaderBlockContracts.
+                for row in native["data"]:
+                    row["markdown"] = row["memo"] = ""
+                    if row["ial"] is not None:
+                        row["ial"].pop("memo", None)
             if endpoint == "notebook/getNotebookConf" and native.get("code") == 0:
                 reader_conf(native)
+            if endpoint in ("filetree/listDocTreeRange", "filetree/locateDocTreeItem") and native["code"] == 0:
+                reader_revision(endpoint, native["data"], versions)
+            # As for lsNotebooks, k="" lists every open notebook including
+            # each engine's automatically generated local notebook.
+            if endpoint == "filetree/searchDocs" and body.get("k") == "":
+                for payload in (native, result):
+                    payload["data"] = [row for row in payload["data"] if row["box"] == BOX]
             if endpoint == "notebook/lsNotebooks":
                 for source, payload in (("SiYuan", native), ("CLI", result)):
                     books = (payload.get("data") or {}).get("notebooks")

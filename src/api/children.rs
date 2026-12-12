@@ -126,11 +126,11 @@ fn fold_result(node: &Value, route: &[Position<'_>], parent_only: bool) -> Value
     }
 }
 
-fn kind(n: &Value) -> &str {
+pub(super) fn kind(n: &Value) -> &str {
     n["Type"].as_str().unwrap_or_default()
 }
 
-fn container(n: &Value) -> bool {
+pub(super) fn container(n: &Value) -> bool {
     matches!(
         kind(n),
         "NodeDocument"
@@ -146,6 +146,27 @@ fn container(n: &Value) -> bool {
             | "NodeMindmap"
             | "NodeMindmapItem"
     )
+}
+
+pub(super) fn subtype(n: &Value) -> String {
+    match kind(n) {
+        "NodeList" | "NodeListItem" | "NodeMindmap" | "NodeMindmapItem" => {
+            match n["ListData"]["Typ"].as_i64().unwrap_or_default() {
+                0 => "u",
+                1 => "o",
+                3 => "t",
+                _ => "",
+            }
+            .to_owned()
+        }
+        "NodeHeading" => n["HeadingLevel"]
+            .as_u64()
+            .filter(|v| (1..=6).contains(v))
+            .map(|v| format!("h{v}"))
+            .unwrap_or_default(),
+        "NodeCallout" => n["CalloutType"].as_str().unwrap_or_default().to_owned(),
+        _ => String::new(),
+    }
 }
 
 fn child(n: &Value) -> Value {
@@ -177,24 +198,7 @@ fn child(n: &Value) -> Value {
         "NodeDocument" => "d",
         _ => "",
     };
-    let subtype = match ty {
-        "l" | "i" | "mindmap" | "mindmap_item" => {
-            match n["ListData"]["Typ"].as_i64().unwrap_or_default() {
-                0 => "u",
-                1 => "o",
-                3 => "t",
-                _ => "",
-            }
-            .to_owned()
-        }
-        "h" => n["HeadingLevel"]
-            .as_u64()
-            .filter(|v| (1..=6).contains(v))
-            .map(|v| format!("h{v}"))
-            .unwrap_or_default(),
-        "callout" => n["CalloutType"].as_str().unwrap_or_default().to_owned(),
-        _ => String::new(),
-    };
+    let subtype = subtype(n);
     let mut content = String::new();
     static_content(n, &mut content);
     let mut result = json!({"id":id(n),"type":ty});
@@ -220,7 +224,19 @@ fn mark_has(n: &Value, style: &str) -> bool {
 
 // Static visible text, with the spaces used by SiYuan's block index. Do
 // not load assets, execute embeds, expand databases or include inline memos.
-fn static_content(n: &Value, out: &mut String) {
+pub(super) fn static_content(n: &Value, out: &mut String) {
+    filtered_content(n, out, &[], true)
+}
+pub(super) fn filtered_content(
+    n: &Value,
+    out: &mut String,
+    excluded: &[&str],
+    include_links: bool,
+) {
+    if excluded.contains(&kind(n)) {
+        return;
+    }
+
     let data = n["Data"].as_str().unwrap_or_default();
     match kind(n) {
         "NodeText"
@@ -235,6 +251,13 @@ fn static_content(n: &Value, out: &mut String) {
             out.push(' ');
         }
         "NodeTextMark" => {
+            if excluded
+                .iter()
+                .filter_map(|v| v.strip_prefix("NodeTextMark-"))
+                .any(|style| mark_has(n, style))
+            {
+                return;
+            }
             let tag = mark_has(n, "tag");
             if tag {
                 out.push('#');
@@ -247,7 +270,7 @@ fn static_content(n: &Value, out: &mut String) {
             if tag {
                 out.push('#');
             }
-            if mark_has(n, "a") {
+            if include_links && mark_has(n, "a") {
                 for key in ["TextMarkATitle", "TextMarkAHref"] {
                     if let Some(value) = n[key].as_str().filter(|s| !s.is_empty()) {
                         out.push(' ');
@@ -273,7 +296,7 @@ fn static_content(n: &Value, out: &mut String) {
         _ => (),
     }
     for c in children(n) {
-        static_content(c, out);
+        filtered_content(c, out, excluded, include_links);
     }
 }
 

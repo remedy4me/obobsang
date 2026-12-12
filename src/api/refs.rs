@@ -281,6 +281,19 @@ pub(super) fn ids(db: &Connection, body: &Value) -> Result<Value> {
     Ok(json!({"refDefs":definitions,"originalRefBlockIDs":originals}))
 }
 
+pub(super) fn tree_count(db: &Connection, note: i64) -> Result<usize> {
+    let page = references(db, note, true, None)?;
+    if page.truncated {
+        return Err(TOO_MANY);
+    }
+    Ok(page
+        .items
+        .into_iter()
+        .map(|r| r.source_block)
+        .collect::<BTreeSet<_>>()
+        .len())
+}
+
 #[derive(Default)]
 pub(super) struct Backlinks {
     pub refs: BTreeMap<String, BTreeSet<String>>,
