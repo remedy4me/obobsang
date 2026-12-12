@@ -1,0 +1,163 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+use obobsang::{Draft, Store};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{fs, io::Write, sync::Mutex};
+use tauri::{Manager, State};
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Action {
+    Books,
+    Links {
+        id: i64,
+    },
+    AddBook {
+        name: String,
+    },
+    List {
+        book: Option<i64>,
+        trash: bool,
+        query: String,
+        offset: u32,
+    },
+    Get {
+        id: i64,
+    },
+    Create {
+        book: i64,
+        draft: Draft,
+    },
+    Save {
+        id: i64,
+        revision: i64,
+        draft: Draft,
+    },
+    Trash {
+        id: i64,
+        revision: i64,
+        trash: bool,
+    },
+    Import {
+        book: i64,
+        files: Vec<String>,
+    },
+    History {
+        id: i64,
+    },
+    Restore {
+        id: i64,
+        revision: i64,
+        version: i64,
+    },
+    Export {
+        id: i64,
+        original: bool,
+    },
+}
+
+fn run(
+    store: &mut Store,
+    action: Action,
+    app: &tauri::AppHandle,
+) -> Result<Value, Box<dyn std::error::Error>> {
+    Ok(match action {
+        Action::Links { id } => json!(store.links(id)?),
+        Action::Books => json!(store.books()?),
+        Action::AddBook { name } => json!(store.add_book(&name)?),
+        Action::List {
+            book,
+            trash,
+            query,
+            offset,
+        } => json!(store.list(book, trash, &query, offset)?),
+        Action::Get { id } => json!(store.get(id)?),
+        Action::Create { book, draft } => json!(store.create(book, draft)?),
+        Action::Save {
+            id,
+            revision,
+            draft,
+        } => json!(store.save(id, revision, draft)?),
+        Action::Trash {
+            id,
+            revision,
+            trash,
+        } => {
+            store.trash(id, revision, trash)?;
+            Value::Null
+        }
+        Action::Import { book, files } => json!(store.import(book, files)?),
+        Action::History { id } => json!(store.history(id)?),
+        Action::Restore {
+            id,
+            revision,
+            version,
+        } => json!(store.restore(id, revision, version)?),
+        Action::Export { id, original } => {
+            let note = store.get(id)?;
+            let (ext, content) = if original {
+                ("sy", store.original(id)?)
+            } else {
+                ("md", format!("# {}\n\n{}", note.title, note.body))
+            };
+            let dir = app.path().download_dir()?.join("obobsang");
+            fs::create_dir_all(&dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let path = dir.join(format!("note-{id}-{stamp}.{ext}"));
+            let mut f = fs::File::create_new(&path)?;
+            f.write_all(content.as_bytes())?;
+            f.sync_all()?;
+            json!(path)
+        }
+    })
+}
+
+#[tauri::command]
+async fn dispatch(app: tauri::AppHandle, action: Action) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state: State<'_, Mutex<Store>> = app.state();
+        let mut db = state.lock().map_err(|_| "数据库已锁定")?;
+        run(&mut db, action, &app).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[cfg(feature = "smoke")]
+#[tauri::command]
+fn finish(app: tauri::AppHandle, error: String) {
+    if error.is_empty() {
+        println!("desktop smoke passed");
+        app.exit(0);
+    } else {
+        eprintln!("desktop smoke failed: {error}");
+        app.exit(1);
+    }
+}
+
+fn main() {
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "smoke")]
+    let builder = builder
+        .on_page_load(|window, event| {
+            if event.event() == tauri::webview::PageLoadEvent::Finished {
+                window.eval(include_str!("../tests/desktop.js")).unwrap();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![dispatch, finish]);
+    #[cfg(not(feature = "smoke"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![dispatch]);
+    builder
+        .setup(|app| {
+            let dir = app.path().app_local_data_dir()?;
+            #[cfg(feature = "smoke")]
+            let dir = dir.join("isolated-smoke");
+            fs::create_dir_all(&dir)?;
+            app.manage(Mutex::new(Store::open(dir.join("notes.sqlite"))?));
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("无法启动 obobsang");
+}

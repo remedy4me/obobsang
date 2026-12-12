@@ -1,0 +1,64 @@
+(async function () {
+    const el = id => document.getElementById(id);
+    const input = (id, value) => {
+        el(id).value = value;
+        el(id).dispatchEvent(new Event("input"));
+    };
+    async function wait(label, condition) {
+        for (let n = 0; n < 100; n++) {
+            if (condition()) return;
+            await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText);
+    }
+    const finish = error => window.__TAURI__.core.invoke("finish", {error});
+    try {
+        await wait("bootstrap", () => el("book").options.length > 1 && el("status").innerText !== "正在读取…");
+        if (el("editor").hidden) {
+            el("new").click();
+            await wait("created", () => !el("editor").hidden && !el("editor").inert);
+            input("title", "测试笔记");
+            input("body", "Rust 保存到磁盘");
+            await wait("saved", () => el("items").innerText.includes("测试笔记"));
+            input("search", "无结果");
+            await wait("empty", () => el("editor").hidden);
+            input("search", "保存到");
+            await wait("search", () => el("body").value === "Rust 保存到磁盘" && !el("editor").hidden);
+            el("remove").click();
+            await wait("trash", () => el("editor").hidden);
+            el("trash").click();
+            await wait("in trash", () => el("body").readOnly && !el("editor").hidden);
+            el("remove").click();
+            await wait("restored", () => el("editor").hidden);
+            el("trash").click();
+            await wait("active", () => !el("editor").hidden && !el("body").readOnly);
+            input("body", "下一版");
+            await wait("edit", () => el("items").innerText.includes("下一版"));
+            el("history").click();
+            await wait("history", () => el("versions").firstElementChild);
+            el("versions").firstElementChild.click();
+            await wait("version", () => el("body").value === "Rust 保存到磁盘");
+        } else {
+            await wait("restart", () => el("title").value === "测试笔记" && el("body").value === "Rust 保存到磁盘");
+            const files = new DataTransfer();
+            const docs = [
+                {ID: "test-a", Children: [{Type: "NodeTextMark", TextMarkBlockRefID: "test-b"}]},
+                {ID: "test-b", Children: [{Type: "NodeText", Data: "目标段落"}]}
+            ];
+            for (const doc of docs) {
+                const data = JSON.stringify({Type: "NodeDocument", Spec: "2", ...doc});
+                files.items.add(new File([data], doc.ID + ".sy"));
+            }
+            el("files").files = files.files;
+            el("files").dispatchEvent(new Event("change"));
+            await wait("import", () => el("body").value === "目标段落");
+            el("links").click();
+            await wait("backlinks", () => el("versions").innerText.includes("test-a"));
+            el("versions").firstElementChild.click();
+            await wait("navigate", () => el("title").value === "test-a");
+        }
+        await finish("");
+    } catch (e) {
+        await finish(String(e));
+    }
+})();

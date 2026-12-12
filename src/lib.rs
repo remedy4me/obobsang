@@ -1,0 +1,277 @@
+mod siyuan;
+use rusqlite::{Connection, params};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("数据库错误：{0}")]
+    Db(#[from] rusqlite::Error),
+    #[error("笔记已在其他窗口更改，请另存副本以保留当前编辑")]
+    Conflict,
+    #[error("{0}")]
+    Invalid(&'static str),
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+pub struct Store(Connection);
+#[derive(Debug, Serialize)]
+pub struct Link {
+    pub id: i64,
+    pub title: String,
+    pub incoming: bool,
+}
+
+#[derive(Serialize, Debug)]
+pub struct Book {
+    pub id: i64,
+    pub name: String,
+}
+#[derive(Serialize, Debug)]
+pub struct Note {
+    pub id: i64,
+    pub book: i64,
+    pub title: String,
+    pub body: String,
+    pub revision: i64,
+    pub trash: bool,
+    pub imported: bool,
+}
+#[derive(Serialize, Debug)]
+pub struct Summary {
+    pub id: i64,
+    pub title: String,
+    pub preview: String,
+    pub updated: i64,
+}
+#[derive(Deserialize, Debug)]
+pub struct Draft {
+    pub title: String,
+    pub body: String,
+}
+#[derive(Serialize, Debug)]
+pub struct Version {
+    pub revision: i64,
+    pub updated: i64,
+    pub title: String,
+}
+
+fn check(d: &Draft) -> Result<()> {
+    if d.title.len() > 4096
+        || d.body.len() > 8 * 1024 * 1024
+        || d.title.contains('\0')
+        || d.body.contains('\0')
+    {
+        return Err(Error::Invalid("笔记过大或包含空字符"));
+    }
+    Ok(())
+}
+impl Store {
+    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        let mut db = Connection::open(path)?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;",
+        )?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
+        match version {
+            0 => tx.execute_batch(include_str!("schema.sql"))?,
+            1 | 2 => (),
+            _ => return Err(Error::Invalid("数据库版本过新，请升级应用")),
+        }
+        if version < 2 {
+            tx.execute_batch(include_str!("links.sql"))?;
+        }
+        tx.commit()?;
+        Ok(Self(db))
+    }
+    pub fn books(&self) -> Result<Vec<Book>> {
+        let mut q = self.0.prepare("SELECT id,name FROM books ORDER BY id")?;
+        Ok(q.query_map([], |r| {
+            Ok(Book {
+                id: r.get(0)?,
+                name: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn add_book(&self, name: &str) -> Result<i64> {
+        let name = name.trim();
+        if name.is_empty() || name.contains('\0') || name.chars().count() > 80 {
+            return Err(Error::Invalid("请输入 1 到 80 字的笔记本名称"));
+        }
+        if self
+            .0
+            .execute("INSERT OR IGNORE INTO books(name) VALUES(?)", [name])?
+            == 0
+        {
+            return Err(Error::Invalid("笔记本名称已存在"));
+        }
+        Ok(self.0.last_insert_rowid())
+    }
+    pub fn list(
+        &self,
+        book: Option<i64>,
+        trash: bool,
+        query: &str,
+        offset: u32,
+    ) -> Result<Vec<Summary>> {
+        let query = query.trim();
+        if query.len() > 1024 || query.contains('\0') {
+            return Err(Error::Invalid("搜索词无效"));
+        }
+        let indexed = query.chars().count() >= 3;
+        let clause = if indexed {
+            "id IN (SELECT rowid FROM search WHERE search MATCH ?3)"
+        } else {
+            "(?3='' OR instr(lower(title),lower(?3)) OR instr(lower(body),lower(?3)))"
+        };
+        let needle = if indexed {
+            format!("\"{}\"", query.replace('"', "\"\""))
+        } else {
+            query.to_string()
+        };
+        let mut q = self.0.prepare(&format!(
+            "SELECT id,title,substr(body,1,100),updated FROM notes
+             WHERE (?1 IS NULL OR book=?1) AND trash=?2 AND {clause}
+             ORDER BY updated DESC,id DESC LIMIT 100 OFFSET ?4"
+        ))?;
+        Ok(q.query_map(params![book, trash, needle, offset], |r| {
+            Ok(Summary {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                preview: r.get(2)?,
+                updated: r.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn get(&self, id: i64) -> Result<Note> {
+        Ok(self.0.query_row(
+            "SELECT id,book,title,body,revision,trash,source_id IS NOT NULL FROM notes WHERE id=?",
+            [id],
+            |r| {
+                Ok(Note {
+                    id: r.get(0)?,
+                    book: r.get(1)?,
+                    title: r.get(2)?,
+                    body: r.get(3)?,
+                    revision: r.get(4)?,
+                    trash: r.get(5)?,
+                    imported: r.get(6)?,
+                })
+            },
+        )?)
+    }
+    pub fn create(&self, book: i64, d: Draft) -> Result<i64> {
+        check(&d)?;
+        self.0.execute(
+            "INSERT INTO notes(book,title,body) VALUES(?,?,?)",
+            params![book, d.title, d.body],
+        )?;
+        Ok(self.0.last_insert_rowid())
+    }
+    pub fn import(&mut self, book: i64, files: Vec<String>) -> Result<Vec<i64>> {
+        if files.is_empty()
+            || files.len() > 500
+            || files.iter().map(String::len).sum::<usize>() > 32 * 1024 * 1024
+        {
+            return Err(Error::Invalid(
+                "每批可导入 1 至 500 个文件，总计不超过 32 MiB",
+            ));
+        }
+        let tx = self.0.transaction()?;
+        let mut ids = Vec::new();
+        for raw in files {
+            let (source_id, d) = siyuan::parse(&raw)?;
+            check(&d)?;
+            let inserted = tx.execute(
+                "INSERT INTO notes(book,title,body,source_id,source)
+                 VALUES(?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING",
+                params![book, d.title, d.body, source_id, raw],
+            )?;
+            if inserted == 0 {
+                return Err(Error::Invalid("发现重复的思源文档，整批导入已取消"));
+            }
+            ids.push(tx.last_insert_rowid());
+        }
+        tx.commit()?;
+        Ok(ids)
+    }
+    pub fn links(&self, id: i64) -> Result<Vec<Link>> {
+        let mut stmt = self.0.prepare(
+            "SELECT n.id,n.title,m.incoming FROM notes n JOIN (
+               SELECT b.note AS other,0 AS incoming FROM source_refs r
+               JOIN source_blocks b ON b.block=r.target WHERE r.note=?1
+               UNION
+               SELECT r.note,1 FROM source_blocks b
+               JOIN source_refs r ON r.target=b.block WHERE b.note=?1
+             ) m ON m.other=n.id WHERE n.id<>?1 AND n.trash=0 ORDER BY m.incoming,n.title",
+        )?;
+        Ok(stmt
+            .query_map([id], |r| {
+                Ok(Link {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    incoming: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn original(&self, id: i64) -> Result<String> {
+        Ok(self
+            .0
+            .query_row("SELECT source FROM notes WHERE id=?", [id], |r| r.get(0))?)
+    }
+    pub fn save(&self, id: i64, revision: i64, d: Draft) -> Result<i64> {
+        check(&d)?;
+        let changed = self.0.execute(
+            "UPDATE notes SET title=?,body=?,revision=revision+1,updated=unixepoch()
+             WHERE id=? AND revision=? AND trash=0",
+            params![d.title, d.body, id, revision],
+        )?;
+        if changed == 0 {
+            return Err(Error::Conflict);
+        }
+        Ok(revision + 1)
+    }
+    pub fn trash(&self, id: i64, revision: i64, trash: bool) -> Result<()> {
+        let changed = self.0.execute(
+            "UPDATE notes SET trash=?,revision=revision+1,updated=unixepoch()
+             WHERE id=? AND revision=? AND trash<>?",
+            params![trash, id, revision, trash],
+        )?;
+        if changed == 0 {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+    pub fn history(&self, id: i64) -> Result<Vec<Version>> {
+        let mut q = self.0.prepare(
+            "SELECT revision,updated,title FROM history WHERE note=? ORDER BY revision DESC",
+        )?;
+        Ok(q.query_map([id], |r| {
+            Ok(Version {
+                revision: r.get(0)?,
+                updated: r.get(1)?,
+                title: r.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn restore(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
+        let d = self.0.query_row(
+            "SELECT title,body FROM history WHERE note=? AND revision=?",
+            params![id, version],
+            |r| {
+                Ok(Draft {
+                    title: r.get(0)?,
+                    body: r.get(1)?,
+                })
+            },
+        )?;
+        self.save(id, revision, d)
+    }
+}

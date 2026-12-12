@@ -1,0 +1,44 @@
+# obobsang
+
+基于 Tauri 2 和 Rust 的本地笔记桌面应用。第一阶段使用独立的 SQLite 数据库和系统 WebView，运行时无需 Go、Electron、Node.js 或 HTTP 服务。当前为开发版，尚不能作为现有思源工作空间的完整替代品。
+
+## 使用
+
+- 新建笔记本或直接在「我的笔记」里写作。「全部笔记」下新建和导入默认使用第一个笔记本。
+- 使用 Ctrl / ⌘ + N 新建，Ctrl / ⌘ + K 搜索，Ctrl / ⌘ + S 立即保存。默认在停止输入 650 毫秒后保存。标题和正文以纯文本编辑，可写 Markdown。
+- 搜索按字面内容匹配，三字符及以上使用 SQLite FTS5 trigram，短词使用子串扫描。回收站可恢复笔记。「历史」可恢复最近 30 个保存版本之一。多窗口修改冲突时可另存副本。
+- 「导入 .sy」读取选中的未加密 Spec 2、3、5 文件，每批最多 500 份、32 MiB，单篇转换后正文最多 8 MiB。遇到重复文档 ID 或解析错误会回滚整批。原始 UTF-8 文档保存在数据库中，同时创建可编辑文本副本。
+- 「引用」按原文中的 TextMarkBlockRefID 和块 ID 建立文档间双向导航。仅显示已经导入且未进入回收站的其他文档，不跟踪文本副本后续编辑产生的引用。
+- 「导出 MD」输出标题和当前正文。「导出原文」仅输出导入时的 .sy。两者都在系统下载目录的 obobsang 子目录新建文件。
+- 数据库位于 Tauri 的应用本地数据目录。Linux 默认路径为 ~/.local/share/io.github.remedy4me.obobsang/notes.sqlite。数据库未加密，请勿导入敏感资料。备份前退出所有窗口并复制整个目录。
+
+## 构建与验证
+
+使用 Rust stable（2024 edition），已在 Debian 13 x86_64 上用 Rust 1.100.1 验证。Linux 需要 C 编译器、pkg-config、GTK 3、WebKitGTK 4.1 和 librsvg 开发包及运行时。桌面调试需要可用的图形会话。前端静态文件由 Cargo 内嵌。
+
+```sh
+cargo run --locked
+cargo test --locked
+cargo clippy --locked --all-targets --all-features -- -D warnings
+cargo fmt --check
+```
+
+仅测试内核可用 `cargo test --locked --no-default-features`。若已有原项目，可用下列命令在内存数据库中逐份检查导入和原文回读。只传入可信的测试目录。
+
+```sh
+cargo run --locked --no-default-features --example check_guide -- ../siyuanVIP/app/guide/*
+```
+
+在 Linux 图形会话中运行真实 WebView 测试。使用同一临时目录依次执行两次，第一轮验证编辑和历史，第二轮验证重启、导入和引用跳转。smoke 功能会自动操作隔离测试库并退出，仅供测试。常规运行或分发请使用默认功能。
+
+```sh
+export XDG_DATA_HOME="$(mktemp -d)"
+cargo run --locked --features smoke
+cargo run --locked --features smoke
+```
+
+## 迁移进度
+
+本版本只导入单篇文档，保留原文并提取常用文本、标题、列表和代码。尚未迁移完整块编辑器、原工作空间目录层级、复杂表格和数据库视图、嵌入块、附件、插件、加密笔记本、同步、移动端及各平台安装包。不要删除原工作空间。下一阶段应先做工作空间只读扫描和资源校验，再实现块级编辑及格式往返测试。
+
+兼容性参考为 remedy4me/siyuanVIP 提交 c970e2c356c592f569f0c2a7fd61b75bf5a6f9f5。采用 GNU AGPL v3 或更高版本，见 LICENSE。
