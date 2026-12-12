@@ -14,6 +14,7 @@ export const openSearch = async (...args) => (await import("./search.js")).openS
 export const assetReport = async (...args) => (await import("./asset-report.js")).assetReport(...args);
 export const insertDatabase = async (...args) => (await import("./av-create.js")).insertDatabase(...args);
 export const duplicateDocument = async (...args) => (await import("./duplicate.js")).duplicateDocument(...args);
+export const markdownTransfer = async (...args) => (await import("./md-tree.js")).markdownTransfer(...args);
 export const exportDocument = async (...args) => (await import("./web-export.js")).exportDocument(...args);
 export const openPDF = async (...args) => (await import("./pdf.js")).openPDF(...args);
 export const manageBooks = async (...args) => (await import("./book-state.js")).manageBooks(...args);

@@ -64,7 +64,7 @@ impl TokenSink for Sink {
         TokenSinkResult::Continue
     }
 }
-fn element(data: &str, kind: &'static str) -> Result<String> {
+pub(crate) fn element(data: &str, kind: &'static str) -> Result<String> {
     // Tokenization has no DOM, parser scripting, URL resolution or fetches.
     if data.len() > 8192 || data.matches('=').count() > 128 {
         return Err(BAD);

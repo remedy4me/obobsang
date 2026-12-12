@@ -1,0 +1,10 @@
+import assert from "node:assert/strict";
+import {pickFiles} from "../ui/md-tree.js";
+const p={token:"bound",files:[{bytes:1000},{bytes:128*1024*1024}]};
+assert.deepEqual(pickFiles(p,[]),{bytes:0,choice:{token:"bound",files:[]}});
+assert.deepEqual(pickFiles(p,[0,0]),{bytes:1000,choice:{token:"bound",files:[0]}});
+assert.throws(()=>pickFiles(p,[0,1]));
+assert.throws(()=>pickFiles(p,[-1]));
+assert.throws(()=>pickFiles(p,[0.1]));
+assert.throws(()=>pickFiles(p,[2]));
+console.log("Markdown transfer selections verified.");

@@ -203,10 +203,13 @@ impl<'a> Markdown<'a> {
     }
 
     pub(crate) fn events(&self) -> impl Iterator<Item = Event<'_>> {
+        self.with_options(OPTIONS)
+    }
+    fn with_options(&self, options: Options) -> impl Iterator<Item = Event<'_>> {
         let text = self.text.as_ref();
         let mut paragraph = None;
         let events =
-            Parser::new_ext(text, OPTIONS)
+            Parser::new_ext(text, options)
                 .into_offset_iter()
                 .map(move |(event, range)| {
                     match event {
@@ -590,4 +593,60 @@ fn plain(nodes: &[Value]) -> String {
         }
     }
     text
+}
+
+// Directory imports resolve wiki references after all IDs are known. Keep this
+// option local so inline paste, templates and single-file imports stay unchanged.
+#[cfg(target_os = "linux")]
+pub(crate) fn tree(
+    db: &rusqlite::Connection,
+    title: &str,
+    body: &str,
+    wiki: bool,
+) -> Result<Value> {
+    let now = blocks::stamp(db)?;
+    let normalized = body
+        .trim_start_matches('\u{feff}')
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut builder = Builder {
+        db,
+        now: &now,
+        count: 0,
+        ids: Default::default(),
+        remaining: 32 << 20,
+    };
+    let md = Markdown::new(&normalized);
+    let options = if wiki {
+        OPTIONS | Options::ENABLE_WIKILINKS
+    } else {
+        OPTIONS
+    };
+    let mut events = md.with_options(options).map(|mut e| {
+        if let Event::Start(
+            Tag::Link {
+                link_type: pulldown_cmark::LinkType::WikiLink { .. },
+                dest_url,
+                ..
+            }
+            | Tag::Image {
+                link_type: pulldown_cmark::LinkType::WikiLink { .. },
+                dest_url,
+                ..
+            },
+        ) = &mut e
+        {
+            *dest_url = format!("md-wiki:{dest_url}").into();
+        }
+        e
+    });
+    let mut nodes = builder.parse(&mut events, 0, &Format::default())?;
+    if nodes.is_empty() {
+        nodes.push(builder.paragraph("")?);
+    }
+    let mut root = builder.block("NodeDocument", nodes)?;
+    root["Properties"]["type"] = json!("doc");
+    root["Spec"] = json!("2");
+    siyuan::write_title(&mut root, title)?;
+    Ok(root)
 }

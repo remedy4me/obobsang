@@ -2,7 +2,7 @@ import {
     openTable, openCards, openPlugins, openRepository,
     openTagManager, openLocalSync, openNativeHistory, openReferences,
     openGraph, openSearch, assetReport, insertDatabase,
-    duplicateDocument, exportDocument, openPDF, manageBooks
+    duplicateDocument, markdownTransfer, exportDocument, openPDF, manageBooks
 } from "./dialogs.js";
 import {documentDock} from "./dock.js";
 import {readingPosition,restartController,restoreReading} from "./reopen.js";
@@ -34,7 +34,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify,restart));
 const bookChanges = new Set(["change_book","change_assets","apply_asset_change","workspace","import_package","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"media_mark","duplicate","apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"media_mark","duplicate","apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","import_md_folder","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -644,6 +644,27 @@ function bookDialog(mode) {
         input.setAttribute("aria-label","工作空间、笔记本或 .sy.zip 路径");
         input.maxLength = 4096;
         confirm.textContent = "导入副本";
+        const folder = document.createElement("button");
+        folder.id="mdFolder";
+        folder.type="button";
+        folder.textContent="导入 Markdown 目录…";
+        folder.onclick=()=>{
+            const path=input.value;
+            panel.close();
+            transition(async()=>{
+                const result=await markdownTransfer(api,{path,books,book:target(),current:note&&!note.trash?note:null});
+                if(!result) return;
+                try {
+                    await loadBooks(result.book);
+                    resetView();
+                    treeMode=true;
+                    await show(result.ids[0]);
+                    await refresh();
+                    notify("已导入 "+result.ids.length+" 篇文档，Markdown 原文保留在首版历史。");
+                }catch(error){notify("已导入，刷新失败。"+String(error));}
+            });
+        };
+        $("versions").append(folder);
     } else if (rename) {
         $("heading").textContent = "重命名笔记本";
         help.textContent = "当前笔记本「" + selected.name + "」。" + (selected.workspace ? copy : "修改本机的独立笔记本名称。") +

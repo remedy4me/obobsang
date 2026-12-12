@@ -23,7 +23,7 @@ test("dialog dependencies stay out of the startup module graph",()=>{
         assert(modules.has(core),core);
     // Keep the explicit import list auditable. Only local files, no user data.
     const dialogs=[...source("dialogs.js").matchAll(/export const (\w+).*?import\("\.\/([a-z0-9_-]+\.js)"\)\)\.(\w+)\(/g)];
-    assert.equal(dialogs.length,16);
+    assert.equal(dialogs.length,17);
     for(const [,symbol,file,method] of dialogs) {
         assert.equal(method,symbol);
         assert.match(source(file),new RegExp("export (?:async )?function "+symbol+"\\b"));

@@ -1,3 +1,4 @@
+import {markdownTransfer} from "./md-tree.js";
 // The preview exposes a manifest, never live HTML. Every scope change
 // clears selected resources, including when a pending IPC finishes late.
 export function selection(plan, indices, links, toc) {
@@ -22,6 +23,7 @@ export async function exportDocument(api, key, trash) {
             <select id="webFormat">
                 <option value="html">离线网页 · HTML</option>
                 <option value="md">Markdown · MD</option>
+                <option value="mdzip">Markdown 文档树与附件 · ZIP</option>
             </select>
         </label>
         <div id="webOptions">
@@ -104,6 +106,12 @@ export async function exportDocument(api, key, trash) {
         $("webManifest").hidden = true;
         $("webOptions").hidden = format.value !== "html";
         status.classList.remove("webError");
+        save.textContent = format.value === "mdzip" ? "选择范围" : "导出";
+        if (format.value === "mdzip") {
+            status.textContent = "导出为可解压的 Markdown 目录，可选子文档和本地附件。";
+            save.disabled = trash;
+            return;
+        }
         if (format.value === "md") {
             status.textContent = "仅导出当前文档的 Markdown 文本，不附带资源文件。";
             save.disabled = false;
@@ -122,6 +130,11 @@ export async function exportDocument(api, key, trash) {
     }
     save.onclick = async () => {
         if (busy || save.disabled) return;
+        if (format.value === "mdzip") {
+            saved = "mdzip";
+            panel.close();
+            return;
+        }
         busy = true;
         save.disabled = cancel.disabled = format.disabled = $("webOptions").inert = true;
         status.textContent = "正在生成文件…";
@@ -138,7 +151,7 @@ export async function exportDocument(api, key, trash) {
     panel.oncancel = event => { if (busy) event.preventDefault(); };
     cancel.onclick = () => { if (!busy) panel.close(); };
     if (trash) {
-        format.options[0].disabled = true;
+        format.options[0].disabled = format.options[2].disabled = true;
         format.value = "md";
     }
     format.onchange = tree.onchange = preview;
@@ -149,7 +162,7 @@ export async function exportDocument(api, key, trash) {
         panel.showModal();
         preview();
         await closed;
-        return saved;
+        return saved === "mdzip" ? markdownTransfer(api,{key}) : saved;
     } finally {
         generation++;
         panel.remove();

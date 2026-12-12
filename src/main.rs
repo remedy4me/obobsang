@@ -780,6 +780,30 @@ enum Action {
         ms: u64,
         caption: String,
     },
+    #[cfg(target_os = "linux")]
+    PreviewMdFolder {
+        path: std::path::PathBuf,
+        to: obobsang::md_tree::Destination,
+    },
+    #[cfg(target_os = "linux")]
+    ImportMdFolder {
+        path: std::path::PathBuf,
+        to: obobsang::md_tree::Destination,
+        choice: obobsang::md_tree::Selection,
+    },
+    #[cfg(target_os = "linux")]
+    PreviewMdExport {
+        id: i64,
+        revision: i64,
+        tree: bool,
+    },
+    #[cfg(target_os = "linux")]
+    ExportMdTree {
+        id: i64,
+        revision: i64,
+        tree: bool,
+        choice: obobsang::md_tree::Selection,
+    },
     PreviewHtml {
         id: i64,
         revision: i64,
@@ -1707,6 +1731,35 @@ fn run(
             ms,
             caption,
         } => json!(store.media_mark(id, revision, &path, &token, ms, &caption)?),
+        #[cfg(target_os = "linux")]
+        Action::PreviewMdFolder { path, to } => json!(store.preview_md_folder(&path, &to)?),
+        #[cfg(target_os = "linux")]
+        Action::ImportMdFolder { path, to, choice } => {
+            json!(store.import_md_folder(&path, &to, &choice)?)
+        }
+        #[cfg(target_os = "linux")]
+        Action::PreviewMdExport { id, revision, tree } => {
+            json!(store.preview_md_export(id, revision, tree)?)
+        }
+        #[cfg(target_os = "linux")]
+        Action::ExportMdTree {
+            id,
+            revision,
+            tree,
+            choice,
+        } => {
+            #[cfg(not(feature = "smoke"))]
+            let dir = app.path().download_dir()?.join("obobsang");
+            #[cfg(feature = "smoke")]
+            let dir = profile(app).join("markdown");
+            fs::create_dir_all(&dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let path = dir.join(format!("markdown-{id}-{stamp}.zip"));
+            store.export_md_tree(id, revision, tree, &choice, &path)?;
+            json!(path)
+        }
         Action::PreviewHtml { id, revision, tree } => {
             json!(store.preview_html(id, revision, tree)?)
         }
@@ -2061,6 +2114,15 @@ fn main() {
                             .eval(include_str!("../tests/media_desktop.js"))
                             .unwrap();
                     }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_MD_TREE") {
+                    window
+                        .eval(format!("window.mdTreeFixture={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/md_tree_desktop.js"))
+                        .unwrap();
                     return;
                 }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_HTML") {

@@ -27,6 +27,8 @@ pub mod math;
 pub mod math_edit;
 pub mod mcp;
 pub mod md_import;
+#[cfg(target_os = "linux")]
+pub mod md_tree;
 pub mod media;
 pub mod native_history;
 pub mod navigation;

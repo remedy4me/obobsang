@@ -7,6 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2_10::{Digest, Sha256};
 use source::Source;
+#[cfg(target_os = "linux")]
+pub(crate) use source::element as element_source;
 pub(crate) use source::mime as source_mime;
 
 const MISSING: Error = Error::Invalid("找不到当前文档可用的媒体文件，可能未导入或已移入回收站");
@@ -29,7 +31,7 @@ struct Bound {
     info: Media,
 }
 
-fn locate(
+pub(crate) fn locate(
     db: &Connection,
     id: i64,
     key: &str,

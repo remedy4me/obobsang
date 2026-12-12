@@ -1,0 +1,15 @@
+#mdTransfer{width:min(640px,94vw);max-height:92vh;overflow:auto;overflow-wrap:anywhere}
+#mdTransfer label{display:flex;gap:10px;align-items:center;margin:10px 0;min-width:0}
+#mdTransfer input:not([type=checkbox]),#mdTransfer select{flex:1;min-width:0;background:var(--side)}
+#mdTransfer input[type=checkbox]{width:16px;height:16px;flex:none;accent-color:var(--accent)}
+#mdTransfer p{font-size:14px;color:var(--muted);margin:12px 0}
+#mdTransfer .row{justify-content:flex-end;flex-wrap:wrap}
+#mdTransfer .row>:first-child{margin-right:auto}
+#mdManifest{border-top:1px solid var(--line);padding-top:14px}
+#mdPages,#mdFiles{max-height:21vh;overflow:auto;font-size:14px;line-height:1.65}
+#mdPages{padding-left:2.3em}
+#mdFiles label{margin:5px 0}
+#mdTransfer #mdStatus{color:var(--ink)}
+#mdApply{background:var(--accent);color:var(--paper)}
+#mdApply:disabled{opacity:.45}
+#mdFolder{color:var(--accent)}
