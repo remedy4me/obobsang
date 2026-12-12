@@ -307,7 +307,13 @@ fn scroll_valid(db: &Connection, scroll: &str) -> Result<bool> {
     Ok(true)
 }
 
-fn info(db: &Connection, id: &str, doc: &Document, refs: bool, av: bool) -> Result<Value> {
+pub(super) fn info(
+    db: &Connection,
+    id: &str,
+    doc: &Document,
+    refs: bool,
+    av: bool,
+) -> Result<Value> {
     let root_id = attr(&doc.root, "ID");
     let (note,count):(i64,i64)=db.query_row(
         "SELECT n.id,(SELECT count(*) FROM notes c WHERE c.book=n.book AND c.parent=n.id AND c.trash=0)

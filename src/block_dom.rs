@@ -7,7 +7,7 @@ pub(crate) mod write;
 use crate::{Error, Result, api, attributes, siyuan};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub use read::parse;
 
@@ -132,7 +132,7 @@ fn icon(out: &mut String, id: &str) {
     out.push_str(id);
     out.push_str("\"></use></svg>");
 }
-fn footer(n: &Value, out: &mut String) -> Result<()> {
+fn footer(n: &Value, out: &mut String, refs: usize) -> Result<()> {
     out.push_str("<div class=\"protyle-attr\" contenteditable=\"false\">");
     for (k, symbol) in [
         ("bookmark", ""),
@@ -160,6 +160,11 @@ fn footer(n: &Value, out: &mut String) -> Result<()> {
             out.push_str(&escape(&v)?)
         }
         out.push_str("</div>");
+    }
+    if refs > 0 {
+        out.push_str(&format!(
+            r#"<div class="protyle-attr--refcount popover__block">{refs}</div>"#
+        ));
     }
     out.push(ZW);
     out.push_str("</div></div>");
@@ -270,7 +275,12 @@ fn mark(n: &Value, out: &mut String, prev_tag: bool, next: &Value) -> Result<boo
     Ok(tag)
 }
 
-fn inline(nodes: &[Value], heading: bool, out: &mut String) -> Result<()> {
+fn inline(
+    nodes: &[Value],
+    heading: bool,
+    out: &mut String,
+    highlight: Option<&regex::Regex>,
+) -> Result<()> {
     out.push_str("<div contenteditable=\"true\" spellcheck=\"false\">");
     let mut prev_tag = false;
     for (i, n) in nodes.iter().enumerate() {
@@ -287,7 +297,21 @@ fn inline(nodes: &[Value], heading: bool, out: &mut String) -> Result<()> {
         prev_tag = match kind(n)? {
             "NodeHeadingC8hMarker" if heading && i == 0 => false,
             "NodeText" => {
-                out.push_str(&escape(field(n, "Data")?)?);
+                let text = field(n, "Data")?;
+                let mut end = 0;
+                if let Some(pattern) = highlight {
+                    for m in pattern.find_iter(text) {
+                        out.push_str(&escape(&text[end..m.start()])?);
+                        out.push_str(r#"<span data-type="search-mark">"#);
+                        out.push_str(&escape(m.as_str())?);
+                        out.push_str("</span>");
+                        if out.len() > LIMIT {
+                            return Err(LARGE);
+                        }
+                        end = m.end();
+                    }
+                }
+                out.push_str(&escape(&text[end..])?);
                 false
             }
             "NodeBr" | "NodeHardBreak" | "NodeSoftBreak" => {
@@ -397,9 +421,9 @@ fn task(nodes: &[Value]) -> Result<bool> {
 // Go's GetParentFoldedHeading returns the outermost folded heading in the
 // physical sibling list. Keep this display-only state out of stored IALs.
 #[derive(Default)]
-struct Folds<'a>([Option<&'a str>; 6]);
+pub(crate) struct Folds<'a>([Option<&'a str>; 6]);
 impl<'a> Folds<'a> {
-    fn advance(&mut self, n: &'a Value) -> Option<&'a str> {
+    pub(crate) fn advance(&mut self, n: &'a Value) -> Option<&'a str> {
         if n["Type"] == "NodeHeading"
             && let Some(level) = n["HeadingLevel"].as_u64().filter(|l| (1..=6).contains(l))
         {
@@ -417,11 +441,13 @@ impl<'a> Folds<'a> {
 }
 
 #[derive(Default)]
-struct Renderer {
+struct Renderer<'a> {
     html: String,
     ids: HashSet<String>,
+    page: Option<&'a HashMap<String, usize>>,
+    highlight: Option<&'a regex::Regex>,
 }
-impl Renderer {
+impl Renderer<'_> {
     fn block(
         &mut self,
         n: &Value,
@@ -522,6 +548,15 @@ impl Renderer {
         attr(out, "data-type", t)?;
         attr(out, "class", &class)?;
         properties(n, out)?;
+        let refs = self
+            .page
+            .as_ref()
+            .and_then(|m| m.get(id))
+            .copied()
+            .unwrap_or(0);
+        if refs > 0 {
+            attr(out, "refcount", &refs.to_string())?
+        }
         if let Some(id) = parent {
             if !api::valid(id) {
                 return Err(BAD_ID);
@@ -544,7 +579,7 @@ impl Renderer {
         out.push('>');
         match t {
             "NodeHeading" | "NodeParagraph" => {
-                inline(nodes, t == "NodeHeading", out)?;
+                inline(nodes, t == "NodeHeading", out, self.highlight)?;
             }
             "NodeMathBlock" => out.push_str("<div spin=\"1\"></div>"),
             "NodeCodeBlock" => code(nodes, out)?,
@@ -582,12 +617,15 @@ impl Renderer {
                     {
                         return Err(INVALID);
                     }
-                    self.block(child, None, depth + 1, folds.advance(child))?;
+                    let folded = folds.advance(child);
+                    if self.page.is_none() || folded.is_none() {
+                        self.block(child, None, depth + 1, folded)?;
+                    }
                 }
             }
             _ => return Err(INVALID),
         }
-        footer(n, &mut self.html)?;
+        footer(n, &mut self.html, refs)?;
         if self.html.len() > LIMIT {
             return Err(LARGE);
         }
@@ -636,4 +674,25 @@ pub(crate) fn render_target(root: &Value, target: &Value) -> Result<String> {
         }
     }
     Err(BAD_ID)
+}
+
+/// getDoc pages use an explicit index origin, hide folded children and
+/// attach live reference counts, which must never enter persisted IALs.
+pub(crate) fn render_page(
+    nodes: &[&Value],
+    index: usize,
+    counts: &HashMap<String, usize>,
+    highlight: Option<&regex::Regex>,
+    target: Option<&str>,
+) -> Result<String> {
+    let mut renderer = Renderer {
+        page: Some(counts),
+        highlight,
+        ..Renderer::default()
+    };
+    for (offset, node) in nodes.iter().enumerate() {
+        renderer.highlight = highlight.filter(|_| target.is_none_or(|key| node["ID"] == key));
+        renderer.block(node, Some(index + offset), 0, None)?
+    }
+    Ok(renderer.html)
 }

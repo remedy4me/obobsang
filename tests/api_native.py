@@ -140,6 +140,23 @@ CASES = [
     ("graph/getLocalGraph", {"id":DOC,"conf":{"dailyNote":True},"reqId":12}),
     ("graph/getLocalGraph", {"id":H1,"conf":{"type":{"heading":True,"paragraph":True}}}),
     ("graph/getLocalGraph", {"id":MISSING,"conf":{}}),
+    *[("filetree/getDoc", {"id": key, "mode": mode, "size": 1, "reqId": "page"})
+      for key in (DOC, P2, LEAF) for mode in range(5)],
+    *[("filetree/getDoc", {"id": DOC, "index": i, "size": 2, "includeDocInfo": True})
+      for i in (1, 5, 10, 50)],
+    *by_id("filetree/getDoc", H1, H2, P3, CHILD),
+    ("filetree/getDoc", {"id": H1, "isBacklink": True}),
+    ("filetree/getDoc", {"id": P3, "query": "段落"}),
+    ("filetree/getDoc", {"id": P1, "query": "first", "highlight": False}),
+    ("ref/getBacklinkDoc", {"defID": P2, "refTreeID": CHILD, "keyword": ""}),
+    ("ref/getBacklinkDoc", {"defID": P2, "refTreeID": CHILD, "keyword": "子", "blockSort": 2}),
+    ("ref/getBacklinkDoc", {"defID": DOC, "refTreeID": CHILD, "keyword": "", "containChildren": False}),
+    ("ref/getBacklinkDoc", {"defID": DOC, "refTreeID": CHILD, "keyword": "", "sourceFilter": {"dailyNote": "exclude"}}),
+    ("ref/getBackmentionDoc", {"defID": DOC, "refTreeID": CHILD, "keyword": ""}),
+    ("ref/getGlobalBacklinkContexts", {"id": DOC, "sort": 1, "containChildren": True,
+                                       "snapshot": "<current>", "ids": [CP, CP]}),
+    ("ref/getGlobalBacklinkContexts", {"id": DOC, "sort": 1, "containChildren": True,
+                                       "snapshot": "stale", "ids": [CP]}),
     ("ref/getBacklink2", {"id":DOC,"k":"","mk":""}),
     ("ref/getBacklink2", {"id":H1,"k":"","mk":"","containChildren":False}),
     ("ref/getBacklink2", {"id":P2,"k":"子","mk":"","sourceFilter":{"dailyNote":"only"}}),
@@ -214,6 +231,15 @@ CASES = [
 
 
 ERROR_CASES = [
+    *by_id("filetree/getDoc", "?", MISSING),
+    ("filetree/getDoc", {"id": DOC, "mode": "1"}),
+    ("ref/getBacklinkDoc", {"defID": P2, "refTreeID": CHILD}),
+    ("ref/getBacklinkDoc", {"defID": P2, "refTreeID": CHILD, "keyword": "", "blockSort": "2"}),
+    ("ref/getBackmentionDoc", {"defID": P2, "refTreeID": 0}),
+    ("ref/getGlobalBacklinkContexts", {"id": DOC, "sort": 1, "containChildren": True,
+                                       "snapshot": "<current>", "ids": [P1]}),
+    ("ref/getGlobalBacklinkContexts", {"id": DOC, "sort": 1, "containChildren": True,
+                                       "snapshot": "stale", "ids": [CP] * 21}),
     ("graph/getGraph", {"reqId":12}),
     ("graph/getLocalGraph", {"id":" ","conf":{}}),
     ("ref/getBacklink2", {"id":P2}),
@@ -479,6 +505,14 @@ def compare(base, cli, db, request=None):
         # unrelated token is also present in CASES to exercise stale=true.
         resume = endpoint == "filetree/listDocTreeRange" and body.get("offset") == 1
         native_body, rust_body = body, body
+        if endpoint == "ref/getGlobalBacklinkContexts" and body["snapshot"] == "<current>":
+            # A snapshot belongs to one engine. Only compare the resulting
+            # contexts, not a process-specific bearer token.
+            top = {k: v for k, v in body.items() if k not in ("ids", "snapshot")}
+            page = "ref/getGlobalBacklinks"
+            native_body = dict(body, snapshot=post(base, page, top)["data"]["snapshot"])
+            if cli is not None:
+                rust_body = dict(body, snapshot=query(cli, db, page, top)["data"]["snapshot"])
         if endpoint == "lute/spinBlockDOM" and body["dom"] == "from-native-heading":
             dom = post(base, "block/getBlockDOM", {"id": H1})["data"]["dom"]
             native_body = rust_body = {"dom": dom}
@@ -547,7 +581,7 @@ def compare(base, cli, db, request=None):
                 for payload in (native, result):
                     if isinstance(payload.get("data"), list):
                         payload["data"].sort(key=json.dumps)
-            if endpoint.startswith("block/getBlockDOM") or endpoint == "lute/spinBlockDOM":
+            if endpoint.startswith("block/getBlockDOM") or endpoint in ("lute/spinBlockDOM", "filetree/getDoc"):
                 # Go iterates attribute maps in arbitrary order. Compare parsed
                 # tags, attributes, values and text after the exact CLI/HTTP check.
                 from dom_tokens import DOM

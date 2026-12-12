@@ -13,6 +13,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+mod contexts;
+
 const LARGE: Error = Error::Invalid("反链结果过多，请缩小筛选范围");
 const LIMIT: usize = 16384;
 const PAGE: usize = 50;
@@ -387,13 +389,13 @@ fn mentions(
             .get::<_, Option<String>>(12)?
             .unwrap_or_else(|| hit.content.clone())
             .to_lowercase();
-        let Some(term) = words.iter().find(|w| text.contains(*w)) else {
+        let Some(slot) = words.iter().position(|w| text.contains(w)) else {
             continue;
         };
         if !text.contains(&query) {
             continue;
         }
-        hit.anchor = term.clone();
+        hit.anchor = terms[slot].clone();
         bytes += hit.size();
         if bytes > 16 * 1024 * 1024 {
             return Err(LARGE);
@@ -513,7 +515,7 @@ impl Matches {
         )
     }
 
-    fn global(mut self, q: &Request<'_>, v: &Value) -> Result<Value> {
+    fn global(&mut self, q: &Request<'_>, v: &Value) -> Result<Value> {
         self.links.sort_by(|a, b| {
             let order = natural_values(&a.anchor, &b.anchor)
                 .then_with(|| natural_values(a.content.trim(), b.content.trim()));
@@ -587,7 +589,7 @@ impl Cache {
         }
         let signal = Signal::default();
         self.with_index(source, &signal, |db| {
-            let result = Matches::collect(db, &q, &signal)?;
+            let mut result = Matches::collect(db, &q, &signal)?;
             if q.global {
                 result.global(&q, v)
             } else {

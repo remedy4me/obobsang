@@ -424,7 +424,7 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 66 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 70 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
@@ -435,10 +435,10 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 | `/api/tag/` | `getTag` |
 | `/api/search/` | `fullTextSearchBlock`、`searchTag`、`searchRefBlock`、`listInvalidBlockRefs` |
 | `/api/graph/` | `getGraph`、`getLocalGraph` |
-| `/api/ref/` | `getBacklink2`、`getGlobalBacklinks` |
+| `/api/ref/` | `getBacklink2`、`getGlobalBacklinks`、`getBacklinkDoc`、`getBackmentionDoc`、`getGlobalBacklinkContexts` |
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
 | `/api/filetree/` | `listDocsByPath`、`listDocTreeRange`、`locateDocTreeItem`、`searchDocs`、`getPinnedDocs` |
-| `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo` |
+| `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo`、`getDoc` |
 | `/api/lute/` | `spinBlockDOM` |
 | `/api/block/` | `getBlockDOM`、`getBlockDOMs`、`getBlockDOMWithEmbed`、`getBlockDOMsWithEmbed` |
 | `/api/block/` | `checkBlockExist`、`checkBlocksExist`、`getBlockInfo`、`getBlockKramdown`、`getBlockKramdowns` |
@@ -449,6 +449,7 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 
 查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。支持未加密的普通笔记本，不能模拟发布权限、加密租约或笔记本本身作为文档。查询仅访问已保存的本地副本。
 
+- [文档分页与反链上下文](docs/api-page.md)支持常用的浏览方向、命中定位和简单文字高亮。复杂嵌套列表、富文本高亮、数据库目标和部分虚拟引用仍有限制。
 - 单个块或文档通常传 `id`，批量传 `ids`。`getDocsInfo` 还需要布尔值 `refCount` 和 `av`。`getDocPaths` 需要 `notebook` 和 1 到 128 个文档 ID。常规批量查询最多 500 个 ID，Kramdown 批量最多 50 个，支持常见块的 md 模式。
 - [BlockDOM 互操作](BLOCKDOM.md)支持查询单个块和最多 50 个块的批量请求。`WithEmbed` 目前只接收无嵌入查询的内容。`spinBlockDOM` 基于受支持的结构生成显示标记，支持部分 Markdown 输入转换。请把返回内容当作数据处理，避免直接注入页面。
 - `getGraph` 和 `getLocalGraph` 都需要 `conf` 对象，局部图还需要块 `id`。单次请求上限 16384 个节点和 65536 条边。接口和桌面画布的显示上限不同。

@@ -20,6 +20,7 @@ mod navigation;
 mod notebook;
 mod order;
 mod outline;
+mod page;
 mod paths;
 mod recent;
 pub mod refs;
@@ -54,6 +55,9 @@ impl Store {
             .map_err(Error::from)
             .and_then(|tx| match path {
                 "/api/graph/getGraph" | "/api/graph/getLocalGraph" => self.2.graph(&tx, path, body),
+                "/api/ref/getBacklinkDoc"
+                | "/api/ref/getBackmentionDoc"
+                | "/api/ref/getGlobalBacklinkContexts" => self.2.contexts(&tx, path, body),
                 "/api/ref/getBacklink2" | "/api/ref/getGlobalBacklinks" => {
                     self.2.backlinks(&tx, path, body)
                 }
@@ -231,6 +235,7 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     }
     match path {
         BOOKS => return notebooks(db, body),
+        "/api/filetree/getDoc" => return page::query(db, body),
         "/api/block/getBlockDOM"
         | "/api/block/getBlockDOMs"
         | "/api/block/getBlockDOMWithEmbed"

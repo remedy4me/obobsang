@@ -133,6 +133,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "/api/graph/getGraph" => json!({"conf":{"dailyNote":true}}),
             "/api/graph/getLocalGraph" => json!({"id":root,"conf":{"type":{"paragraph":true}}}),
+            "/api/filetree/getDoc" => json!({"id":root,"mode":0,"size":32,"includeDocInfo":true}),
+            "/api/ref/getBacklinkDoc" | "/api/ref/getBackmentionDoc" => {
+                json!({"defID":root,"refTreeID":"20261212000000-test004","keyword":""})
+            }
+            "/api/ref/getGlobalBacklinkContexts" => {
+                let req = json!({"id":root,"sort":1,"containChildren":true});
+                let list = store.api("/api/ref/getGlobalBacklinks", &req);
+                json!({"id":root,"sort":1,"containChildren":true,"snapshot":list["data"]["snapshot"],"ids":[]})
+            }
             "/api/ref/getBacklink2" => json!({"id":root,"k":"","mk":""}),
             "/api/ref/getGlobalBacklinks" => json!({"id":root,"sort":1,"containChildren":true}),
             "/api/search/searchRefBlock" => {

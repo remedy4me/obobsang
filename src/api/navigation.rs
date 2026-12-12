@@ -238,7 +238,7 @@ fn label(n: &Value, excluded: &[&str], prefer_name: bool) -> Result<String> {
     Ok(escape(&clean.chars().take(1024).collect::<String>()))
 }
 
-fn breadcrumb(
+pub(super) fn breadcrumb(
     db: &Connection,
     doc: &Document,
     route: &[Position<'_>],
