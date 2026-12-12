@@ -81,7 +81,7 @@ fn stored(value: &Value, number: &str, present: &str) -> Option<Option<i64>> {
     Some((ms != 0).then_some(ms))
 }
 
-fn supported_format(key: &Value) -> bool {
+pub(super) fn supported_format(key: &Value) -> bool {
     key.get("dateFormat").is_none_or(|f| {
         matches!(
             f.as_str(),
@@ -140,7 +140,7 @@ pub(super) fn read(key: &Value, cell: &Value) -> Option<DateCell> {
     .ok()
 }
 
-fn formatted(key: &Value, date: DateCell) -> Option<String> {
+pub(super) fn formatted(key: &Value, date: DateCell) -> Option<String> {
     let Some(start) = date.start else {
         return Some(String::new());
     };

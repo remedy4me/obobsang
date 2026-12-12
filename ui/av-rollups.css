@@ -1,0 +1,8 @@
+#tableRollupOpen{border:1px solid var(--line);white-space:nowrap}
+#avRollupDialog{width:min(94vw,430px);max-height:90vh;overflow:auto;line-height:1.55}
+#avRollupDialog label{display:block;font-size:14px;font-weight:600}
+#avRollupDialog select{display:block;width:100%;margin:6px 0 8px;background:var(--side);text-overflow:ellipsis}
+#avRollupTarget,#avRollupHint{color:var(--muted);font-size:13px;overflow-wrap:anywhere;margin-bottom:18px}
+#avRollupError{color:#bc5541;overflow-wrap:anywhere;margin-bottom:10px}
+#avRollupDialog .row{justify-content:flex-end}
+#avRollupSave{background:var(--active);font-weight:600}

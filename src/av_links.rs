@@ -1,6 +1,6 @@
 //! Load each linked AV once per view. A rollup's conditions are evaluated on
 //! the linked records, independently of view filters and relation candidates.
-use super::{Store, array, filter, has_filters, text};
+use super::{Store, array, has_filters, rollup, text};
 use crate::Result;
 use rusqlite::params;
 use serde_json::Value;
@@ -16,7 +16,8 @@ struct Requested<'a> {
 pub(super) struct Links {
     pub(super) editable: HashSet<String>,
     labels: HashMap<String, HashMap<String, String>>,
-    matches: HashMap<String, HashSet<String>>,
+    outputs: HashMap<String, rollup::Output>,
+    invalid: HashSet<String>,
 }
 
 impl Links {
@@ -28,22 +29,26 @@ impl Links {
             .unwrap_or(id)
     }
 
-    pub(super) fn count(&self, key: &Value, relation: Option<&Value>) -> String {
-        let ids = relation
-            .map(|v| array(&v["relation"]["blockIDs"]))
-            .unwrap_or_default();
-        if !has_filters(&key["rollup"]) {
-            return ids.len().to_string();
+    pub(super) fn settings(&mut self, id: &str) -> Option<super::RollupSettings> {
+        self.outputs.get_mut(id)?.settings.take()
+    }
+
+    pub(super) fn rollup(&self, key: &Value, row: &str, relation: Option<&Value>) -> String {
+        let id = text(&key["id"]);
+        if let Some(out) = self.outputs.get(id) {
+            return out.get(row).into();
         }
-        // Showing the unfiltered total when the target or rule is not
-        // available would present a plausibly correct but misleading value.
-        let Some(matched) = self.matches.get(text(&key["id"])) else {
-            return "无法计算".into();
-        };
-        ids.iter()
-            .filter(|id| matched.contains(text(id)))
-            .count()
-            .to_string()
+        // Legacy views can count raw links without a resolved destination.
+        // Do not fall back to this approximation for a filtered or broken rule.
+        if key["rollup"]["calc"]["operator"] == "Count all"
+            && !has_filters(&key["rollup"])
+            && !self.invalid.contains(id)
+        {
+            return relation
+                .map_or(0, |v| array(&v["relation"]["blockIDs"]).len())
+                .to_string();
+        }
+        "无法计算".into()
     }
 }
 
@@ -84,7 +89,7 @@ impl Store {
             .filter(|key| key["type"] == "relation")
             .map(|key| (text(&key["id"]), text(&key["relation"]["avID"])))
             .collect();
-        // A hidden relation may still supply a visible Count all column.
+        // A hidden relation may still supply a visible rollup.
         let mut targets: BTreeMap<&str, Requested> = BTreeMap::new();
         for column in columns {
             let key = &column["key"];
@@ -93,8 +98,7 @@ impl Store {
                 let target = text(&key["relation"]["avID"]);
                 targets.entry(target).or_default().relations.push(key);
             } else if key["type"] == "rollup"
-                && rollup["calc"]["operator"] == "Count all"
-                && has_filters(rollup)
+                && !text(&rollup["keyID"]).is_empty()
                 && let Some(target) = relations.get(text(&rollup["relationKeyID"]))
             {
                 targets.entry(target).or_default().rollups.push(key);
@@ -104,21 +108,27 @@ impl Store {
         if targets.is_empty() {
             return Ok(links);
         }
-        let mut remaining = 1_000_000usize;
+        let mut budget = rollup::Budget::default();
         for (target, requested) in targets {
             let Some(file) = self.linked_file(workspace, target)? else {
                 continue;
             };
             let loaded;
-            let linked = if file == source {
-                doc
+            let (target_revision, linked) = if file == source {
+                (
+                    self.0
+                        .query_row("SELECT revision FROM resources WHERE id=?", [file], |r| {
+                            r.get(0)
+                        })?,
+                    doc,
+                )
             } else {
                 loaded = match self.av(file) {
-                    Ok((_, _, linked)) => linked,
+                    Ok((_, rev, linked)) => (rev, linked),
                     Err(crate::Error::Invalid(_)) => continue,
                     Err(e) => return Err(e),
                 };
-                &loaded
+                (loaded.0, &loaded.1)
             };
             if linked["id"] != target {
                 continue;
@@ -128,13 +138,11 @@ impl Store {
                     links.editable.insert(text(&key["id"]).to_owned());
                 }
             }
-            let mut rows = 0;
             let mut labels = HashMap::new();
             for field in array(&linked["keyValues"])
                 .iter()
                 .filter(|f| f["key"]["type"] == "block")
             {
-                rows += array(&field["values"]).len();
                 if requested.relations.is_empty() {
                     continue;
                 }
@@ -145,14 +153,24 @@ impl Store {
                     );
                 }
             }
-            // Bound the total number of target rows evaluated across rollups.
+            // SiYuan renders a temporary target table before applying any
+            // rollup filter. That pass fills otherwise missing target values.
+            let defaults = file == source
+                || array(&doc["keyValues"]).iter().any(|field| {
+                    let rule = &field["key"]["rollup"];
+                    field["key"]["type"] == "rollup"
+                        && relations.get(text(&rule["relationKeyID"])) == Some(&target)
+                        && has_filters(rule)
+                });
             for key in requested.rollups {
-                let Some(left) = remaining.checked_sub(rows.max(1)) else {
-                    continue;
-                };
-                remaining = left;
-                if let Ok(matched) = filter::evaluate(linked, &key["rollup"]) {
-                    links.matches.insert(text(&key["id"]).to_owned(), matched);
+                let id = text(&key["id"]).to_owned();
+                match rollup::compute(doc, linked, target_revision, key, defaults, &mut budget) {
+                    Ok(result) => {
+                        links.outputs.insert(id, result);
+                    }
+                    Err(_) => {
+                        links.invalid.insert(id);
+                    }
                 }
             }
             links.labels.insert(target.to_owned(), labels);

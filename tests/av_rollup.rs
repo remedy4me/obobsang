@@ -228,3 +228,274 @@ fn unusable_target_only_disables_its_filtered_rollups() {
         assert_eq!(counts(&gallery, "r1"), ["无法计算", "无法计算", "3"]);
     }
 }
+
+fn prices() -> Value {
+    let mut data = target();
+    let prices:Vec<_> = [0.1,0.2,0.4].into_iter().enumerate().map(|(i,n)|json!({
+        "id":format!("price{i}"),"type":"number","keyID":"price","blockID":format!("r{}",i+1),
+        "number":{"content":n,"formattedContent":"stale","isNotEmpty":true}
+    })).collect();
+    data["keyValues"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"key":{"id":"price","name":"价格","type":"number"},"values":prices}));
+    data
+}
+
+fn totals() -> Value {
+    let mut doc = source();
+    for i in 3..6 {
+        let cfg = &mut doc["keyValues"][i]["key"]["rollup"];
+        cfg["keyID"] = json!("price");
+        cfg["extension"] = json!({"preserve":true});
+        cfg["calc"] = json!({"operator":"Sum","result":{"type":"number","content":999},"ext":7});
+    }
+    let rel = &mut doc["keyValues"][2];
+    rel["key"]["relation"]
+        .as_object_mut()
+        .unwrap()
+        .remove("candidateFilters");
+    for (i, link) in rel["values"].as_array_mut().unwrap().iter_mut().enumerate() {
+        link["id"] = json!(format!("link-{i}"));
+        link["keyID"] = json!("links");
+    }
+    doc
+}
+
+fn file_id(db: &Store, book: i64, name: &str) -> i64 {
+    db.resources(book)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.path == format!("storage/av/{name}.json"))
+        .unwrap()
+        .id
+}
+
+#[test]
+fn filtered_numbers_follow_destination_edits_and_source_relation_order() {
+    let mut db = Store::open(":memory:").unwrap();
+    let (book, id) = import(&mut db, &totals(), &[("storage/av/b.json", prices())]);
+    let linked = file_id(&db, book, "b");
+    let t = db.table(id).unwrap();
+    assert_eq!(counts(&t, "r1"), ["0.5", "0.2", "0.7"]);
+    let settings = t.columns[0].rollup.as_ref().unwrap();
+    assert_eq!(settings.target_field, "价格");
+    assert!(settings.filtered && settings.operators.contains(&"Average"));
+    db.save_table(
+        linked,
+        1,
+        vec![CellEdit {
+            column: "price".into(),
+            row: "r3".into(),
+            text: "0.9".into(),
+        }],
+    )
+    .unwrap();
+    assert!(matches!(
+        db.set_table_rollup(id, 1, "open", 1, "Average"),
+        Err(obobsang::Error::Conflict)
+    ));
+    assert_eq!(counts(&db.table(id).unwrap(), "r1"), ["1", "0.2", "1.2"]);
+    db.set_table_rollup(id, 1, "open", 2, "Average").unwrap();
+    assert_eq!(
+        counts(&db.gallery_view(id, "gallery").unwrap(), "r1"),
+        ["0.5", "0.2", "1.2"]
+    );
+    db.set_table_rollup(id, 2, "all", 2, "").unwrap();
+    assert_eq!(
+        counts(&db.table(id).unwrap(), "r1"),
+        ["0.5", "0.2", "0.1, 0.2, 0.9"]
+    );
+    db.set_table_relation(id, 3, "links", "r1", 2, vec!["r3".into(), "r1".into()])
+        .unwrap();
+    assert_eq!(
+        counts(&db.table(id).unwrap(), "r1"),
+        ["0.5", "0", "0.9, 0.1"]
+    );
+    assert_eq!(
+        counts(&db.gallery_view(id, "gallery").unwrap(), "r3"),
+        ["", "0", ""]
+    );
+}
+
+#[test]
+fn switching_an_operator_only_changes_the_selected_calc_and_clears_cached_output() {
+    let mut doc = totals();
+    let mut db = Store::open(":memory:").unwrap();
+    let (book, id) = import(&mut db, &doc, &[("storage/av/b.json", prices())]);
+    db.set_table_rollup(id, 1, "open", 1, "Sum").unwrap();
+    assert_eq!(db.table(id).unwrap().revision, 1);
+    for (field, op) in [
+        ("open", "Earliest"),
+        ("missing", "Sum"),
+        ("links", "Count values"),
+        ("all", "unknown"),
+    ] {
+        assert!(db.set_table_rollup(id, 1, field, 1, op).is_err());
+    }
+    db.set_table_rollup(id, 1, "open", 1, "Median").unwrap();
+    assert!(matches!(
+        db.set_table_rollup(id, 1, "all", 1, "Max"),
+        Err(obobsang::Error::Conflict)
+    ));
+    let tmp = tempfile::tempdir().unwrap();
+    let initial = tmp.path().join("initial");
+    let current = tmp.path().join("current");
+    db.export_snapshot(book, &initial).unwrap();
+    db.export_current(book, &current).unwrap();
+    let read = |path: std::path::PathBuf| -> Value {
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    };
+    assert_eq!(read(initial.join("storage/av/a.json")), doc);
+    doc["keyValues"][3]["key"]["rollup"]["calc"] =
+        json!({"operator":"Median","result":null,"ext":7});
+    assert_eq!(read(current.join("storage/av/a.json")), doc);
+    assert_eq!(read(current.join("storage/av/b.json")), prices());
+    assert_eq!(db.table(id).unwrap().revision, 2);
+}
+
+#[test]
+fn ambiguous_or_unsupported_definitions_do_not_enable_writes() {
+    for (key, val) in [
+        ("calc", json!({"operator":"Sum","Operator":"Average"})),
+        ("calc", json!({"operator":"Template"})),
+        ("calc", json!("Sum")),
+        ("keyID", json!("absent")),
+        ("relationKeyID", json!("title")),
+        ("filters", json!([{"column":"lost","operator":"="}])),
+    ] {
+        let mut doc = totals();
+        doc["keyValues"][3]["key"]["rollup"][key] = val;
+        let mut db = Store::open(":memory:").unwrap();
+        let (_, id) = import(&mut db, &doc, &[("storage/av/b.json", prices())]);
+        let before = db.table(id).unwrap();
+        assert!(before.columns[0].rollup.is_none());
+        assert!(db.set_table_rollup(id, 1, "open", 1, "Min").is_err());
+        assert_eq!(db.table(id).unwrap().revision, 1);
+        assert_eq!(counts(&before, "r1")[1..], ["0.2", "0.7"]);
+    }
+    let mut db = Store::open(":memory:").unwrap();
+    let (_, id) = import(
+        &mut db,
+        &totals(),
+        &[
+            ("storage/av/b.json", prices()),
+            ("book/storage/av/b.json", prices()),
+        ],
+    );
+    let t = db.table(id).unwrap();
+    assert_eq!(counts(&t, "r1"), ["无法计算"; 3]);
+    assert!(db.set_table_rollup(id, 1, "open", 1, "Min").is_err());
+}
+
+#[test]
+fn sparse_cells_and_checkbox_defaults_follow_native_render_context() {
+    let mut doc = totals();
+    let mut target = prices();
+    target["keyValues"][2]["values"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    target["keyValues"][2]["values"][0]["number"] = json!({"content":0,"isNotEmpty":false});
+    target["keyValues"].as_array_mut().unwrap().push(json!({
+        "key":{"id":"done","type":"checkbox"},"values":[
+            {"id":"yes","blockID":"r1","type":"checkbox","checkbox":{"checked":true}}]
+    }));
+    for (i, op) in ["Count empty", "Count values", "Percent unchecked"]
+        .iter()
+        .enumerate()
+    {
+        let cfg = &mut doc["keyValues"][i + 3]["key"]["rollup"];
+        cfg["calc"]["operator"] = json!(op);
+        cfg.as_object_mut().unwrap().remove("filters");
+    }
+    doc["keyValues"][5]["key"]["rollup"]["keyID"] = json!("done");
+    let mut db = Store::open(":memory:").unwrap();
+    let (_, id) = import(&mut db, &doc, &[("storage/av/b.json", target.clone())]);
+    assert_eq!(counts(&db.table(id).unwrap(), "r1"), ["1", "2", "66.67%"]);
+    assert_eq!(
+        counts(&db.gallery_view(id, "gallery").unwrap(), "r3"),
+        ["0", "0", ""]
+    );
+    doc["keyValues"][5]["key"]["rollup"]["filters"] = state("open");
+    let (_, id) = import(&mut db, &doc, &[("storage/av/b.json", target)]);
+    assert_eq!(counts(&db.table(id).unwrap(), "r1"), ["2", "3", "50%"]);
+}
+
+#[test]
+fn dates_use_start_times_and_multi_select_unique_values_keep_first_seen_order() {
+    let mut doc = totals();
+    let mut target = prices();
+    let cells: Vec<_> = [1767268800000i64, 1767355200000, 1767528000000]
+        .iter()
+        .enumerate()
+        .map(|(i, start)| {
+            json!({
+                "type":"date","blockID":format!("r{}",i+1),
+                "date":{"content":start,"isNotEmpty":true,"hasEndDate":true,
+                        "content2":1768737600000i64,"isNotEmpty2":true,"isNotTime":true}
+            })
+        })
+        .collect();
+    target["keyValues"].as_array_mut().unwrap().extend([
+        json!({"key":{"id":"day","type":"date"},"values":cells}),
+        json!({"key":{"id":"tags","type":"mSelect"},"values":[
+            {"type":"mSelect","blockID":"r1","mSelect":[{"content":"甲"},{"content":"乙"}]},
+            {"type":"mSelect","blockID":"r2","mSelect":[{"content":"乙"},{"content":"丙"}]},
+            {"type":"mSelect","blockID":"r3","mSelect":[{"content":"甲"},{"content":"乙"}]}
+        ]}),
+    ]);
+    for (i, (field, op)) in [
+        ("day", "Range"),
+        ("tags", "Unique values"),
+        ("tags", "Count unique values"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let cfg = &mut doc["keyValues"][i + 3]["key"]["rollup"];
+        cfg["calc"]["operator"] = json!(op);
+        cfg["keyID"] = json!(field);
+        cfg.as_object_mut().unwrap().remove("filters");
+    }
+    let mut db = Store::open(":memory:").unwrap();
+    let (_, id) = import(&mut db, &doc, &[("storage/av/b.json", target)]);
+    assert_eq!(
+        counts(&db.table(id).unwrap(), "r1"),
+        ["3 天", "甲 乙, 丙", "2"]
+    );
+    db.set_table_rollup(id, 1, "open", 1, "Latest").unwrap();
+    let expected = chrono::DateTime::from_timestamp_millis(1767528000000)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d")
+        .to_string();
+    assert_eq!(counts(&db.table(id).unwrap(), "r1")[0], expected);
+}
+
+#[test]
+fn overflowing_sum_preserves_the_previous_operator_and_revision() {
+    let mut doc = totals();
+    let mut target = prices();
+    doc["keyValues"][3]["key"]["rollup"]["calc"]["operator"] = json!("Count all");
+    for cell in target["keyValues"][2]["values"].as_array_mut().unwrap() {
+        cell["number"]["content"] = json!(1e308);
+    }
+    let mut db = Store::open(":memory:").unwrap();
+    let (_, id) = import(&mut db, &doc, &[("storage/av/b.json", target)]);
+    let before = db.table(id).unwrap();
+    assert_eq!(counts(&before, "r1")[0], "2");
+    assert!(db.set_table_rollup(id, 1, "open", 1, "Sum").is_err());
+    let after = db.table(id).unwrap();
+    assert_eq!(after.revision, before.revision);
+    assert_eq!(counts(&after, "r1"), counts(&before, "r1"));
+    assert_eq!(
+        after.columns[0].rollup.as_ref().unwrap().operator,
+        "Count all"
+    );
+    db.set_table_rollup(id, 1, "open", 1, "Average").unwrap();
+    assert_eq!(
+        counts(&db.table(id).unwrap(), "r1")[0],
+        1e308f64.to_string()
+    );
+}

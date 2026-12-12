@@ -102,6 +102,13 @@ enum Action {
         keyword: String,
         page: usize,
     },
+    SetTableRollup {
+        id: i64,
+        revision: i64,
+        field: String,
+        target_revision: i64,
+        operator: String,
+    },
     SetTableRelation {
         id: i64,
         revision: i64,
@@ -540,6 +547,16 @@ fn run(
             page,
         } => {
             json!(store.relation_candidates(id, revision, &field, &row, &keyword, page)?)
+        }
+        Action::SetTableRollup {
+            id,
+            revision,
+            field,
+            target_revision,
+            operator,
+        } => {
+            store.set_table_rollup(id, revision, &field, target_revision, &operator)?;
+            Value::Null
         }
         Action::SetTableRelation {
             id,

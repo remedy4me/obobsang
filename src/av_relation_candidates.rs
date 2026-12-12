@@ -51,7 +51,10 @@ pub(super) fn eligible(target: &Value, config: &Value) -> Result<Option<HashSet<
     if !config.is_object() {
         return Err(INVALID);
     }
-    let filters = &config["candidateFilters"];
+    eligible_filters(target, &config["candidateFilters"])
+}
+
+pub(super) fn eligible_filters(target: &Value, filters: &Value) -> Result<Option<HashSet<String>>> {
     if filters.is_null() {
         return Ok(None);
     }

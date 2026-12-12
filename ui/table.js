@@ -4,6 +4,7 @@ import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
 import {filterControls} from "./av-filters.js";
 import {optionControls} from "./av-options.js";
+import {rollupControls} from "./av-rollups.js";
 import {relationButton} from "./av-relations.js";
 const $ = id => document.getElementById(id);
 
@@ -316,6 +317,7 @@ function renderTable(api, file, table, state = {}) {
                 stale = true;
                 $("tableFilterOpen").disabled = true;
                 $("tableOptionsOpen").disabled = true;
+                $("tableRollupOpen").disabled = true;
                 error.textContent = label + "已保存，请重新打开视图。" + String(reason);
             }
         } finally {
@@ -323,6 +325,7 @@ function renderTable(api, file, table, state = {}) {
         }
     }
     filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"));
+    rollupControls(table, ready, payload => saveSettings("set_table_rollup", payload, "汇总方式"));
     optionControls(table, ready, (field,edit) => saveSettings("edit_table_option", {field,edit}, "选项"));
     function updateGroup(operation, args) {
         if (!ready()) return;

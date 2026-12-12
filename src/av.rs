@@ -25,6 +25,9 @@ use filter::has_filters;
 mod filter_write;
 #[path = "av_group_write.rs"]
 mod group_write;
+#[path = "av_rollup.rs"]
+mod rollup;
+pub use rollup::RollupSettings;
 #[path = "av_links.rs"]
 mod links;
 #[path = "av_relation_candidates.rs"]
@@ -43,6 +46,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Serialize, Debug)]
 pub struct Column {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub rollup: Option<RollupSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub date_format: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<String>,
@@ -53,6 +58,7 @@ pub struct Column {
 impl Column {
     fn from_key(key: &Value) -> Self {
         Self {
+            rollup: None,
             id: text(&key["id"]).into(),
             name: text(&key["name"]).into(),
             kind: text(&key["type"]).into(),
@@ -650,10 +656,12 @@ impl Store {
                 ordered.push(field);
             }
         }
-        let links = self.view_links(workspace, id, &doc, &ordered)?;
+        let mut links = self.view_links(workspace, id, &doc, &ordered)?;
         for field in &ordered {
             let key = &field["key"];
-            columns.push(Column::from_key(key));
+            let mut column = Column::from_key(key);
+            column.rollup = links.settings(&column.id);
+            columns.push(column);
         }
         let primary = fields
             .iter()
@@ -675,11 +683,9 @@ impl Store {
                             .get(&(text(&key["id"]), row))
                             .copied()
                             .unwrap_or(&Value::Null);
-                        let value = if key["type"] == "rollup"
-                            && key["rollup"]["calc"]["operator"] == "Count all"
-                        {
+                        let value = if key["type"] == "rollup" {
                             let relation = cells.get(&(text(&key["rollup"]["relationKeyID"]), row));
-                            links.count(key, relation.copied())
+                            links.rollup(key, row, relation.copied())
                         } else {
                             cell_text(key, cell, &links)
                         };

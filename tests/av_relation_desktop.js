@@ -148,6 +148,35 @@ window.runRelationSmoke = async (el,input,wait) => {
         await edit(id,ids);
         await finish();
     }
+    // Switch the guide's existing rollup to original values, reopen
+    // to verify persistence, then restore the original operator.
+    const rollup = () => el("avRollupDialog");
+    const changeRollup = async (previous,next) => {
+        check(!el("tableRollupOpen").hidden,"missing rollup editor");
+        el("tableRollupOpen").click();
+        await wait("open rollup editor", () => rollup()?.open);
+        const operator = el("avRollupOperator");
+        check(operator.value === previous && el("avRollupSave").disabled,"incorrect current operator");
+        check(el("avRollupTarget").textContent.includes("书名"),"incorrect rollup target");
+        operator.value = next;
+        operator.dispatchEvent(new Event("change"));
+        check(!el("avRollupSave").disabled,"operator selection");
+        el("avRollupSave").click();
+        await wait("save rollup operator", () => ready() && !rollup());
+        check(!el("tableError").textContent,"rollup save");
+    };
+    input("tableViewName","未保存");
+    el("tableRollupOpen").click();
+    check(!rollup() && el("tableError").textContent.includes("请先保存"),"rollup draft guard");
+    input("tableViewName","");
+    const titles = relation(first).textContent.split("、").join(", ");
+    const single = relation(second).textContent;
+    await changeRollup("Count all","");
+    counts(titles,single,"");
+    await open(authors);
+    counts(titles,single,"");
+    await changeRollup("","Count all");
+    counts(2,1,0);
     await close(true);
     el("cancel").click();
     await wait("close relation resources", () => !el("dialog").open && !el("editor").inert);
