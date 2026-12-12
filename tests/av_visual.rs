@@ -602,3 +602,49 @@ fn unsupported_template_and_calendar_settings_are_preserved_without_writes() {
     );
     assert_eq!(db.value(false), source);
 }
+
+#[test]
+fn explicit_visual_destination_wins_over_filtered_default() {
+    let db = Db::new(&sample());
+    let b = db.create(1, board(false));
+    let filter = json!([{"column":"m","operator":"Contains","value":{"type":"mSelect","mSelect":[{"content":"B","color":"2"}]}}]);
+    db.store.set_table_filters(db.id, 2, &b, filter).unwrap();
+    let view = db.view(&b);
+    assert!(view.visual.as_ref().unwrap().can_add);
+    let row = db
+        .store
+        .add_visual_card(
+            db.id,
+            3,
+            "显式分组",
+            &b,
+            NewCard::Kanban {
+                group: group(&view, "A"),
+            },
+        )
+        .unwrap();
+    assert!(!db.view(&b).rows.iter().any(|r| r.id == row));
+    let data = db.value(false);
+    let entry = data["keyValues"][1]["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["blockID"] == row)
+        .unwrap();
+    assert_eq!(entry["mSelect"], json!([{"content":"A","color":"1"}]));
+
+    let c = db.create(4, calendar());
+    let date = db.view(&c).visual.unwrap().calendar.unwrap().date;
+    db.store.set_table_filters(db.id,5,&c,json!([{"column":date,"operator":"Is empty","value":{"type":"date","date":{"content":0,"isNotEmpty":false}}}])).unwrap();
+    let day = 1772870400000;
+    let row = db
+        .store
+        .add_visual_card(db.id, 6, "显式日历", &c, NewCard::Calendar { day })
+        .unwrap();
+    assert!(!db.view(&c).rows.iter().any(|r| r.id == row));
+    db.store.set_table_filters(db.id, 7, &c, json!([])).unwrap();
+    assert_eq!(
+        db.view(&c).visual.unwrap().items[&row].date.unwrap().start,
+        Some(day)
+    );
+}

@@ -3,6 +3,9 @@
 //! Every branch is validated even when its parent already has a result.
 #[path = "av_filter_date.rs"]
 mod dates;
+#[path = "av_row_defaults.rs"]
+mod defaults;
+pub(super) use defaults::{initial_values, safe_defaults};
 #[path = "av_filter_links.rs"]
 mod links;
 pub(super) use links::Catalog;

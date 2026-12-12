@@ -60,7 +60,7 @@ fn create_in_import_and_link_another_view_to_a_plain_draft() {
     assert!(view.explicit);
     assert_eq!(view.view, inserted.view);
     let t = db.table(file).unwrap();
-    assert!(t.rows.is_empty() && t.can_add_row);
+    assert!(t.rows.is_empty() && t.can_add_row && t.row_actions.add && t.row_actions.manage);
     assert_eq!(
         t.columns
             .iter()

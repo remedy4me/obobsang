@@ -1,0 +1,123 @@
+{
+  "version": "3.9.0-beta.11",
+  "cases": [
+    {
+      "name": "simple",
+      "values": {
+        "block": "新增 simple",
+        "mSelect": [
+          {
+            "content": "获奖",
+            "color": "4"
+          }
+        ],
+        "select": [
+          {
+            "content": "待审核",
+            "color": "3"
+          }
+        ],
+        "text": "ABC",
+        "url": "https://example.org",
+        "email": "test",
+        "phone": "456",
+        "number": 3.25,
+        "checkbox": true
+      },
+      "visible": true
+    },
+    {
+      "name": "fallback",
+      "values": {
+        "block": "新增 fallback",
+        "select": [
+          {
+            "content": "待审核",
+            "color": "3"
+          }
+        ],
+        "number": 7
+      },
+      "visible": true
+    },
+    {
+      "name": "conflict",
+      "values": {
+        "block": "新增 conflict"
+      },
+      "visible": false
+    },
+    {
+      "name": "date",
+      "values": {
+        "block": "新增 date",
+        "date": [
+          1773028800000,
+          true
+        ]
+      },
+      "visible": true
+    },
+    {
+      "name": "range",
+      "values": {
+        "block": "新增 range",
+        "date": [
+          1772859600000,
+          true
+        ]
+      },
+      "visible": true
+    },
+    {
+      "name": "relative",
+      "values": {
+        "block": "新增 relative",
+        "date": [
+          1797051600000,
+          true
+        ]
+      },
+      "visible": true
+    },
+    {
+      "name": "zero",
+      "values": {
+        "block": "新增 zero",
+        "number": 0,
+        "checkbox": false
+      },
+      "visible": true
+    },
+    {
+      "name": "title",
+      "values": {
+        "block": "原版覆盖"
+      },
+      "visible": true,
+      "rust": {
+        "values": {
+          "block": "新增 title"
+        },
+        "visible": false
+      }
+    },
+    {
+      "name": "gallery",
+      "values": {
+        "block": "新增 gallery",
+        "mSelect": [
+          {
+            "content": "获奖",
+            "color": "4"
+          }
+        ]
+      },
+      "visible": true
+    }
+  ],
+  "copy": true,
+  "reorder": true,
+  "remove": true,
+  "reimport": true
+}

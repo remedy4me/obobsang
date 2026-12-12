@@ -281,6 +281,60 @@ impl Predicate {
     }
 }
 
+pub(super) fn default_for_row(node: &Value, key: &Value, now: i64) -> Result<Option<Value>> {
+    let date = Date::read(&node["value"]["date"])?;
+    let mut start = date.content.unwrap_or(now);
+    let mut end = if date.is_not_empty2 {
+        date.content2.ok_or(INVALID)?
+    } else {
+        start
+    };
+    if !node["relativeDate"].is_null() {
+        let (span, _) = Relative::period(&node["relativeDate"], day(now)?)?;
+        start = span.start;
+        end = span.end;
+        if !node["relativeDate2"].is_null() {
+            let (other, _) = Relative::period(&node["relativeDate2"], day(now)?)?;
+            start = start.min(other.start);
+            end = end.max(other.end);
+        }
+    }
+    let shift = |stamp, plus| -> Result<i64> {
+        let local = DateTime::from_timestamp_millis(stamp)
+            .ok_or(RANGE)?
+            .with_timezone(&Local);
+        let result = if plus {
+            local.checked_add_days(Days::new(1))
+        } else {
+            local.checked_sub_days(Days::new(1))
+        };
+        Ok(result.ok_or(RANGE)?.timestamp_millis())
+    };
+    let content = match string(node, "operator")? {
+        "=" | ">=" | "<=" => start,
+        "!=" => return Ok(None),
+        ">" => shift(end, true)?,
+        "<" => shift(start, false)?,
+        "Is between" => {
+            if start.min(end) < now && now < start.max(end) {
+                now
+            } else {
+                start.min(end)
+            }
+        }
+        EMPTY => 0,
+        FILLED => now,
+        _ => return Err(INVALID),
+    };
+    if !crate::av::date::TIMESTAMP_RANGE.contains(&content) {
+        return Err(RANGE);
+    }
+    Ok(Some(
+        serde_json::json!({"content":content,"isNotEmpty":content!=0,"content2":0,"hasEndDate":false,
+        "isNotEmpty2":false,"isNotTime":!boolean(&key["date"],"fillSpecificTime")?,"formattedContent":""}),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

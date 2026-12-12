@@ -172,6 +172,8 @@ enum Action {
     },
     AddVisualCard {
         id: i64,
+        #[serde(default)]
+        versions: std::collections::HashMap<String, String>,
         revision: i64,
         view: String,
         title: String,
@@ -536,8 +538,22 @@ enum Action {
     Graph {
         id: i64,
     },
+    PreviewRowChange {
+        id: i64,
+        revision: i64,
+        request: obobsang::av::RowChange,
+    },
+    ApplyRowChange {
+        id: i64,
+        revision: i64,
+        request: obobsang::av::RowChange,
+        token: [u8; 32],
+    },
     AddTableRow {
         id: i64,
+        view: String,
+        #[serde(default)]
+        versions: std::collections::HashMap<String, String>,
         revision: i64,
         title: String,
     },
@@ -586,6 +602,9 @@ enum Action {
     },
     SaveTable {
         id: i64,
+        view: String,
+        #[serde(default)]
+        versions: std::collections::HashMap<String, String>,
         revision: i64,
         edits: Vec<obobsang::av::CellEdit>,
     },
@@ -1391,11 +1410,12 @@ fn run(
         } => json!(store.configure_visual(id, revision, view.as_deref(), &name, config)?),
         Action::AddVisualCard {
             id,
+            versions,
             revision,
             view,
             title,
             card,
-        } => json!(store.add_visual_card(id, revision, &title, &view, card)?),
+        } => json!(store.append_view_row(id, revision, &view, &title, Some(card), &versions)?),
         Action::MoveBoardCard {
             id,
             revision,
@@ -1413,11 +1433,28 @@ fn run(
         } => json!(store.gallery_cover(id, revision, &view, &row)?),
         Action::GalleryView { id, view } => json!(store.gallery_view(id, &view)?),
         Action::Graph { id } => json!(store.graph(id)?),
-        Action::AddTableRow {
+        Action::PreviewRowChange {
             id,
             revision,
+            request,
+        } => json!(store.preview_row_change(id, revision, request)?),
+        Action::ApplyRowChange {
+            id,
+            revision,
+            request,
+            token,
+        } => json!(store.apply_row_change(id, revision, request, token)?),
+        Action::AddTableRow {
+            id,
+            view,
+            versions,
+            revision,
             title,
-        } => json!(store.add_table_row(id, revision, &title)?),
+        } => json!(if view.is_empty() {
+            store.add_table_row(id, revision, &title)?
+        } else {
+            store.append_view_row(id, revision, &view, &title, None, &versions)?
+        }),
         Action::Backup => {
             let dir = profile(app).join("backups");
             fs::create_dir_all(&dir)?;
@@ -1514,10 +1551,12 @@ fn run(
         Action::Table { id } => json!(store.table(id)?),
         Action::SaveTable {
             id,
+            view,
+            versions,
             revision,
             edits,
         } => {
-            store.save_table(id, revision, edits)?;
+            store.save_view_rows(id, revision, &view, edits, &versions)?;
             Value::Null
         }
         Action::Assets { id } => json!(store.assets(id)?),
@@ -2388,6 +2427,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_fields_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_row_flow_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_create_desktop.js"))

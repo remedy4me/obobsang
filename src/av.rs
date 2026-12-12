@@ -1,3 +1,6 @@
+#[path = "av_rows.rs"]
+mod rows;
+pub use rows::{RowActions, RowChange, RowOperation, RowPlan};
 #[path = "av_field_change.rs"]
 mod field_change;
 pub use field_change::{FieldChange, FieldPlan};
@@ -123,6 +126,7 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub row_actions: RowActions,
     pub view_order: Vec<String>,
     pub formulas: Vec<FormulaStatus>,
     pub visual: Option<Visual>,
@@ -480,7 +484,15 @@ fn new_table_view(doc: &Value, id: &str, layout: &str, name: &str) -> Result<Val
 fn can_add_row(doc: &Value) -> bool {
     can_insert(doc, None)
 }
-fn can_insert(doc: &Value, visual: Option<&str>) -> bool {
+fn can_insert(doc: &Value, active: Option<&str>) -> bool {
+    if !fields::canonical(doc, &["defaultTemplateID"])
+        || !doc["defaultTemplateID"].is_null() && doc["defaultTemplateID"] != ""
+        || array(&doc["automations"]["rules"])
+            .iter()
+            .any(|r| r["enabled"] != false)
+    {
+        return false;
+    }
     let mut primary = 0;
     let mut keys = std::collections::HashSet::new();
     for field in array(&doc["keyValues"]) {
@@ -488,7 +500,13 @@ fn can_insert(doc: &Value, visual: Option<&str>) -> bool {
         let id = text(&key["id"]);
         if id.is_empty()
             || !keys.insert(id)
-            || key["date"]["autoFillNow"] == true
+            || !fields::canonical(key, &["date"])
+            || !key["date"].is_null()
+                && (!fields::canonical(&key["date"], &["autoFillNow", "fillSpecificTime"])
+                    || ["autoFillNow", "fillSpecificTime"]
+                        .iter()
+                        .any(|k| key["date"].get(k).is_some_and(|v| !v.is_boolean()))
+                    || active.is_none() && key["date"]["autoFillNow"] == true)
             || (!field["values"].is_null() && !field["values"].is_array())
         {
             return false;
@@ -501,14 +519,14 @@ fn can_insert(doc: &Value, visual: Option<&str>) -> bool {
         && doc["subItems"]["enabled"] != true
         && views
             .iter()
-            .any(|v| table_layout(v) || visual.is_some() && visual_layout(v))
+            .any(|v| table_layout(v) || active.is_some() && supported_layout(v))
         && views.iter().all(|v| {
             let kind = text(&v["type"]);
             supported_layout(v)
                 && v[kind].is_object()
                 && group_write::check_rule(doc, v).is_ok()
                 && (v["group"].is_null() || !text(&v["id"]).is_empty())
-                && (visual.is_some_and(|id| v["id"] != id)
+                && (active.is_some()
                     || !has_filters(v)
                         && array(&v[kind]["filters"]).is_empty()
                         && array(&v["filters"]).iter().all(|f| {
@@ -575,10 +593,13 @@ impl Store {
         self.read_view(id, view, "visual")
     }
     fn read_view(&self, id: i64, view: &str, mode: &str) -> Result<Table> {
+        let _read = self.0.unchecked_transaction()?;
+        self.project_view(id, view, mode)
+    }
+    fn project_view(&self, id: i64, view: &str, mode: &str) -> Result<Table> {
         let gallery = mode != "table";
         // Option changes may update both sides of a relation. A single
         // snapshot prevents mixing pre-edit filters and post-edit values.
-        let _read = self.0.unchecked_transaction()?;
         let (workspace, revision, doc) = self.av(id)?;
         let layouts = array(&doc["views"]);
         let list = |accept: fn(&Value) -> bool| {
@@ -828,7 +849,7 @@ impl Store {
             Some(Err(error)) => (None, Some(error.to_string())),
             None => (None, None),
         };
-        let visual = selected
+        let mut visual = selected
             .filter(|v| visual_layout(v))
             .map(|v| {
                 visual::project(
@@ -860,7 +881,14 @@ impl Store {
         } else {
             vec![]
         };
+        let row_actions = selected
+            .map(|v| rows::controls(&doc, v, can_edit_filters && group_error.is_none()))
+            .unwrap_or_default();
+        if let Some(v) = visual.as_mut() {
+            v.can_add &= row_actions.add;
+        }
         Ok(Table {
+            row_actions,
             view_order: layouts
                 .iter()
                 .filter(|v| supported_layout(v))
@@ -1030,7 +1058,7 @@ impl Store {
         self.write_table(id, revision, &doc)
     }
     pub fn add_table_row(&self, id: i64, revision: i64, title: &str) -> Result<String> {
-        self.insert_card(id, revision, title, None)
+        self.insert_card(id, revision, title, None, None, &HashMap::new())
     }
     pub fn add_visual_card(
         &self,
@@ -1040,16 +1068,22 @@ impl Store {
         view: &str,
         card: NewCard,
     ) -> Result<String> {
-        self.insert_card(id, revision, title, Some((view, card)))
+        self.insert_card(id, revision, title, Some(view), Some(card), &HashMap::new())
     }
     fn insert_card(
         &self,
         id: i64,
         revision: i64,
         title: &str,
-        initial: Option<(&str, NewCard)>,
+        active: Option<&str>,
+        card: Option<NewCard>,
+        versions: &HashMap<String, String>,
     ) -> Result<String> {
-        let (_, current, mut doc) = self.av(id)?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let (workspace, current, mut doc) = self.av(id)?;
         if current != revision {
             return Err(Error::Conflict);
         }
@@ -1057,10 +1091,16 @@ impl Store {
         if title.is_empty() || title.len() > 4096 || title.contains(['\0', '\r', '\n']) {
             return Err(Error::Invalid("请填写有效的行标题"));
         }
-        let active = initial.as_ref().map(|(view, _)| *view);
-        let initial = initial
-            .map(|(view, card)| visual::initial_value(&doc, view, card))
-            .transpose()?;
+        let initial = if let Some(view) = active {
+            let v = &doc["views"][writable_view_index(&doc, view)?];
+            if visual_layout(v) != card.is_some() {
+                return Err(invalid());
+            }
+            card.map(|card| visual::initial_value(&doc, view, card))
+                .transpose()?
+        } else {
+            None
+        };
         if !can_insert(&doc, active) {
             return Err(Error::Invalid("此视图暂不支持添加独立行"));
         }
@@ -1071,36 +1111,55 @@ impl Store {
             [],
             |r| r.get(0),
         )?;
+        let mut defaults = if let Some(view) = active {
+            rows::defaults(self, workspace, id, &doc, view, versions, now)?
+        } else {
+            HashMap::new()
+        };
         let spec = doc["spec"].as_u64().ok_or_else(invalid)?;
         let mut order = Vec::new();
         for field in doc["keyValues"].as_array_mut().ok_or_else(invalid)? {
             let key = &field["key"];
             let kind = text(&key["type"]);
-            let value = match kind {
-                "block" => {
-                    let mut block = json!({"content":title,"created":now,"updated":now});
-                    for item in array(&field["values"]) {
-                        let existing = text(&item["blockID"]);
-                        if existing.is_empty() || existing == row {
-                            return Err(invalid());
+            let payload = if kind == "select" { "mSelect" } else { kind };
+            let value = if initial.as_ref().is_some_and(|(col, _)| key["id"] == *col) {
+                continue;
+            } else if kind == "date" && key["date"]["autoFillNow"] == true {
+                json!({"content":now,"isNotEmpty":true,"content2":0,"hasEndDate":false,
+                    "isNotEmpty2":false,"isNotTime":key["date"]["fillSpecificTime"]!=true,"formattedContent":""})
+            } else if kind != "block"
+                && let Some(mut initial) = defaults.remove(text(&key["id"]))
+            {
+                initial[payload].take()
+            } else {
+                match kind {
+                    "block" => {
+                        let mut block = json!({"content":title,"created":now,"updated":now});
+                        for item in array(&field["values"]) {
+                            let existing = text(&item["blockID"]);
+                            if existing.is_empty() || existing == row {
+                                return Err(invalid());
+                            }
+                            order.push(json!(existing));
+                            // Legacy detached values may mirror the row ID into block.id.
+                            if spec < 4
+                                && item["isDetached"] == true
+                                && item["block"]["id"] == existing
+                            {
+                                block["id"] = json!(row);
+                            }
                         }
-                        order.push(json!(existing));
-                        // Legacy detached values may mirror the row ID into block.id.
-                        if spec < 4 && item["isDetached"] == true && item["block"]["id"] == existing
-                        {
-                            block["id"] = json!(row);
-                        }
+                        block
                     }
-                    block
+                    "number" => {
+                        json!({"content":0,"isNotEmpty":false,"format":text(&key["numberFormat"]),"formattedContent":""})
+                    }
+                    "text" | "url" | "email" | "phone" => json!({"content":""}),
+                    _ => continue,
                 }
-                "number" => {
-                    json!({"content":0,"isNotEmpty":false,"format":text(&key["numberFormat"]),"formattedContent":""})
-                }
-                "text" | "url" | "email" | "phone" => json!({"content":""}),
-                _ => continue,
             };
             let mut cell = json!({"id":blocks::new_id(&self.0,&stamp)?,"keyID":key["id"],"blockID":row,
-                "type":kind,"createdAt":now,"updatedAt":now,(kind):value});
+                "type":kind,"createdAt":now,"updatedAt":now,(payload):value});
             if kind == "block" {
                 cell["isDetached"] = json!(true);
             }
@@ -1136,8 +1195,14 @@ impl Store {
                 _ => ("table", "rowIds"),
             };
             let mut ids = row_order(view).to_vec();
-            if ids.is_empty() {
-                ids.clone_from(&order);
+            if ids.len() < order.len() {
+                let present: HashSet<_> = ids.iter().map(|v| text(v).to_owned()).collect();
+                ids.extend(
+                    order
+                        .iter()
+                        .filter(|id| !present.contains(text(id)))
+                        .cloned(),
+                );
             }
             if ids.iter().any(|v| !v.is_string() || v == &row) {
                 return Err(invalid());
@@ -1150,10 +1215,11 @@ impl Store {
                 view["itemIds"] = Value::Array(ids);
             }
         }
-        // A new detached row has no assigned options. Refresh all group
-        // memberships so even formerly empty default groups can show it.
+        // Filter and card defaults can assign options, including ones
+        // used by groups in other views.
         group_write::refresh(&self.0, &mut doc, &grouped)?;
         self.write_table(id, revision, &doc)?;
+        tx.commit()?;
         Ok(row)
     }
     fn write_table(&self, id: i64, revision: i64, doc: &Value) -> Result<()> {

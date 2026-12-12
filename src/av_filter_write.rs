@@ -308,7 +308,7 @@ impl Schema<'_> {
     }
 }
 
-fn normalize(
+pub(super) fn normalize(
     doc: &Value,
     input: Value,
     catalog: &filter::Catalog,

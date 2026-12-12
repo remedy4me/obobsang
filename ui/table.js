@@ -1,3 +1,4 @@
+import {rowFeedback,rowManager} from "./av-rows.js";
 import {reviewField} from "./av-field-change.js";
 import {orderedViews,manageViews} from "./av-manage.js";
 import {renameDatabase} from "./av-create.js";
@@ -80,7 +81,11 @@ function renderTable(api, file, table, state = {}) {
     const title = $("tableNewTitle");
     const error = $("tableError");
     const identity = {id:file.id, revision:table.revision};
+    const versions=Object.fromEntries((table.filter_fields||[]).filter(f=>f.linked).map(f=>[f.id,f.linked.version]));
     const active = table.view;
+    const rowNotice=$("tableRowNotice");
+    rowNotice.hidden=true;
+    rowNotice.textContent="";
     const visual = table.visual;
     const gallery = table.gallery || visual?.cards;
     // Browsing dates and month/week mode are local to this open editor.
@@ -117,7 +122,7 @@ function renderTable(api, file, table, state = {}) {
     if (gallery) {
         cards.style.setProperty("--card-width", gallery.width + "px");
         cards.classList.toggle("compact", gallery.compact);
-        $("galleryNotice").textContent = "画廊只读，临时排序和关键词仅在当前窗口生效。";
+        $("galleryNotice").textContent = "画廊中不能直接编辑单元格。临时排序和关键词仅在当前窗口生效。";
         sortField.replaceChildren(new Option("视图原序", "-1"), ...table.columns.map((c, index) =>
             new Option(c.name || c.kind, String(index))));
         sortField.value = String(sort);
@@ -202,7 +207,20 @@ function renderTable(api, file, table, state = {}) {
         });
         return tr;
     }
-    if (!grouped && !visual) for (const node of nodes) node.element = buildRow(node);
+    if (!grouped && !visual) {
+        const request=(row,operation)=>({view:active,row,operation,versions});
+        const attach=rowManager({table,ready,run,manual:()=>sort<0&&!$("tableFilter").value,host:gallery?cards:$("tableRows"),
+            preview:(row,operation)=>api("preview_row_change",{...identity,request:request(row,operation)}),
+            commit:async(row,operation,plan)=>{
+                const result=await api("apply_row_change",{...identity,request:request(row,operation),token:plan.token});
+                const removed=operation.kind==="remove";
+                await refreshRows(viewState(flat),removed?[]:[result.row],removed?"已移除独立行":operation.kind==="copy"?"已复制独立行":"已调整当前视图的行序");
+            }});
+        for (const node of nodes) {
+            node.element=buildRow(node);
+            attach?.(node.element);
+        }
+    }
     const drawGroups = grouped && !visual && groupRenderer(table, nodes, buildRow, (group, folded) =>
         updateGroup("fold_table_group", {group, folded}), draw);
     function draw() {
@@ -267,7 +285,8 @@ function renderTable(api, file, table, state = {}) {
     $("tableFilter").oninput = draw;
     error.textContent = "";
     name.value = title.value = "";
-    $("tableAddForm").hidden = !!gallery || grouped || !table.can_add_row;
+    $("tableAddForm").hidden = !!visual || grouped || !(active?table.row_actions?.add:table.can_add_row);
+    title.placeholder=table.has_filters?"独立行标题 · 其他字段按筛选填充":"新增独立行的标题";
     $("tableViewTools").hidden = !table.views.length && !table.galleries.length && !table.boards.length && !table.calendars.length && !table.can_add_view;
     name.parentElement.hidden = $("tableRenameView").hidden = $("tableAddView").hidden = !!gallery;
     $("tableRenameView").disabled = !active || !!gallery;
@@ -345,6 +364,22 @@ function renderTable(api, file, table, state = {}) {
         const current = view ? await api(operation, {id:file.id, view})
                              : await api("table", {id:file.id});
         renderTable(api, file, current, {...state,calendars});
+        return current;
+    }
+    function feedback(current,ids,message){
+        const rendered=new Map([...dialog.querySelectorAll("[data-row]")].map(e=>[e.dataset.row,e]));
+        let note=rowFeedback(current,ids,message);
+        const changed=new Set(ids);
+        if(ids.length&&ids.every(id=>!rendered.has(id))&&current.rows.some(row=>changed.has(row.id)))
+            note+=" 受临时关键词、折叠分组或日期范围影响，当前未显示。";
+        rowNotice.textContent=note;
+        rowNotice.hidden=false;
+        if(ids.length===1)rendered.get(ids[0])?.scrollIntoView({block:"nearest"});
+    }
+    async function refreshRows(state,ids,message){
+        try{feedback(await reload(active,state),ids,message);}
+        catch(reason){stale=true;error.textContent=message+"，重新加载失败，请关闭后重开。"+String(reason);
+            $("tableAddForm").hidden=true;$("tableSave").disabled=true;}
     }
     function hasDraft() {
         return changes.size || name.value.trim() || title.value.trim();
@@ -371,15 +406,18 @@ function renderTable(api, file, table, state = {}) {
         try {
             const scroller = gallery ? cards : $("tableScroll");
             const top = scroller.scrollTop, left = scroller.scrollLeft;
-            const result = await api(operation, {...identity, ...payload});
+            const scoped=operation==="save_table"||operation==="add_visual_card";
+            const result = await api(operation, {...identity,...(scoped?{view:active,versions}:{}), ...payload});
             try {
                 if (operation==="configure_visual") {
                     await reload(result, payload.view ? viewState(flat) : undefined, true);
                     if (!payload.view) { cards.scrollTo(0,0); return; }
                 } else {
                     const next = viewState(flat);
-                    if (operation==="add_visual_card") next.filter = "";
-                    await reload(active, next);
+                    const fresh=await reload(active,next);
+                    if(operation==="add_visual_card")feedback(fresh,[result],"已添加独立卡片");
+                    if(operation==="save_table")feedback(fresh,payload.edits.map(e=>e.row),"已保存修改");
+                    if(operation==="set_table_relation")feedback(fresh,[payload.row],"已保存关联");
                 }
                 scroller.scrollTop = top;
                 scroller.scrollLeft = left;
@@ -403,7 +441,6 @@ function renderTable(api, file, table, state = {}) {
             dialog.inert = false;
         }
     }
-    const versions=Object.fromEntries((table.filter_fields||[]).filter(f=>f.linked).map(f=>[f.id,f.linked.version]));
     filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters,versions}, "筛选"),
         filters=>api("preview_table_filters",{...identity,view:active,filters,versions}));
     $("tableRenameDatabase").onclick=()=>{
@@ -486,31 +523,30 @@ function renderTable(api, file, table, state = {}) {
     $("tableRenameView").onclick = () => writeView(false);
     $("tableAddForm").onsubmit = event => {
         event.preventDefault();
-        if (gallery) return;
+        if (visual||grouped||stale||$("tableAddForm").hidden) return;
         if (changes.size) {
             error.textContent = "请先保存单元格修改，再添加新行。";
             return;
         }
         run(async () => {
             const viewDraft = name.value;
-            const row = await api("add_table_row", {...identity, title:title.value});
+            const row = await api("add_table_row", {...identity,view:active,versions,title:title.value});
             title.value = "";
-            await reload(active, {flat});
+            await refreshRows(viewState(flat),[row],"已添加独立行");
             name.value = viewDraft;
-            const inserted = [...$("tableRows").rows].find(tr => tr.dataset.row === row);
-            inserted?.scrollIntoView({block:"nearest"});
         });
     };
     $("tableSave").disabled = true;
     $("tableSave").onclick = () => run(async () => {
-        await api("save_table", {...identity, edits:[...changes.values()]});
+        const edits=[...changes.values()];
+        await api("save_table", {...identity,view:active,versions,edits});
         changes.clear();
         $("tableSave").disabled = true;
         const filtered = table.has_filters && !table.filter_error;
         const recalculate = table.formulas.length>0;
         if (flat || filtered || recalculate || hasDraft()) {
             const rowDraft = title.value, viewDraft = name.value;
-            await reload(active, flat || filtered || recalculate ? viewState(flat && !!hasDraft()) : undefined);
+            await refreshRows(flat || filtered || recalculate ? viewState(flat && !!hasDraft()) : undefined,edits.map(e=>e.row),"已保存修改");
             title.value = rowDraft;
             name.value = viewDraft;
         } else {

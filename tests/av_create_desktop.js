@@ -46,6 +46,7 @@ window.runCreateDatabaseSmoke=async (el,input,wait)=>{
     check(!el("insertAvDialog") && el("tableError").textContent,"unsaved guard");
     el("tableAddRow").click();
     await wait("add first row",()=>ready() && el("tableRows").rows.length===1);
+    await window.runRowFlowSmoke(el,input,wait);
     el("tableRenameDatabase").click();
     input("insertAvName","联测共享库");
     await submit();

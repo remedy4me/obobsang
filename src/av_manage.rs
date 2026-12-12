@@ -130,7 +130,13 @@ fn references(value: &Value, id: &str) -> bool {
         _ => false,
     }
 }
-fn guard_delete(db: &Connection, workspace: i64, file: i64, doc: &Value, id: &str) -> Result<()> {
+pub(super) fn guard_delete(
+    db: &Connection,
+    workspace: i64,
+    file: i64,
+    doc: &Value,
+    id: &str,
+) -> Result<()> {
     if references(doc, id) {
         return Err(LINKED);
     }
