@@ -3,6 +3,7 @@
 mod catalog;
 mod details;
 mod edits;
+mod order;
 mod render;
 mod schema;
 mod search;
@@ -233,7 +234,9 @@ pub(super) fn query(db: &Connection, op: &str, v: &Value) -> Result<Value> {
         | "getAttributeViewPrimaryKeyValues"
         | "getAttributeViewFilterSort"
         | "getAttributeViewItemStatuses" => required_string(v, "id")?,
-        "getAttributeViewKeysByID"
+        "getAttributeViewRowSort"
+        | "getAttributeViewAddingBlockDefaultValues"
+        | "getAttributeViewKeysByID"
         | "getAttributeViewKeysByAvID"
         | "getAttributeViewFieldViews"
         | "getMirrorDatabaseBlocks"
@@ -261,6 +264,20 @@ pub(super) fn query(db: &Connection, op: &str, v: &Value) -> Result<Value> {
         }
     }
     let result = match op {
+        "getAttributeViewRowSort" => order::preview(av.as_ref().ok_or(UNAVAILABLE)?, v)?,
+        "getAttributeViewAddingBlockDefaultValues" => {
+            let av = av.as_ref().ok_or(UNAVAILABLE)?;
+            let block = required_string(v, "blockID")?;
+            let view = av.current(block, field(v, "viewID")?)?;
+            crate::av::api_defaults(
+                db,
+                &av.doc,
+                view,
+                field(v, "groupID")?,
+                field(v, "previousID")?,
+                field(v, "addingBlockID")?,
+            )?
+        }
         "getAttributeViewKeysByID"
         | "getAttributeViewKeysByAvID"
         | "searchAttributeViewRollupDestKeys"

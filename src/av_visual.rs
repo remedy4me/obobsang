@@ -183,7 +183,7 @@ fn writable(doc: &Value, view: &Value) -> bool {
         && group_write::check_rule(doc, view).is_ok()
 }
 fn sortable(v: &Value) -> bool {
-    [&v["sorts"], &v["kanban"]["sorts"]]
+    [&v["sorts"], &v[text(&v["type"])]["sorts"]]
         .into_iter()
         .all(|x| x.is_null() || x.as_array().is_some_and(Vec::is_empty))
 }
@@ -765,9 +765,26 @@ impl Store {
             return Err(Error::Conflict);
         }
         let index = writable_view_index(&doc, view)?;
+        if !super::board_layout(&doc["views"][index]) {
+            return Err(MOVE);
+        }
+        self.move_group_card(workspace, id, &mut doc, index, edit)?;
+        self.write_table(id, revision, &doc)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn move_group_card(
+        &self,
+        workspace: i64,
+        id: i64,
+        doc: &mut Value,
+        index: usize,
+        edit: BoardMove,
+    ) -> Result<()> {
         let v = &doc["views"][index];
-        if !super::board_layout(v)
-            || !writable(&doc, v)
+        if !matches!(text(&v["type"]), "table" | "gallery" | "kanban")
+            || !writable(doc, v)
             || !sortable(v)
             || edit.from.is_empty()
             || edit.to.is_empty()
@@ -775,8 +792,8 @@ impl Store {
         {
             return Err(MOVE);
         }
-        let all = group_write::rows(&doc, v)?;
-        let grouping = groups::build(&doc, v, &all)?.ok_or(MOVE)?;
+        let all = group_write::rows(doc, v)?;
+        let grouping = groups::build(doc, v, &all)?.ok_or(MOVE)?;
         let source = grouping
             .groups
             .iter()
@@ -797,8 +814,8 @@ impl Store {
             return Err(MOVE);
         }
         if has_filters(v) {
-            let catalog = self.filter_catalog(workspace, id, &doc)?;
-            let visible = filter::with_links(&doc, v, Some(&catalog))?;
+            let catalog = self.filter_catalog(workspace, id, doc)?;
+            let visible = filter::with_links(doc, v, Some(&catalog))?;
             if !visible.contains(&edit.row)
                 || !edit.after.is_empty() && !visible.contains(&edit.after)
                 || grouping.hide_empty && !dest.rows.iter().any(|r| visible.contains(r))
@@ -819,7 +836,7 @@ impl Store {
                 return Ok(());
             }
         } else {
-            let field = column(&doc, &grouping.field).ok_or(MOVE)?;
+            let field = column(doc, &grouping.field).ok_or(MOVE)?;
             let cell = array(&field["values"])
                 .iter()
                 .find(|c| c["blockID"] == edit.row);
@@ -843,7 +860,7 @@ impl Store {
                 row: edit.row.clone(),
                 text: json!(selected).to_string(),
             };
-            if !choices::apply(&self.0, &mut doc, &change, now)? {
+            if !choices::apply(&self.0, doc, &change, now)? {
                 return Err(MOVE);
             }
             let primary = doc["keyValues"]
@@ -872,7 +889,7 @@ impl Store {
                 now
             });
             pk["block"]["updated"] = json!(now);
-            group_write::refresh(&self.0, &mut doc, &HashSet::from([grouping.field]))?;
+            group_write::refresh(&self.0, doc, &HashSet::from([grouping.field]))?;
         }
         let cache = doc["views"][index]["groups"]
             .as_array_mut()
@@ -884,8 +901,6 @@ impl Store {
             return Err(MOVE);
         }
         cache["groupItemIds"] = json!(order);
-        self.write_table(id, revision, &doc)?;
-        tx.commit()?;
         Ok(())
     }
 }

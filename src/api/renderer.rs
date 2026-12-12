@@ -227,6 +227,56 @@ fn av_in(request: &Value) -> Result<Option<&str>> {
 }
 
 impl Editors {
+    /// Row previews follow the selected view of this editor and carrier.
+    /// A preview does not open a view or move its revision.
+    pub fn view_preview(&self, store: &Store, path: &str, body: &Value) -> Result<Value> {
+        if !matches!(
+            path,
+            "/api/av/getAttributeViewRowSort" | "/api/av/getAttributeViewAddingBlockDefaultValues"
+        ) {
+            return Err(BAD);
+        }
+        let mut query = body.clone();
+        let args = query.as_object_mut().ok_or(BAD)?;
+        let session = args.remove("obobsangSession");
+        let selected = session
+            .as_ref()
+            .and_then(Value::as_str)
+            .and_then(|s| self.0.get(s))
+            .and_then(|e| e.views.get(body["avID"].as_str()?))
+            .and_then(|av| av.carriers.get(body["blockID"].as_str()?));
+        if body["viewID"].as_str().unwrap_or_default().is_empty()
+            && let Some(view) = selected.filter(|id| !id.is_empty())
+        {
+            query["viewID"] = view.clone().into();
+        }
+        Ok(store.api(path, &query))
+    }
+
+    /// Convert the renderer's separate grouping request to the same atomic
+    /// transaction flow used by cell edits. No stored version comes from JS.
+    pub fn group_request(&self, body: &Value) -> Result<(Value, Value)> {
+        use serde_json::json;
+        let session = key(&body["obobsangSession"])?;
+        let av = body["avID"].as_str().ok_or(BAD)?;
+        let carrier = body["blockID"].as_str().ok_or(BAD)?;
+        let view = self
+            .0
+            .get(session)
+            .and_then(|e| e.views.get(av))
+            .and_then(|v| v.carriers.get(carrier))
+            .ok_or(BAD)?;
+        let data = body.get("group").ok_or(BAD)?;
+        if !body["ignoreRows"].is_null() && !body["ignoreRows"].is_boolean() {
+            return Err(BAD);
+        }
+        let write = json!({"reqId":1,"session":session,"transactions":[{"doOperations":[{
+            "action":"setAttrViewGroup","avID":av,"blockID":carrier,"viewID":view,"data":data}]}]});
+        let render = json!({"id":av,"blockID":carrier,"obobsangSession":session,"viewID":view,
+            "ignoreRows":body["ignoreRows"].as_bool().unwrap_or(false)});
+        Ok((write, render))
+    }
+
     pub fn render_view(&mut self, store: &Store, body: &Value) -> Result<Value> {
         let Some(editor) = body["obobsangSession"]
             .as_str()

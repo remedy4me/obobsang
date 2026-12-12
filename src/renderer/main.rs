@@ -64,6 +64,24 @@ impl Kernel {
             return response;
         }
         match path {
+            "/api/av/getAttributeViewRowSort"
+            | "/api/av/getAttributeViewAddingBlockDefaultValues" => self
+                .editors
+                .view_preview(&self.notes, path, body)
+                .unwrap_or_else(failure),
+            "/api/av/setAttrViewGroup" => {
+                let (write, refresh) = match self.editors.group_request(body) {
+                    Ok(pair) => pair,
+                    Err(error) => return failure(error),
+                };
+                let response = self.journal.submit(&self.notes, &mut self.editors, &write);
+                if response["code"] != 0 {
+                    return response;
+                }
+                self.editors
+                    .render_view(&self.notes, &refresh)
+                    .unwrap_or_else(failure)
+            }
             "/api/av/renderAttributeView" => self
                 .editors
                 .render_view(&self.notes, body)

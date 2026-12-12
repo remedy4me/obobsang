@@ -1,7 +1,17 @@
 //! Translate native renderer operations into the same validated editor
 //! mutations used by local AV tools, under the caller's immediate transaction.
 use super::*;
+#[path = "av_renderer_defaults.rs"]
+mod defaults;
+#[path = "av_renderer_order.rs"]
+mod order;
+pub(crate) use order::api_order;
+#[path = "av_renderer_groups.rs"]
+mod presentation;
+#[path = "av_renderer_settings.rs"]
+mod settings;
 use crate::api::valid;
+pub(crate) use defaults::api_defaults;
 const BAD: Error = Error::Invalid("此数据库操作的值、范围或配置不受支持");
 
 fn native(v: &Value) -> Result<&str> {
@@ -20,62 +30,9 @@ fn primary(doc: &Value) -> Result<&Value> {
         .ok_or(BAD)
 }
 
-// Protyle serializes even a plain AV text cell as Kramdown followed by
-// paragraph and document IALs. Preserve that source byte for byte. Only
-// accept a single literal paragraph that agrees with the text projection.
-// Never flatten an existing rich cell whose structure we cannot verify.
-fn literal_rich(value: &Value) -> Result<()> {
-    let rich = &value["rich"];
-    if rich.is_null() {
-        return Ok(());
-    }
-    if rich["format"] != "kramdown"
-        || rich["spec"] != 1
-        || rich.as_object().is_none_or(|m| m.len() != 3)
-    {
-        return Err(BAD);
-    }
-    let content = value["content"].as_str().ok_or(BAD)?;
-    let source = rich["content"].as_str().ok_or(BAD)?;
-    if source.len() > 1 << 20
-        || content.is_empty()
-        || content.contains(['\n', '\r', '\0'])
-        || content.contains("{:")
-        || content.contains("((")
-        || content.contains("{{")
-        || content.contains("$$")
-        || content.contains("<<")
-    {
-        return Err(BAD);
-    }
-    let tail = source
-        .strip_prefix(content)
-        .and_then(|v| v.strip_prefix('\n'))
-        .ok_or(BAD)?;
-    let (p, d) = tail.split_once("\n\n").ok_or(BAD)?;
-    fn ial(s: &str) -> Result<&str> {
-        s.strip_prefix("{: id=\"")
-            .and_then(|s| s.strip_suffix("\"}"))
-            .filter(|v| valid(v))
-            .ok_or(BAD)
-    }
-    if ial(p)? == ial(d)? {
-        return Err(BAD);
-    }
-    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-    let mut plain = String::new();
-    for event in Parser::new(content) {
-        match event {
-            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
-            Event::Text(t) => plain.push_str(&t),
-            _ => return Err(BAD),
-        }
-    }
-    if plain != content {
-        return Err(BAD);
-    }
-    Ok(())
-}
+#[path = "av_renderer_rich.rs"]
+mod rich;
+pub(crate) use rich::primary_dom;
 
 fn input_cells(op: &Value) -> &[Value] {
     if op["action"] == "updateAttrViewCells" {
@@ -85,10 +42,10 @@ fn input_cells(op: &Value) -> &[Value] {
     }
 }
 
-fn patch_text_sources(doc: &mut Value, op: &Value, restore: bool) -> Result<()> {
+fn patch_sources(doc: &mut Value, op: &Value, restore: bool) -> Result<()> {
     for cell in input_cells(op)
         .iter()
-        .filter(|c| c["data"]["type"] == "text")
+        .filter(|c| matches!(text(&c["data"]["type"]), "text" | "block"))
     {
         let key = doc["keyValues"]
             .as_array_mut()
@@ -105,14 +62,21 @@ fn patch_text_sources(doc: &mut Value, op: &Value, restore: bool) -> Result<()> 
             }
             continue;
         };
+        let kind = text(&cell["data"]["type"]);
+        let dest = &mut value[kind];
         if restore {
-            let rich = &cell["data"]["text"]["rich"];
+            let incoming = &cell["data"][kind];
+            let rich = if kind == "block" {
+                rich::primary_source(incoming)?
+            } else {
+                incoming["rich"].clone()
+            };
             if !rich.is_null() {
-                value["text"]["rich"] = rich.clone()
+                dest["rich"] = rich
             }
-        } else if !value["text"]["rich"].is_null() {
-            literal_rich(&value["text"])?;
-            value["text"].as_object_mut().ok_or(BAD)?.remove("rich");
+        } else if !dest["rich"].is_null() {
+            rich::literal_rich(dest)?;
+            dest.as_object_mut().ok_or(BAD)?.remove("rich");
         }
     }
     Ok(())
@@ -126,9 +90,11 @@ fn cell_data(kind: &str, data: &Value) -> Result<String> {
     match kind {
         "text" | "phone" | "email" | "url" | "block" => {
             if kind == "text" {
-                literal_rich(v)?
+                rich::literal_rich(v)?
             }
-            if kind != "text" && !v["rich"].is_null() || !text(&v["richBlockDOM"]).is_empty() {
+            if kind != "block"
+                && (kind != "text" && !v["rich"].is_null() || !text(&v["richBlockDOM"]).is_empty())
+            {
                 return Err(BAD);
             }
             Ok(v["content"].as_str().ok_or(BAD)?.to_owned())
@@ -202,6 +168,10 @@ fn edits(doc: &Value, view: &Value, op: &Value) -> Result<Vec<CellEdit>> {
             }
             if kind == "block"
                 && (old["isDetached"] != true
+                    || data.get("isDetached").is_some_and(|flag| flag != true)
+                    || data["block"]
+                        .get("id")
+                        .is_some_and(|id| id != "" && id != row)
                     || !text(&old["block"]["id"]).is_empty() && old["block"]["id"] != row)
             {
                 return Err(BAD);
@@ -289,6 +259,13 @@ fn appearance(view: &mut Value, op: &Value) -> Result<()> {
                 }
                 column["width"] = value.clone();
             }
+            "setAttrViewColAlign"
+                if kind == "table"
+                    && matches!(value.as_str(), Some("" | "left" | "center" | "right"))
+                    && fields::canonical(column, &["align"]) =>
+            {
+                column["align"] = value.clone()
+            }
             "setAttrViewColWrap" => column["wrap"] = value.as_bool().ok_or(BAD)?.into(),
             _ => return Err(BAD),
         }
@@ -357,7 +334,7 @@ impl Store {
     ) -> Result<Value> {
         let selected = &doc["views"][index];
         let name = text(&selected["id"]);
-        if !can_insert(doc, Some(name)) || !selected["group"].is_null() {
+        if !can_insert(doc, Some(name)) {
             return Err(BAD);
         }
         rows::orders_ok(doc)?;
@@ -367,7 +344,10 @@ impl Store {
             |r| r.get(0),
         )?;
         let stamp = blocks::stamp(&self.0)?;
-        let defaults = rows::defaults(self, workspace, file, doc, name, &HashMap::new(), now)?;
+        let mut defaults = rows::defaults(self, workspace, file, doc, name, &HashMap::new(), now)?;
+        let group_id = text(&op["groupID"]);
+        let previous = text(&op["previousID"]);
+        defaults::group_value(doc, selected, group_id, previous, &mut defaults)?;
         let sources = op["srcs"]
             .as_array()
             .filter(|a| !a.is_empty() && a.len() <= 256)
@@ -437,7 +417,9 @@ impl Store {
                     value["date"] = json!({"content":now,"isNotEmpty":true,"content2":0,"hasEndDate":false,"isNotEmpty2":false,"isNotTime":key["date"]["fillSpecificTime"]!=true,"formattedContent":""});
                 } else if let Some(init) = defaults.get(text(&key["id"])) {
                     let slot = if kind == "select" { "mSelect" } else { kind };
-                    value[slot] = init[slot].clone();
+                    if slot != "mSelect" || !array(&init[slot]).is_empty() {
+                        value[slot] = init[slot].clone();
+                    }
                 } else {
                     continue;
                 }
@@ -475,6 +457,22 @@ impl Store {
             }
         }
         group_write::refresh(&self.0, doc, &changed)?;
+        if !group_id.is_empty() {
+            let group = doc["views"][index]["groups"]
+                .as_array_mut()
+                .ok_or(BAD)?
+                .iter_mut()
+                .find(|g| g["id"] == group_id)
+                .ok_or(BAD)?;
+            let order = group["groupItemIds"].as_array_mut().ok_or(BAD)?;
+            let expected = order.len();
+            order.retain(|id| !inserted.contains(id));
+            if order.len() + inserted.len() != expected {
+                return Err(BAD);
+            }
+            let at = position(order, previous, text)?;
+            order.splice(at..at, inserted.iter().cloned());
+        }
         Ok(json!({"insertedItemIDs":inserted,"existingItemIDs":null}))
     }
 }
@@ -511,9 +509,9 @@ impl Store {
                     .iter()
                     .map(|edit| edit.row.clone())
                     .collect::<HashSet<_>>();
-                patch_text_sources(&mut doc, op, false)?;
+                patch_sources(&mut doc, op, false)?;
                 let now = self.apply_table_edits(&mut doc, changes)?;
-                patch_text_sources(&mut doc, op, true)?;
+                patch_sources(&mut doc, op, true)?;
                 let titles = doc["keyValues"]
                     .as_array_mut()
                     .ok_or(BAD)?
@@ -529,6 +527,23 @@ impl Store {
             }
             "insertAttrViewBlock" => {
                 result = self.renderer_insert(file, workspace, &mut doc, index, op)?
+            }
+            "sortAttrViewRow" if !op["data"].is_null() => order::apply(&mut doc, index, op)?,
+            "sortAttrViewRow"
+                if !text(&op["groupID"]).is_empty() || !text(&op["targetGroupID"]).is_empty() =>
+            {
+                self.move_group_card(
+                    workspace,
+                    file,
+                    &mut doc,
+                    index,
+                    BoardMove {
+                        row: native(&op["id"])?.into(),
+                        from: native(&op["groupID"])?.into(),
+                        to: native(&op["targetGroupID"])?.into(),
+                        after: text(&op["previousID"]).into(),
+                    },
+                )?;
             }
             "removeAttrViewBlock" | "sortAttrViewRow" => {
                 let moving = action == "sortAttrViewRow";
@@ -592,6 +607,9 @@ impl Store {
                     Some(prev),
                 )?;
             }
+            "updateAttrViewColOptions" => {
+                options::renderer_options(&self.0, &mut doc, native(&op["id"])?, &op["data"])?;
+            }
             "setAttrViewName" if op["id"] == doc["id"] => {
                 let name = op["data"].as_str().ok_or(BAD)?;
                 if name.len() > 4096 || name.chars().any(char::is_control) {
@@ -602,7 +620,15 @@ impl Store {
             "sortAttrViewCol" | "setAttrViewColHidden" | "updateAttrViewCol" => {
                 layout(&mut doc, index, op)?
             }
-            "setAttrViewColWidth"
+            "setAttrViewGroup"
+            | "removeAttrViewGroup"
+            | "foldAttrViewGroup"
+            | "foldAttrViewGroups"
+            | "hideAttrViewGroup"
+            | "hideAttrViewAllGroups"
+            | "sortAttrViewGroup" => presentation::apply(&self.0, &mut doc, index, op)?,
+            "setAttrViewColAlign"
+            | "setAttrViewColWidth"
             | "setAttrViewColsWidth"
             | "setAttrViewColWrap"
             | "setAttrViewColPin" => appearance(&mut doc["views"][index], op)?,
@@ -634,7 +660,7 @@ impl Store {
                 doc["views"][index]["filters"] = filters;
                 filter::evaluate(&doc, &doc["views"][index])?;
             }
-            _ => return Err(BAD),
+            _ => settings::apply(&mut doc, index, op)?,
         }
         if doc["spec"].as_i64().is_some_and(|s| s >= 2) {
             for view in doc["views"].as_array_mut().ok_or(BAD)? {

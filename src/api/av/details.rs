@@ -13,7 +13,12 @@ pub(super) fn normalize(db: &Connection, doc: &Value, value: &Value) -> Result<V
     let mut result = value.clone();
     let item = &mut result["block"];
     if value["isDetached"] == true {
-        item.as_object_mut().ok_or(INVALID)?.remove("refSubtype");
+        let block = item.as_object_mut().ok_or(INVALID)?;
+        block.remove("refSubtype");
+        block.remove("richBlockDOM");
+        if let Some(dom) = crate::av::primary_dom(item) {
+            item["richBlockDOM"] = dom.into();
+        }
     } else if !matches!(text(&item["refSubtype"]), "d" | "s") {
         let block = text(&value["block"]["id"]);
         let key = format!("custom-sy-av-s-text-{}", text(&doc["id"]));

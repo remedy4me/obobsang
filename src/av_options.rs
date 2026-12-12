@@ -265,6 +265,71 @@ impl<'a> Change<'a> {
     }
 }
 
+// Native Protyle sends the full option list before choosing a newly
+// created value. Preserve all stored attributes, including those not in
+// the frontend contract. Renames, deletion and recoloring need a separate
+// workspace-wide reference transaction and are not implied by this list.
+pub(super) fn renderer_options(
+    db: &rusqlite::Connection,
+    doc: &mut Value,
+    field: &str,
+    data: &Value,
+) -> Result<()> {
+    let options = data
+        .as_array()
+        .filter(|v| !v.is_empty() && v.len() <= 1024)
+        .ok_or_else(invalid)?;
+    if !can_add_view(doc) {
+        return Err(invalid());
+    }
+    let column = doc["keyValues"]
+        .as_array_mut()
+        .ok_or_else(invalid)?
+        .iter_mut()
+        .find(|kv| kv["key"]["id"] == field)
+        .ok_or_else(invalid)?;
+    let start = describe(column).ok_or_else(invalid)?;
+    if options.len() < start.options.len()
+        || !super::fields::canonical(&column["key"], &["options"])
+    {
+        return Err(invalid());
+    }
+    let mut names = Vec::with_capacity(options.len());
+    let mut unique = HashSet::new();
+    for entry in options {
+        let name = entry["name"]
+            .as_str()
+            .filter(|s| s.trim() == *s)
+            .ok_or_else(invalid)?;
+        let color = entry["color"].as_str().ok_or_else(invalid)?;
+        let desc = entry
+            .get("desc")
+            .map_or(Some(""), Value::as_str)
+            .ok_or_else(invalid)?;
+        if !unique.insert(name)
+            || desc.trim() != desc
+            || entry.as_object().is_none_or(|m| {
+                m.keys()
+                    .any(|k| !matches!(k.as_str(), "name" | "color" | "desc" | "resolvedColor"))
+            })
+        {
+            return Err(invalid());
+        }
+        let old = start.options.iter().find(|o| o.name == name);
+        if old.is_some_and(|o| o.color != color) {
+            return Err(invalid());
+        }
+        let change = Change::checked(&start, old.map(|_| name), Some((name, color, desc)))?;
+        if old.is_none_or(|o| o.desc != desc) {
+            change.apply(column)?;
+        }
+        names.push(name.to_owned());
+    }
+    reorder(column, &names)?;
+    group_write::option_changed(db, doc, field, None, None, &HashSet::new())?;
+    Ok(())
+}
+
 // AVs are stored either at the workspace root or directly under a notebook.
 // An asset with a similar path cannot be an AV or a dependency.
 fn database_id<'a>(path: &'a str, books: &HashSet<String>) -> Option<&'a str> {

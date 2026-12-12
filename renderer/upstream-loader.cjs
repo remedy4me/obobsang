@@ -29,6 +29,18 @@ module.exports = function edit(source) {
     if (file==="protyle/render/av/render.ts") {
         source=source.replace(" : fetchAVRender({"," : fetchAVRender({obobsangSession:protyle.id,");
     }
+    if (file==="protyle/render/av/groups.ts") {
+        source=source.replaceAll('fetchSyncPost("/api/av/setAttrViewGroup", {',
+            'fetchSyncPost("/api/av/setAttrViewGroup", {obobsangSession:options.protyle.id,');
+    }
+    if (file==="protyle/render/av/row.ts" || file==="protyle/render/av/gallery/item.ts") {
+        source=source.replace('fetchPost("/api/av/getAttributeViewAddingBlockDefaultValues", {',
+            'fetchPost("/api/av/getAttributeViewAddingBlockDefaultValues", {obobsangSession:options.protyle.id,');
+    }
+    if (file==="protyle/render/av/rowSort.ts") {
+        source=source.replace('fetchPost("/api/av/getAttributeViewRowSort", {',
+            'fetchPost("/api/av/getAttributeViewRowSort", {obobsangSession:protyle.id,');
+    }
     if (file==="protyle/util/paste.ts") {
         source=source.replace("files = event.clipboardData.files;",`
             files = event.clipboardData.files;

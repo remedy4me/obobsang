@@ -18,7 +18,7 @@ fn keys(v: &Value, allowed: &str) -> Result<()> {
     }
 }
 
-fn op_response(op: &Value, av: &Database) -> Result<Value> {
+pub(super) fn op_response(op: &Value, av: &Database) -> Result<Value> {
     let mut out = json!({
         "action":"","data":null,"id":"","rootID":"","parentID":"","previousID":"","nextID":"",
         "retData":null,"blockIDs":null,"blockID":"","deckID":"","avID":"","srcIDs":null,
@@ -33,7 +33,8 @@ fn op_response(op: &Value, av: &Database) -> Result<Value> {
         match key.as_str() {
             "data" => {}
             "action" | "name" | "type" | "format" if value.is_string() => {}
-            "id" | "avID" | "keyID" | "rowID" | "previousID" | "blockID" | "viewID"
+            "id" | "avID" | "keyID" | "rowID" | "previousID" | "blockID" | "viewID" | "groupID"
+            | "targetGroupID"
                 if value.as_str().is_some_and(|s| s.is_empty() || valid(s)) => {}
             "cellUpdates" | "srcIDs" | "srcs" if value.is_array() => {}
             "context"
@@ -49,6 +50,18 @@ fn op_response(op: &Value, av: &Database) -> Result<Value> {
         out[key] = value.clone()
     }
     let action = text(&out["action"]);
+    if !text(&out["groupID"]).is_empty()
+        && !matches!(
+            action,
+            "sortAttrViewRow"
+                | "insertAttrViewBlock"
+                | "updateAttrViewCell"
+                | "updateAttrViewCells"
+        )
+        || !text(&out["targetGroupID"]).is_empty() && action != "sortAttrViewRow"
+    {
+        return Err(BAD);
+    }
     match action {
         "doUpdateUpdated" => {
             if !av.carriers.iter().any(|c| out["id"] == c.id) || !text(&out["avID"]).is_empty() {
@@ -161,6 +174,15 @@ impl Store {
                             budget = budget.checked_sub(bytes).ok_or(LIMIT)?;
                             let (next, ret) =
                                 self.renderer_av_op(av.file, revision, text(&view["id"]), &output)?;
+                            if action == "sortAttrViewRow"
+                                && output["data"].get("validateGroup").is_some()
+                                && !rows(&output["data"]["rowOrder"]["sorts"]).is_empty()
+                            {
+                                let fresh =
+                                    catalog.get(&tx, av_id, &mut budget)?.ok_or(UNAVAILABLE)?;
+                                let candidate = fresh.current(block, text(&view["id"]))?;
+                                order::verify(&fresh, candidate, &output["data"])?;
+                            }
                             revision = next;
                             output["retData"] = ret;
                             actions += 1;

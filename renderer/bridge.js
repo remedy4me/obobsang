@@ -68,7 +68,7 @@
     })});
     function dispatch(path,body) {
         const ready=writes.then(()=>invoke("renderer_request",{path,body}));
-        if(path==="/api/transactions") {
+        if(path==="/api/transactions"||path==="/api/av/setAttrViewGroup") {
             ready.then(ret=>{ if(ret.code!==0) failed(ret); },()=>failed());
         }
         if (!/^\/api\/\w+\/(?:get|ls|list|search|check|fullTextSearch|render)/.test(path)) {

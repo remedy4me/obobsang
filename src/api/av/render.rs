@@ -144,6 +144,25 @@ fn columns<'a>(av: &'a Database, view: &Value, table: bool) -> Result<(Vec<Colum
     Ok((cols, Value::Array(meta)))
 }
 
+pub(super) fn sort_collections<'a, 'b: 'a>(
+    av: &Database,
+    view: &Value,
+    collections: impl Iterator<Item = &'a mut Vec<&'b str>>,
+) -> Result<()> {
+    if rows(&view["sorts"]).is_empty() {
+        return Ok(());
+    }
+    let (cols, _) = columns(av, view, view["type"] == "table")?;
+    let mut remaining = 500000usize;
+    for items in collections {
+        remaining = remaining
+            .checked_sub(items.len().saturating_mul(rows(&view["sorts"]).len()))
+            .ok_or(LIMIT)?;
+        sort_rows(items, &cols, &view["sorts"])?;
+    }
+    Ok(())
+}
+
 fn sort_rows(ids: &mut [&str], columns: &[Column], sorts: &Value) -> Result<()> {
     if rows(sorts).len() > 32 || rows(sorts).len().saturating_mul(ids.len()) > 500_000 {
         return Err(LIMIT);
@@ -497,6 +516,9 @@ pub(super) fn render(db: &Connection, v: &Value) -> Result<(Value, i64)> {
         for g in grouping.groups {
             let stored = cache.get(g.id.as_str()).ok_or(UNSUPPORTED)?;
             let mut child = out.clone();
+            for prop in ["desc", "icon", "hideAttrViewName"] {
+                child[prop] = stored[prop].clone();
+            }
             child["id"] = g.id.clone().into();
             child["group"] = Value::Null;
             child["groupValue"] = stored["groupVal"].clone();

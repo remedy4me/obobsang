@@ -1,5 +1,6 @@
 #[path = "av_renderer.rs"]
 mod renderer;
+pub(crate) use renderer::{api_defaults, api_order, primary_dom};
 #[path = "av_rows.rs"]
 mod rows;
 pub use rows::{RowActions, RowChange, RowOperation, RowPlan};

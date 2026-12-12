@@ -803,3 +803,319 @@ fn protyle_displays_membership_next_to_a_carrier_without_granting_a_binding() {
             .is_err()
     );
 }
+
+#[test]
+fn protyle_new_row_previews_defaults_without_writing() {
+    let mut doc = editable_av();
+    let db = fixture(&doc);
+    let op = "getAttributeViewAddingBlockDefaultValues";
+    let req = json!({"avID":AV,"blockID":CARRIER,"previousID":SECOND,"groupID":""});
+    assert_eq!(read(&db, op, req.clone()), json!({"values":null}));
+    for prop in ["blockID", "viewID", "groupID"] {
+        let mut bad = req.clone();
+        bad[prop] = DOC.into();
+        assert_ne!(request(&db, op, bad)["code"], 0);
+    }
+    doc["views"][0]["filters"] = json!([{"combination":"and","filters":[{"column":TEXT,"operator":"=","value":{"type":"text","text":{"content":"new"}}}]}]);
+    let db = fixture(&doc);
+    let version = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+            .1
+    };
+    let old = version();
+    let preview = read(&db, op, req);
+    assert_eq!(preview["values"][TEXT]["text"]["content"], "new");
+    assert_eq!(preview["values"][TEXT]["keyID"], TEXT);
+    assert!(preview["values"][TEXT].get("blockID").is_none());
+    assert_eq!(version(), old);
+}
+
+#[test]
+fn drag_receipts_check_full_order_sort_conflicts_and_undo() {
+    let mut doc = editable_av();
+    doc["views"][0]["sorts"] = json!([{"column":TEXT,"order":"ASC"}]);
+    doc["views"][0]["pageSize"] = 1.into();
+    let db = fixture(&doc);
+    let read_view = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+    };
+    let preview = read(
+        &db,
+        "getAttributeViewRowSort",
+        json!({"avID":AV,"blockID":CARRIER,"viewID":VIEW,"groupID":"","itemIDs":[SECOND],"previousID":"","nextID":FIRST}),
+    );
+    assert_eq!(preview["conflict"], true);
+    let op = &preview["doOperations"][0];
+    assert_eq!(
+        op["data"]["rowOrder"],
+        json!({"sorts":[],"itemIDs":[SECOND,FIRST],"groups":{}})
+    );
+    assert_eq!(op["data"]["expected"]["sorts"], doc["views"][0]["sorts"]);
+    let before = read_view();
+    for key in ["expected", "rowOrder"] {
+        let mut invalid = op.clone();
+        invalid["data"][key]["itemIDs"] = json!([FIRST, FIRST]);
+        assert!(
+            db.renderer_av_transactions_for(AV, &batch(json!([invalid])), before.1)
+                .is_err()
+        );
+        assert_eq!(read_view().1, before.1);
+    }
+    let (_, next) = db
+        .renderer_av_transactions_for(AV, &batch(preview["doOperations"].clone()), before.1)
+        .unwrap();
+    assert_eq!(read_view().0["data"]["view"]["rows"][0]["id"], SECOND);
+    assert!(
+        db.renderer_av_transactions_for(AV, &batch(preview["doOperations"].clone()), next)
+            .is_err()
+    );
+    db.renderer_av_transactions_for(AV, &batch(preview["undoOperations"].clone()), next)
+        .unwrap();
+    assert_eq!(
+        read_view().0["data"]["view"]["sorts"],
+        doc["views"][0]["sorts"]
+    );
+}
+
+#[test]
+fn grouped_rows_refresh_membership_and_preserve_other_choices() {
+    let mut doc = editable_av();
+    let status = "20261025000000-status1";
+    doc["keyIDs"].as_array_mut().unwrap().push(status.into());
+    doc["keyValues"].as_array_mut().unwrap().push(json!({
+        "key":{"id":status,"name":"Status","type":"mSelect","options":[{"name":"Red","color":"5"},{"name":"Green","color":"2"},{"name":"Blue","color":"4"}]},
+        "values":[{"id":"20261025000001-value00","keyID":status,"type":"mSelect","blockID":FIRST,"mSelect":[{"content":"Red","color":"5"},{"content":"Green","color":"2"}]}]
+    }));
+    doc["views"][0]["table"]["columns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":status}));
+    let db = fixture(&doc);
+    let snap = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+    };
+    let apply = |op: Value| db.renderer_av_transactions_for(AV, &batch(json!([op])), snap().1);
+    let mut group = json!({"action":"setAttrViewGroup","avID":AV,"blockID":CARRIER,
+        "data":{"field":status,"method":0,"range":null,"order":0,"hideEmpty":false}});
+    apply(group.clone()).unwrap();
+    let grouped = snap();
+    let view = &grouped.0["data"]["view"];
+    assert_eq!(view["group"]["order"], 3);
+    let groups = &view["groups"];
+    let id = |name: &str| {
+        groups
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|g| g["name"] == name)
+            .unwrap()["id"]
+            .clone()
+    };
+    let (red, blue) = (id("Red"), id("Blue"));
+    let drag = json!({"action":"sortAttrViewRow","avID":AV,"blockID":CARRIER,"viewID":VIEW,"id":FIRST,"groupID":red,"targetGroupID":blue,"previousID":""});
+    let mut bad = drag.clone();
+    bad["targetGroupID"] = DOC.into();
+    assert!(apply(bad).is_err());
+    assert_eq!(snap().1, grouped.1);
+    apply(drag.clone()).unwrap();
+    assert!(apply(drag).is_err());
+    let result = read(&db, "getAttributeView", json!({"id":AV}));
+    let values = &result["av"]["keyValues"][2]["values"];
+    assert_eq!(values[0]["id"], "20261025000001-value00");
+    assert_eq!(values[0]["mSelect"][0]["content"], "Green");
+    assert_eq!(values[0]["mSelect"][1]["content"], "Blue");
+    let previous = snap().1;
+    for attr in [
+        json!({"method":2,"field":status}),
+        json!({"field":status,"valueSource":"rendered"}),
+        json!({"field":status,"order":5}),
+    ] {
+        group["data"] = attr;
+        assert!(apply(group.clone()).is_err());
+        assert_eq!(snap().1, previous);
+    }
+}
+
+#[test]
+fn presentation_settings_are_view_scoped_and_rejected_atomically() {
+    let mut doc = editable_av();
+    let gallery = "20261025120000-gallery";
+    doc["views"].as_array_mut().unwrap().push(json!({"id":gallery,"type":"gallery","name":"Shelf","itemIds":[FIRST,SECOND],"gallery":{"id":gallery,"fields":[{"id":KEY},{"id":TEXT}],"showIcon":true,"cardWidth":210}}));
+    let db = fixture(&doc);
+    let render = |view: &str| {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER,"viewID":view}))
+            .unwrap()
+    };
+    let rev = render(gallery).1;
+    let setting = |action: &str, value: Value| json!({"action":action,"avID":AV,"blockID":CARRIER,"viewID":gallery,"data":value});
+    let width = setting("setAttrViewCardWidth", json!(300));
+    for invalid in [
+        setting("setAttrViewCardWidth", json!(601)),
+        setting("setAttrViewCardAspectRatioValue", json!(-1)),
+        setting("setAttrViewWrapField", json!("true")),
+        json!({"action":"setAttrViewViewIcon","avID":AV,"id":gallery,"data":"<svg onload=alert(1)>"}),
+        json!({"action":"sortAttrViewView","avID":AV,"id":gallery,"previousID":DOC}),
+    ] {
+        assert!(
+            db.renderer_av_transactions_for(AV, &batch(json!([width, invalid])), rev)
+                .is_err()
+        );
+        assert_eq!(render(gallery).1, rev);
+    }
+    db.renderer_av_transactions_for(
+        AV,
+        &batch(json!([width,setting("setAttrViewShowIcon",json!(false)),
+        {"action":"setAttrViewViewName","avID":AV,"id":gallery,"data":" Renamed "},
+        {"action":"sortAttrViewView","avID":AV,"id":gallery,"previousID":""}])),
+        rev,
+    )
+    .unwrap();
+    let result = render(gallery).0;
+    assert_eq!(result["data"]["view"]["cardWidth"], 300);
+    assert_eq!(result["data"]["view"]["showRelationIcon"], true);
+    assert_eq!(result["data"]["views"][0]["name"], "Renamed");
+    assert_eq!(render(VIEW).0["data"]["view"]["name"], "本月");
+}
+
+#[test]
+fn detached_primary_two_paragraph_dom_round_trips_and_undo_clears_source() {
+    let db = fixture(&editable_av());
+    let snap = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+    };
+    let title = |name: &str| {
+        let paragraph = |idx: usize, id: &str, content: &str| {
+            format!(
+                "<div data-node-id=\"{id}\" data-node-index=\"{idx}\" data-type=\"NodeParagraph\" class=\"p\" updated=\"{}\"><div contenteditable=\"true\" spellcheck=\"false\">{content}</div><div class=\"protyle-attr\" contenteditable=\"false\">\u{200b}</div></div>",
+                &id[..14]
+            )
+        };
+        let dom = paragraph(1, "20261212113546-l6oum66", name)
+            + &paragraph(2, "20261212113547-v6iw1kf", "");
+        json!({"action":"updateAttrViewCell","avID":AV,"blockID":CARRIER,"keyID":KEY,"rowID":FIRST,"id":"20240208155932-xyjs1na",
+            "data":{"id":"20240208155932-xyjs1na","type":"block","keyID":KEY,"blockID":FIRST,"isDetached":true,"block":{"content":name,"icon":"","rich":null,"richBlockDOM":dom}}})
+    };
+    let first = title("star");
+    let edit = |v: Value| db.renderer_av_transactions_for(AV, &batch(json!([v])), snap().1);
+    edit(first.clone()).unwrap();
+    let (render, revision) = snap();
+    let stored = &render["data"]["view"]["rows"][0]["cells"][0]["value"]["block"];
+    assert_eq!(
+        stored["richBlockDOM"],
+        first["data"]["block"]["richBlockDOM"]
+    );
+    assert_eq!(
+        stored["rich"]["content"],
+        "star\n{: id=\"20261212113546-l6oum66\"}\n\n{: id=\"20261212113547-v6iw1kf\"}"
+    );
+    let mut mismatch = first.clone();
+    mismatch["data"]["block"]["content"] = "Another".into();
+    let mut invalid = first.clone();
+    invalid["data"]["block"]["richBlockDOM"] = "<script>bad()</script>".into();
+    let mut bound = first.clone();
+    bound["data"]["isDetached"] = false.into();
+    let mut foreign = first.clone();
+    foreign["data"]["block"]["id"] = CARRIER.into();
+    for bad in [
+        mismatch,
+        invalid,
+        bound,
+        foreign,
+        title("<span>styled</span>"),
+        title("**styled**"),
+    ] {
+        assert!(edit(bad).is_err());
+        assert_eq!(snap().1, revision);
+    }
+    edit(title("再次")).unwrap();
+    let mut plain = first;
+    plain["data"]["block"] = json!({"content":"三体","icon":""});
+    edit(plain).unwrap();
+    let latest = snap().0;
+    let row = &latest["data"]["view"]["rows"][0]["cells"][0]["value"];
+    assert_eq!(row["block"]["content"], "三体");
+    assert_eq!(row["id"], "20240208155932-xyjs1na");
+    assert!(row["block"].get("rich").is_none());
+    assert!(row["block"].get("richBlockDOM").is_none());
+}
+
+#[test]
+fn option_list_cannot_delete_rename_or_recolor_existing_references() {
+    let mut doc = editable_av();
+    doc["keyValues"][1] = json!({"key":{"id":TEXT,"name":"Category","type":"select","options":[{"name":"X","color":"2","extension":"preserve"}]},
+        "values":[{"id":"20240208155932-xyjs1nc","keyID":TEXT,"blockID":FIRST,"type":"select","mSelect":[{"content":"X","color":"2"}]}]});
+    let db = fixture(&doc);
+    let op =
+        |data: Value| json!({"action":"updateAttrViewColOptions","avID":AV,"id":TEXT,"data":data});
+    let rev = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+            .1
+    };
+    let old = rev();
+    for invalid in [
+        json!([]),
+        json!([{"name":"X","color":"5"}]),
+        json!([{"name":"Y","color":"2"}]),
+        json!([{"name":"X","color":"2"},{"name":"X","color":"2"}]),
+    ] {
+        assert!(
+            db.renderer_av_transactions_for(AV, &batch(json!([op(invalid)])), old)
+                .is_err()
+        );
+        assert_eq!(rev(), old);
+    }
+    let add = op(json!([{"name":"Y","color":"4"},{"name":"X","color":"2"}]));
+    let mut select = change_author("");
+    select["data"] = json!({"type":"select","mSelect":[{"content":"Y","color":"4"}]});
+    db.renderer_av_transactions_for(AV, &batch(json!([add, select])), old)
+        .unwrap();
+    let result = read(&db, "getAttributeView", json!({"id":AV}));
+    let field = &result["av"]["keyValues"][1];
+    assert_eq!(field["key"]["options"][0]["name"], "Y");
+    assert_eq!(field["values"][0]["mSelect"][0]["content"], "Y");
+}
+
+#[test]
+fn the_original_group_editor_needs_the_active_view_and_an_explicit_rule() {
+    use obobsang::api::renderer::Editors;
+    let mut doc = editable_av();
+    let status = "20261025000000-status1";
+    doc["keyIDs"].as_array_mut().unwrap().push(status.into());
+    doc["keyValues"].as_array_mut().unwrap().push(json!({
+        "key":{"id":status,"name":"状态","type":"mSelect","options":[{"name":"Green","color":"2"}]},
+        "values":[{"id":"20261025000001-value00","keyID":status,"type":"mSelect","blockID":FIRST,"mSelect":[{"content":"Green","color":"2"}]}]
+    }));
+    doc["views"][0]["table"]["columns"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id":status}));
+    let db = fixture(&doc);
+    let mut editor = Editors::default();
+    let render = json!({"id":AV,"blockID":CARRIER,"obobsangSession":"protyle"});
+    let query = json!({"avID":AV,"blockID":CARRIER,"obobsangSession":"protyle","groupID":"","previousID":SECOND});
+    let preview = "/api/av/getAttributeViewAddingBlockDefaultValues";
+    assert_eq!(
+        editor.view_preview(&db, preview, &query).unwrap()["code"],
+        0
+    );
+    let group = json!({"avID":AV,"blockID":CARRIER,"obobsangSession":"protyle","ignoreRows":true,
+        "group":{"field":status,"method":0,"range":null,"order":0,"hideEmpty":false}});
+    assert!(editor.group_request(&group).is_err());
+    editor
+        .open(&db, &json!({"id":DOC,"obobsangSession":"protyle"}))
+        .unwrap();
+    assert!(editor.group_request(&group).is_err());
+    editor.render_view(&db, &render).unwrap();
+    assert!(editor.group_request(&query).is_err());
+    let (write, refresh) = editor.group_request(&group).unwrap();
+    editor.apply(&db, &write).unwrap();
+    let result = editor.render_view(&db, &refresh).unwrap();
+    assert_eq!(result["data"]["view"]["group"]["field"], status);
+    editor.close("protyle");
+    assert!(editor.group_request(&group).is_err());
+}
