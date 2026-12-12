@@ -40,6 +40,45 @@ fn webdav() -> Result<(repository::webdav::Remote, DavInput), Box<dyn std::error
     Ok((remote, data))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct S3Input {
+    endpoint: String,
+    region: String,
+    bucket: String,
+    path_style: bool,
+    access_key: String,
+    secret_key: String,
+    session_token: Option<String>,
+    #[serde(default)]
+    key: String,
+}
+
+impl Drop for S3Input {
+    fn drop(&mut self) {
+        self.endpoint.zeroize();
+        self.access_key.zeroize();
+        self.secret_key.zeroize();
+        self.session_token.zeroize();
+        self.key.zeroize();
+    }
+}
+
+fn s3() -> Result<(repository::s3::Remote, S3Input), Box<dyn std::error::Error>> {
+    let data: S3Input =
+        serde_json::from_str(&secret()?).map_err(|_| "请从标准输入提供一行有效的 S3 配置 JSON")?;
+    let remote = repository::s3::Remote::new(
+        &data.endpoint,
+        &data.region,
+        &data.bucket,
+        data.path_style,
+        &data.access_key,
+        &data.secret_key,
+        data.session_token.as_deref(),
+    )?;
+    Ok((remote, data))
+}
+
 fn secret() -> Result<Zeroizing<String>, Box<dyn std::error::Error>> {
     let stdin = io::stdin();
     if stdin.is_terminal() {
@@ -156,6 +195,22 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 &secret()?,
             )?);
         }
+        [cmd] if cmd == "s3-head" => {
+            let (remote, _) = s3()?;
+            return print_json(remote.head()?);
+        }
+        [cmd, destination] if cmd == "s3-pull" => {
+            let (remote, settings) = s3()?;
+            return print_json(remote.pull(Path::new(destination), &settings.key)?);
+        }
+        [cmd, repo, token] if cmd == "s3-push" => {
+            let (remote, settings) = s3()?;
+            return print_json(remote.push(
+                Path::new(repo),
+                &settings.key,
+                token.to_str().ok_or("无效的远端版本")?,
+            )?);
+        }
         [cmd] if cmd == "webdav-head" => {
             let (remote, _) = webdav()?;
             return print_json(remote.head()?);
@@ -227,7 +282,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-merge-preview 基线 本地 远端 | repo-merge 基线 本地 远端 新仓库 | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | write-routes | write 数据库 接口 | serve 数据库 端口（只读，需 server 功能） | serve-write 数据库 端口（读写，需 server 功能）"
+                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | s3-head | s3-pull 新仓库 | s3-push 仓库 远端版本 | webdav-head | webdav-pull 新仓库 | webdav-push 仓库 远端版本 | repo-create 数据目录 新仓库 [旧仓库] | repo-merge-preview 基线 本地 远端 | repo-merge 基线 本地 远端 新仓库 | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | write-routes | write 数据库 接口 | serve 数据库 端口（只读，需 server 功能） | serve-write 数据库 端口（读写，需 server 功能）"
                     .into(),
             );
         }

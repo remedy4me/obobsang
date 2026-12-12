@@ -2467,6 +2467,7 @@ dependencies = [
  "html5ever",
  "math-core",
  "pulldown-cmark",
+ "quick-xml",
  "regex",
  "rquickjs",
  "rusqlite",

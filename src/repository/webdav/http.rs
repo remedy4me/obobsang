@@ -1,4 +1,4 @@
-use super::{CONFLICT, INVALID, Result};
+use super::{CONFLICT, INVALID, Result, s3::Signer};
 use crate::Error;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
@@ -13,19 +13,23 @@ use ureq::{
 use url::{Host, Url};
 use zeroize::Zeroizing;
 
-pub(super) const NETWORK: Error =
-    Error::Invalid("WebDAV 连接、证书或传输失败，请检查网络与远端状态");
+pub(super) const NETWORK: Error = Error::Invalid("远端连接、证书或传输失败，请检查网络与远端状态");
 pub(super) const CONDITIONS: Error =
-    Error::Invalid("WebDAV 服务不支持可靠的条件写入或强 ETag，已停止发布");
+    Error::Invalid("远端服务不支持可靠的条件写入或强 ETag，已停止发布");
 const BAD_URL: Error = Error::Invalid("请输入不含凭据、查询或片段的 HTTPS 地址和相对同步目录");
-const LIMIT: Error = Error::Invalid("WebDAV 请求数、传输量或耗时超过限制");
+const LIMIT: Error = Error::Invalid("远端请求数、传输量或耗时超过限制");
 
 /// A fixed origin and directory. Credentials never go in a URL, log or redirect.
 pub struct Remote {
     agent: Agent,
-    authorization: Zeroizing<String>,
+    auth: Auth,
     folders: Vec<String>,
     pub(super) base: String,
+}
+
+enum Auth {
+    Basic(Zeroizing<String>),
+    Signed(Box<Signer>),
 }
 
 pub(super) struct Session<'a> {
@@ -39,6 +43,7 @@ pub(super) struct Session<'a> {
 pub(super) struct Resource {
     pub data: Vec<u8>,
     pub etag: Option<String>,
+    pub version: Option<String>,
 }
 
 impl Resource {
@@ -118,7 +123,32 @@ impl Remote {
         let mut auth = Zeroizing::new(String::with_capacity(6 + creds.len().div_ceil(3) * 4));
         auth.push_str("Basic ");
         STANDARD.encode_string(creds.as_bytes(), &mut auth);
-        let agent = Agent::config_builder()
+        Ok(Self {
+            agent: Self::agent(),
+            auth: Auth::Basic(auth),
+            folders,
+            base: url.to_string(),
+        })
+    }
+
+    pub(super) fn s3(signer: Signer) -> Self {
+        Self {
+            agent: Self::agent(),
+            folders: Vec::new(),
+            base: format!("{}repo", signer.root),
+            auth: Auth::Signed(Box::new(signer)),
+        }
+    }
+
+    pub(super) fn signer(&self) -> Option<&Signer> {
+        match &self.auth {
+            Auth::Signed(signer) => Some(signer),
+            Auth::Basic(_) => None,
+        }
+    }
+
+    fn agent() -> Agent {
+        Agent::config_builder()
             .http_status_as_error(false)
             .max_redirects(0)
             .proxy(None)
@@ -128,13 +158,7 @@ impl Remote {
             .timeout_connect(Some(Duration::from_secs(6)))
             .user_agent("obobsang-webdav/1")
             .build()
-            .new_agent();
-        Ok(Self {
-            agent,
-            authorization: auth,
-            folders,
-            base: url.to_string(),
-        })
+            .new_agent()
     }
     pub(super) fn session(&self) -> Session<'_> {
         Session {
@@ -181,12 +205,9 @@ impl Session<'_> {
             return Err(LIMIT);
         }
         self.requests.set(self.requests.get() + 1);
-        let mut auth = HeaderValue::from_str(&self.remote.authorization).map_err(|_| INVALID)?;
-        auth.set_sensitive(true);
         let mut req = Request::builder()
             .method(method)
             .uri(url)
-            .header("Authorization", auth)
             .header("Accept-Encoding", "identity")
             .header("Cache-Control", "no-cache, no-store");
         match guard {
@@ -195,6 +216,14 @@ impl Session<'_> {
             Some(_) => return Err(CONDITIONS),
             _ => {}
         }
+        req = match &self.remote.auth {
+            Auth::Basic(secret) => {
+                let mut auth = HeaderValue::from_str(secret).map_err(|_| INVALID)?;
+                auth.set_sensitive(true);
+                req.header("Authorization", auth)
+            }
+            Auth::Signed(signer) => signer.sign(req, body.unwrap_or_default())?,
+        };
         let response = if let Some(body) = body {
             self.account(body.len())?;
             self.remote.agent.run(
@@ -207,12 +236,11 @@ impl Session<'_> {
         }
         .map_err(|_| NETWORK)?;
         match response.status().as_u16() {
-            300..=399 => Err(Error::Invalid(
-                "WebDAV 不跟随重定向，请直接指定最终服务地址",
-            )),
-            401 | 403 | 407 => Err(Error::Invalid("WebDAV 认证失败或权限不足")),
+            300..=399 => Err(Error::Invalid("远端不跟随重定向，请直接指定最终服务地址")),
+            401 | 403 | 407 => Err(Error::Invalid("远端认证失败或权限不足")),
+            409 if self.remote.signer().is_some() => Err(CONFLICT),
             423 => Err(CONFLICT),
-            429 => Err(Error::Invalid("WebDAV 请求过于频繁，请稍后再试")),
+            429 => Err(Error::Invalid("远端请求过于频繁，请稍后再试")),
             500..=599 => Err(NETWORK),
             _ => Ok(response),
         }
@@ -222,7 +250,10 @@ impl Session<'_> {
         format!("{}/{key}", self.remote.base)
     }
     pub fn get(&self, key: &str, limit: u64) -> Result<Option<Resource>> {
-        let mut response = self.request("GET", &self.path(key), None, None)?;
+        self.get_url(&self.path(key), limit)
+    }
+    pub(super) fn get_url(&self, url: &str, limit: u64) -> Result<Option<Resource>> {
+        let mut response = self.request("GET", url, None, None)?;
         match response.status().as_u16() {
             404 => return Ok(None),
             200 => {}
@@ -259,6 +290,22 @@ impl Session<'_> {
         if h.get_all("ETag").iter().count() > 1 {
             return Err(INVALID);
         }
+        let version = if self.remote.signer().is_some() {
+            if h.get_all("x-amz-version-id").iter().count() > 1 {
+                return Err(INVALID);
+            }
+            h.get("x-amz-version-id")
+                .map(|v| {
+                    v.to_str()
+                        .ok()
+                        .filter(|value| !value.is_empty() && value.len() <= 1024)
+                        .map(str::to_owned)
+                        .ok_or(INVALID)
+                })
+                .transpose()?
+        } else {
+            None
+        };
         let mut data = Vec::new();
         response
             .body_mut()
@@ -270,7 +317,11 @@ impl Session<'_> {
         if data.len() as u64 > limit || length.is_some_and(|n| n != data.len() as u64) {
             return Err(INVALID);
         }
-        Ok(Some(Resource { data, etag }))
+        Ok(Some(Resource {
+            data,
+            etag,
+            version,
+        }))
     }
     pub fn required(&self, key: &str, limit: u64) -> Result<Resource> {
         self.get(key, limit)?.ok_or(INVALID)
@@ -312,6 +363,9 @@ impl Session<'_> {
         Ok(())
     }
     pub fn mkdir(&self, key: &str) -> Result<()> {
+        if self.remote.signer().is_some() {
+            return Ok(());
+        }
         self.collection(&self.path(key))
     }
 }

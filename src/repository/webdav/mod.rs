@@ -3,6 +3,7 @@
 pub(super) mod graph;
 mod http;
 mod lease;
+pub mod s3;
 
 use super::{
     Aes256Gcm, Error, INDEX_MAX, Index, OBJECT_MAX, Result, compress, decompress, json, key,
@@ -16,10 +17,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, path::Path};
 
-const INVALID: Error = Error::Invalid("WebDAV 仓库响应不完整、无效或超限");
-const CONFLICT_TEXT: &str = "WebDAV 仓库已变化或被其他设备占用，请重新核对版本";
+const INVALID: Error = Error::Invalid("远端仓库响应不完整、无效或超限");
+const CONFLICT_TEXT: &str = "远端仓库已变化或被其他设备占用，请重新核对版本";
 const CONFLICT: Error = Error::Invalid(CONFLICT_TEXT);
-const UNCERTAIN: Error = Error::Invalid("未能确认 WebDAV 主引用是否已发布，请先重新查询远端版本");
+const UNCERTAIN: Error = Error::Invalid("未能确认远端主引用是否已发布，请先重新查询远端版本");
 const LATEST: &str = "refs/latest";
 const CATALOG: &str = "indexes-v2.json";
 
@@ -38,6 +39,8 @@ pub struct Head {
     pub token: String,
     pub indexes: usize,
     pub catalog_current: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sequence_current: Option<bool>,
 }
 
 /// Read-only review of a verified upload. Bind confirmation to the exact
@@ -59,6 +62,8 @@ pub struct Published {
     pub uploaded: usize,
     pub reused: usize,
     pub catalog_current: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sequence_current: Option<bool>,
     pub lease_released: bool,
 }
 
@@ -85,6 +90,7 @@ struct State {
     reference: Option<Resource>,
     catalog: Option<Resource>,
     entries: Catalog,
+    sequence: Option<s3::Sequence>,
 }
 
 fn condition(value: Option<&Resource>) -> Result<Guard<'_>> {
@@ -97,10 +103,11 @@ fn condition(value: Option<&Resource>) -> Result<Guard<'_>> {
 impl Session<'_> {
     fn state(&self) -> Result<State> {
         let reference = self.get(LATEST, 40)?;
-        let latest = reference
+        let mut latest = reference
             .as_ref()
             .map(|r| graph::reference(&r.data).map(str::to_string))
             .transpose()?;
+        let sequence = self.sequence(reference.as_ref(), &mut latest)?;
         let catalog = self.get(CATALOG, INDEX_MAX)?;
         let entries: Catalog = if let Some(raw) = &catalog {
             parse(&decompress(&raw.data, INDEX_MAX)?)?
@@ -122,9 +129,16 @@ impl Session<'_> {
         } else {
             let mut sha = Sha256::new();
             sha.update(self.remote.base.as_bytes());
+            if let Some(s) = &sequence {
+                sha.update(s.hash);
+                sha.update(digest(latest.as_deref().unwrap_or_default().as_bytes()));
+            }
             for r in [&reference, &catalog].into_iter().flatten() {
                 sha.update(digest(&r.data));
                 sha.update(digest(r.etag.as_deref().unwrap_or_default().as_bytes()));
+                if let Some(version) = &r.version {
+                    sha.update(digest(version.as_bytes()));
+                }
             }
             sha.finalize().iter().map(|b| format!("{b:02x}")).collect()
         };
@@ -134,7 +148,9 @@ impl Session<'_> {
                 token,
                 indexes: entries.indexes.len(),
                 catalog_current,
+                sequence_current: sequence.as_ref().map(|s| s.current),
             },
+            sequence,
             reference,
             catalog,
             entries,
@@ -243,7 +259,7 @@ impl Remote {
             .head
             .latest
             .as_deref()
-            .ok_or(Error::Invalid("WebDAV 远端没有可拉取的快照"))?;
+            .ok_or(Error::Invalid("远端没有可拉取的快照"))?;
         let stage = private_dir(&parent)?;
         let name = format!("indexes/{id}");
         let packed = dav.required(&name, INDEX_MAX)?.data;
@@ -315,11 +331,14 @@ impl Remote {
         let state = dav.expected(expected)?;
         condition(state.reference.as_ref())?;
         condition(state.catalog.as_ref())?;
+        if let Some(seq) = &state.sequence {
+            seq.allow(&local.index.id, state.head.latest.as_deref())?;
+        }
         if let Some(base) = state.head.latest.as_deref() {
             // A previous publisher committed refs/latest but lost the catalog
             // update. Re-publish that tip first to keep it in the history.
             if !state.head.catalog_current && local.index.id != base {
-                return Err(Error::Invalid("请先重新发布当前快照以修复 WebDAV 历史列表"));
+                return Err(Error::Invalid("请先重新发布当前快照以修复远端历史列表"));
             }
             local.verify_base(dav, base, cipher)?;
         }
@@ -472,6 +491,9 @@ impl<'a> Source<'a> {
         }
         lease.tick(dav, true)?;
         let mut state = dav.expected(expected)?;
+        if let Some(seq) = &state.sequence {
+            seq.allow(id, state.head.latest.as_deref())?;
+        }
         if let Some(base) = &state.head.latest {
             self.verify_base(dav, base, cipher)?;
         }
@@ -490,7 +512,12 @@ impl<'a> Source<'a> {
         }
         // The primary pointer is already committed. A stopped catalog update
         // must never be misreported as a rolled-back upload or blindly retried.
-        let catalog_current = dav.put_catalog(&mut state, &self.index, lease).is_ok();
+        let sequence_current = state
+            .sequence
+            .as_ref()
+            .map(|seq| seq.publish(dav, lease, id).is_ok());
+        let catalog_current = sequence_current != Some(false)
+            && dav.put_catalog(&mut state, &self.index, lease).is_ok();
         Ok(Published {
             latest: id.clone(),
             files: self.index.count,
@@ -498,6 +525,7 @@ impl<'a> Source<'a> {
             uploaded,
             reused: self.objects.len() - uploaded,
             catalog_current,
+            sequence_current,
             lease_released: false,
         })
     }

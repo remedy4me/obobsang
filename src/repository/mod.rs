@@ -20,6 +20,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+pub use webdav::s3;
 
 const INDEX_MAX: u64 = 64 << 20;
 const OBJECT_MAX: u64 = 16 << 20;
