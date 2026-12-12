@@ -5,6 +5,7 @@ import {assetReport} from "./asset-report.js";
 import {openPlugins} from "./plugins.js";
 import {openAppearance} from "./appearance.js";
 import {openLaunchFile} from "./launch.js";
+import {installLaunchQueue} from "./launch-queue.js";
 import {openLocalSync} from "./local_sync.js";
 import {openCards} from "./cards.js";
 import {openSearch} from "./search.js";
@@ -43,7 +44,7 @@ function draft(values = formValues()) {
 }
 let note = null, books = [], trash = false, dirty = false, limit = 100;
 let treeMode = false;
-let timer, searchTimer, noticeTimer;
+let timer, searchTimer, noticeTimer, resumeLaunch;
 let work = Promise.resolve();
 const selectedBook = () => Number($("book").value) || null;
 const target = () => selectedBook() || books[0].id;
@@ -85,6 +86,7 @@ async function save() {
         if (!dirty) {
             $("status").textContent = "已保存到本机";
             $("copy").hidden = true;
+            resumeLaunch?.();
         }
     }
 }
@@ -326,6 +328,7 @@ $("copy").onclick = () => queue(async () => {
         const id = await api("create", {book: note.book, draft: data});
         await show(id);
         dirty = false;
+        resumeLaunch?.();
         $("copy").hidden = true;
         $("message").hidden = true;
         resetView();
@@ -519,30 +522,16 @@ queue(async () => {
         await show(Number(opened[1]));
         trash = note.trash;
     }
-    if (win.label === "main") {
-        try {
-            const target = await api("launch_target");
-            if (target?.file) {
-                await refresh(true);
-                reviewLaunchFile(target.file);
-                return;
-            }
-            if (target) {
-                await show(target.id);
-                await refresh();
-                focusBlock(target.block);
-                return;
-            }
-        } catch (error) {
-            await refresh(true);
-            notify(String(error));
-            return;
-        }
-    }
     await refresh(!opened);
+    if (win.label === "main") {
+        resumeLaunch = installLaunchQueue({
+            api, transition, notify, review:reviewLaunchFile,
+            navigate:({id,block}) => navigateToBlock(id, block)
+        });
+    }
 });
 
-function reviewLaunchFile(file) {
+function reviewLaunchFile(file, serial, onClose) {
     // The native import consumes the request. A subsequent navigation error
     // must never offer to re-import a document that was already committed.
     function reveal(id, book) {
@@ -554,9 +543,9 @@ function reviewLaunchFile(file) {
         });
     }
     openLaunchFile({
-        file, books, selected:target(),
+        file, books, selected:target(), onClose,
         onImport:async book => {
-            const id = await api("import_launch", {book,token:file.token});
+            const id = await api("import_launch", {serial,book,token:file.token});
             await reveal(id, book);
         },
         onExisting:id => reveal(id, null)
@@ -852,14 +841,16 @@ const openTitle = titleEditor(api, async id => { await show(id); await refresh()
 $("editTitle").onclick = () => transition(() => openTitle(identity()));
 const openAttributes = attributeEditor(api, async id => { await show(id); await refresh(); });
 $("attributes").onclick = () => transition(() => openAttributes(identity()));
+async function navigateToBlock(id, block) {
+    clearTimeout(searchTimer);
+    resetView();
+    await show(id);
+    if (selectedBook() && selectedBook() !== note.book) $("book").value = "";
+    await refresh();
+    if (block) focusBlock(block);
+}
 function jumpToBlock(id, block) {
-    return transition(async () => {
-        resetView();
-        await show(id);
-        if (selectedBook() && selectedBook() !== note.book) $("book").value = "";
-        await refresh();
-        if (block) focusBlock(block);
-    });
+    return transition(() => navigateToBlock(id, block));
 }
 $("deepSearch").onclick = () => transition(() =>
     openSearch(api, selectedBook(), $("search").value, jumpToBlock));

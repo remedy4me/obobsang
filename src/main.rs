@@ -1,11 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use obobsang::{Draft, Store, launch::Launch};
+use obobsang::{
+    Draft, Store,
+    launch::{Inbox, Launch},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, io::Write, sync::Mutex};
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-type Startup = Mutex<Result<Launch, String>>;
+#[cfg(target_os = "linux")]
+mod desktop;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -31,7 +35,11 @@ enum Action {
         language: String,
     },
     LaunchTarget,
+    FinishLaunch {
+        serial: u64,
+    },
     ImportLaunch {
+        serial: u64,
         book: i64,
         token: String,
     },
@@ -426,19 +434,20 @@ fn run(
             json!(store.apply_local_sync(book, &path, &token)?)
         }
         Action::OpenLink { link } => json!(store.launch_target(&link)?),
-        Action::LaunchTarget | Action::ImportLaunch { .. } => {
-            let state: State<'_, Startup> = app.state();
-            let mut pending = state.lock().map_err(|_| "无法读取启动请求")?;
-            let request = pending.as_mut().map_err(|e| e.clone())?;
-            if let Action::ImportLaunch { book, token } = action {
-                json!(request.import(&mut store, book, &token)?)
-            } else if let Some(link) = request.link() {
-                json!(store.launch_target(link)?)
-            } else if let Some(file) = request.preview(&store)? {
-                json!({"file":file})
-            } else {
-                Value::Null
-            }
+        Action::LaunchTarget => app.state::<Inbox>().target(&store),
+        Action::FinishLaunch { serial } => {
+            app.state::<Inbox>().finish(serial)?;
+            Value::Null
+        }
+        Action::ImportLaunch {
+            serial,
+            book,
+            token,
+        } => {
+            json!(
+                app.state::<Inbox>()
+                    .import(&mut store, serial, book, &token)?
+            )
         }
         Action::GlobalGraph { book, workspace } => json!(store.global_graph(book, workspace)?),
         Action::AssetUsage { book } => json!(store.asset_usage(book)?),
@@ -769,7 +778,19 @@ async fn asset(app: tauri::AppHandle, id: i64) -> Result<tauri::ipc::Response, S
     .map_err(|e| e.to_string())?
 }
 #[tauri::command]
-async fn dispatch(app: tauri::AppHandle, action: Action) -> Result<Value, String> {
+async fn dispatch(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    action: Action,
+) -> Result<Value, String> {
+    if window.label() != "main"
+        && matches!(
+            action,
+            Action::LaunchTarget | Action::FinishLaunch { .. } | Action::ImportLaunch { .. }
+        )
+    {
+        return Err("请在主窗口处理打开请求".into());
+    }
     tauri::async_runtime::spawn_blocking(move || {
         let state: State<'_, Mutex<Store>> = app.state();
         run(&state, action, &app).map_err(|e| e.to_string())
@@ -791,7 +812,10 @@ fn finish(app: tauri::AppHandle, error: String) {
 }
 
 fn profile(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
-    let default = app.path().app_local_data_dir()?;
+    Ok(profile_path(app.path().app_local_data_dir()?))
+}
+
+fn profile_path(default: std::path::PathBuf) -> std::path::PathBuf {
     #[cfg(feature = "smoke")]
     let path = default.join("isolated-smoke");
     #[cfg(not(feature = "smoke"))]
@@ -799,7 +823,7 @@ fn profile(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
         .filter(|p| !p.is_empty())
         .map(std::path::PathBuf::from)
         .unwrap_or(default);
-    Ok(path)
+    path
 }
 
 #[cfg(feature = "smoke")]
@@ -810,6 +834,28 @@ mod sync_smoke;
 #[tauri::command]
 fn change_sync_fixture(source: State<'_, tempfile::TempDir>) -> Result<(), String> {
     sync_smoke::change(source.path()).map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "smoke")]
+#[tauri::command]
+async fn instance_step(step: String) -> Result<(), String> {
+    if std::env::var("OBOBSANG_TEST_INSTANCE").as_deref() != Ok("1") {
+        return Err("instance testing disabled".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        println!("INSTANCE {step}");
+        std::io::stdout().flush().map_err(|e| e.to_string())?;
+        let mut reply = String::new();
+        std::io::stdin()
+            .read_line(&mut reply)
+            .map_err(|e| e.to_string())?;
+        if reply.trim_end() != step {
+            return Err("unexpected instance test reply".to_owned());
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn main() {
@@ -830,13 +876,45 @@ fn main() {
             1
         });
     }
-    let startup = Launch::from_args(std::env::args_os().skip(1)).map_err(|e| e.to_string());
-    let builder = tauri::Builder::default().manage(Startup::new(startup));
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "linux")]
+    let desktop::Primary {
+        ready,
+        directory,
+        listener: _instance,
+    } = match desktop::claim(&context.config().identifier, &args) {
+        Ok(Some(primary)) => primary,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!("obobsang: {error}");
+            std::process::exit(1);
+        }
+    };
+    let startup = Launch::from_args(args).map_err(|e| e.to_string());
+    let builder = tauri::Builder::default().manage(Inbox::new(startup));
     #[cfg(feature = "smoke")]
     let builder = builder
         .manage(sync_smoke::fixture().expect("temporary sync workspace"))
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed)
+                && window.label() == "main"
+                && std::env::var("OBOBSANG_TEST_INSTANCE").as_deref() == Ok("1")
+            {
+                println!("INSTANCE closed");
+                let _ = std::io::stdout().flush();
+            }
+        })
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if std::env::var("OBOBSANG_TEST_INSTANCE").as_deref() == Ok("1") {
+                    if window.label() == "main" {
+                        window
+                            .eval(include_str!("../tests/instance_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if let Ok(scenario) = std::env::var("OBOBSANG_TEST_LAUNCH") {
                     window
                         .eval(format!("window.launchScenario={};", json!(scenario)))
@@ -897,18 +975,25 @@ fn main() {
             attach,
             asset,
             finish,
+            instance_step,
             change_sync_fixture
         ]);
     #[cfg(not(feature = "smoke"))]
     let builder =
         builder.invoke_handler(tauri::generate_handler![open_note, dispatch, attach, asset]);
     builder
-        .setup(|app| {
+        .setup(move |app| {
             let dir = profile(app.handle())?;
+            #[cfg(target_os = "linux")]
+            if dir != directory {
+                return Err("配置目录与启动项不一致".into());
+            }
             fs::create_dir_all(&dir)?;
             app.manage(Mutex::new(Store::open(dir.join("notes.sqlite"))?));
+            #[cfg(target_os = "linux")]
+            ready.send(app.handle().clone())?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("无法启动 obobsang");
 }

@@ -9,7 +9,7 @@ default-run = "obobsang"
 server = ["dep:axum","dep:tokio","dep:subtle"]
 smoke = ["desktop"]
 default = ["desktop"]
-desktop = ["dep:tauri","dep:tauri-build","tauri/custom-protocol"]
+desktop = ["dep:dirs","dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
 html5ever = "0.40"
@@ -46,7 +46,8 @@ name = "obobsang"
 required-features = ["desktop"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = {version = "1", features = ["fs"]}
+dirs = {version = "7", optional = true}
+rustix = {version = "1", features = ["fs","net","process"]}
 
 [profile.dev.package.scrypt]
 opt-level = 3

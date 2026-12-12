@@ -13,7 +13,7 @@ function element(tag, id, text) {
     return node;
 }
 
-export function openLaunchFile({file, books, selected, onImport, onExisting}) {
+export function openLaunchFile({file, books, selected, onImport, onExisting, onClose}) {
     if (document.getElementById("launchDialog")) return;
     const {existing} = file;
     const panel = element("dialog", "launchDialog");
@@ -102,7 +102,7 @@ export function openLaunchFile({file, books, selected, onImport, onExisting}) {
     }
     panel.oncancel = event => { if (busy) event.preventDefault(); };
     cancel.onclick = () => { if (!busy) panel.close(); };
-    panel.onclose = () => panel.remove();
+    panel.onclose = () => { panel.remove(); onClose?.(); };
     document.body.append(panel);
     panel.showModal();
     (book && !book.disabled ? book : cancel).focus();

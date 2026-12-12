@@ -10,6 +10,8 @@ mod chunker;
 mod export;
 mod format;
 pub mod graph;
+#[cfg(target_os = "linux")]
+pub mod instance;
 pub mod launch;
 pub mod local_sync;
 pub mod markdown;

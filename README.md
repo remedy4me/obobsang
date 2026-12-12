@@ -311,9 +311,17 @@ search 的 query 取 1 到 1024 个 UTF-8 字节，notebook 和 type 可用英�
 
 - 启动时预览标题、路径和正文开头，正文最多显示 4 KiB。选择目标笔记本并点「导入副本」才会保存。Markdown 和纯文本上限为 8 MiB，思源文档上限为 32 MiB，解析后的正文上限为 8 MiB。仅接受 UTF-8 普通文件。文件在预览后改变时需重新打开。
 - 本地有同 ID 的思源文档时可以打开本地版本。若在回收站，须先恢复。文档 ID 不明确时会拒绝重复导入。打开单个文件不包含其关联资源，整本迁移请用「工作空间」。
-- 每次通过文件管理器打开都会启动一个进程。暂未实现把打开请求转给现有窗口。
+- Linux 下，同一用户和同一配置目录复用桌面进程。空启动只唤起主窗口。若只剩独立笔记窗口，再次启动会重建主窗口。连续打开的文件和块链接按顺序处理，已有对话框关闭后才继续。切换文档前会先保存草稿，保存失败时可先处理冲突或另存副本。
+- 配置目录默认为 `$XDG_DATA_HOME/io.github.remedy4me.obobsang`，未设置 XDG_DATA_HOME 时位于 `~/.local/share` 下。可用 `OBOBSANG_PROFILE` 指定其他目录。一个配置目录下的工作空间副本共用 SQLite 数据库，块链接只在该库查找。尚未支持原版 `--workspace` 切换内核。
+- 转发使用 Linux 抽象 Unix 套接字，双方校验有效用户 ID，按配置目录的设备号和 inode 区分，仅覆盖同一网络命名空间。最多暂存 32 个请求，转发消息上限为 32 KiB。后启动的进程成功退出表示请求已接收，导入仍需手动确认。退出整个应用会清空未处理的请求。
 
-Linux 图形会话中，运行 `cargo build --locked --features smoke` 后执行 `python3 tests/launch_desktop.py "${CARGO_TARGET_DIR:-target}/debug/obobsang"`。脚本隔离测试库并依次核对取消、思源文件导入、Markdown 导入、同 ID 文档及块链接跳转。
+Linux 图形会话中，运行 `cargo build --locked --features smoke` 后执行 `python3 tests/launch_desktop.py "${CARGO_TARGET_DIR:-target}/debug/obobsang"`。脚本隔离测试库并依次核对取消、思源文件导入、Markdown 导入、同 ID 文档及块链接跳转。运行以下测试可验证启动竞争、队列、文件确认、草稿及主窗口重建。
+
+```sh
+cargo test --locked --no-default-features --test instance
+node --test tests/launch_queue.mjs
+python3 tests/instance_desktop.py "${CARGO_TARGET_DIR:-target}/debug/obobsang"
+```
 
 ## Linux 本地开发包
 

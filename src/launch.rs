@@ -1,6 +1,6 @@
 //! A desktop request supplies one local document or a SiYuan block link.
 //! The webview never chooses a path. Import requires a matching preview of
-//! this process's startup file and consumes the request on success.
+//! the current file and consumes the request on success.
 use crate::{Draft, Error, Result, Store, check, md_import::TextFile, siyuan, workspace};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -8,6 +8,9 @@ use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
+
+mod inbox;
+pub use inbox::Inbox;
 
 const INVALID: Error = Error::Invalid("请选择一个本地文件的绝对路径或思源块链接");
 const STALE: Error = Error::Invalid("文件已变化或已导入，请重新打开文件");
