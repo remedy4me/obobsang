@@ -4,6 +4,7 @@ import {openSlashMenu} from "./live-slash-menu.js";
 import {objectValue,selectedText,trigger} from "./live-object.js";
 import {openPicker} from "./live-picker.js";
 import {readRange,replaceRange,transfer} from "./live-transfer.js";
+import {continuous} from "./live-continuity.js";
 import {context} from "./live-outline.js";
 import {point} from "./live-model.js";
 import {collectRows, prepare, session} from "./live-session.js";
@@ -154,14 +155,16 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         reader.tabIndex=0;
         reader.focus({preventScroll:true});
         getSelection().removeAllRanges();
-        notify("拖选同一容器的连续段落，可复制、剪切、粘贴或设置格式。Esc 返回输入。");
+        notify("可跨列表和引述拖选。跨层剪切保留空段，替换按行对应，Esc 返回输入。");
     }
     function resume() {
         let row=current, offset=lastPoint?.offset ?? 0;
         try {
             const range=selection();
-            row=range.rows.at(-1);
-            offset=range.sel.end;
+            const raw=getSelection(), boundary=raw.getRangeAt(0);
+            const reverse=raw.focusNode===boundary.startContainer && raw.focusOffset===boundary.startOffset;
+            row=reverse ? range.rows[0] : range.rows.at(-1);
+            offset=reverse ? range.sel.start : range.sel.end;
         } catch { /* No range yet. Keep the previous caret. */ }
         activate(row,offset);
     }
@@ -176,7 +179,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (rows.length===1 && sel.start===sel.end) throw Error("请先拖选要替换的文字。");
         clipboard.cancel();
         const original=model, version=generation;
-        replaceRange(rows.length,value=>{
+        replaceRange(rows,value=>{
             if (model!==original || generation!==version || !selecting || reader.closest("[inert]"))
                 throw Error("选区已变化，请保留输入的文字并重新选择。");
             model.textRange(rows,sel,value);
@@ -425,6 +428,33 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         }
         return true;
     }
+    function extendSelection(down) {
+        const raw=getSelection();
+        const {rows}=selection();
+        const range=raw.getRangeAt(0);
+        const reverse=!raw.isCollapsed && raw.anchorNode===range.endContainer && raw.anchorOffset===range.endOffset;
+        const anchor=reverse ? rows.at(-1) : rows[0];
+        const focus=reverse ? rows[0] : rows.at(-1);
+        const a=model.rows.indexOf(anchor), b=model.rows.indexOf(focus)+(down ? 1 : -1);
+        const target=model.rows[b];
+        if (!target) return;
+        if (Math.abs(a-b)>=256) throw Error("一次最多选择 256 段。");
+        continuous(model.rows.slice(Math.min(a,b),Math.max(a,b)+1));
+        const node=raw.anchorNode, offset=raw.anchorOffset;
+        if (!selecting) rangeMode(true);
+        // Shrinking back to the anchor paragraph must not select text
+        // on the opposite side of the original caret.
+        if (a===b) {
+            raw.collapse(node,offset);
+            return resume();
+        }
+        raw.setBaseAndExtent(node,offset,target.host,b>a ? target.host.childNodes.length : 0);
+        target.host.scrollIntoView({block:"nearest"});
+    }
+    function changeLevel(level) {
+        const {rows,sel}=selecting ? selection() : {rows:[current],sel:read(current)};
+        if (!model.levelRange(rows,sel,level)) notify("所选段落已经是这个级别。");
+    }
     function typingAt(sel) {
         return armed?.row === current && armed.offset === sel.start && sel.start === sel.end && armed.bias === sel.bias;
     }
@@ -487,6 +517,17 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (!owns(event) || !active() || composition || event.isComposing || event.keyCode === 229) return;
         const key = event.key.toLowerCase(), combo = event.ctrlKey || event.metaKey;
         if (event.altKey) {
+            if (!combo && event.shiftKey && ["arrowup","arrowdown"].includes(key)) {
+                event.preventDefault();
+                event.stopPropagation();
+                return safe(()=>extendSelection(key==="arrowdown"));
+            }
+            const digit=/^Digit[0-6]$/.test(event.code) ? event.code[5] : key;
+            if (combo && !event.shiftKey && /^[0-6]$/.test(digit) && !event.getModifierState?.("AltGraph")) {
+                event.preventDefault();
+                event.stopPropagation();
+                return safe(()=>changeLevel(Number(digit)));
+            }
             const kind={r:"reference",t:"tag",k:"link",m:"formula"}[/^Key[RTKM]$/.test(event.code)?event.code[3].toLowerCase():key];
             if (combo && (kind || key==="/" || event.code==="Slash") && !selecting && !event.getModifierState?.("AltGraph")) {
                 event.preventDefault();
@@ -498,6 +539,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         let fn;
         if (combo && (key === "z" || key === "y")) fn = () => historyStep(key === "z" && !event.shiftKey);
         else if (combo && shortcuts[key]) fn = () => style(shortcuts[key]);
+        else if (selecting && key==="enter" && !combo) fn=()=>$("liveReplace").click();
         else if (selecting && key==="escape") fn=resume;
         else if (selecting && (key==="backspace" || key==="delete")) fn=()=>erase(false);
         else if (selecting) return;
@@ -508,6 +550,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             window.getSelection().addRange(range);
         };
         else if (key === "escape" || key === "enter" && combo) fn = finish;
+        else if (combo && !event.shiftKey && key==="l") fn=()=>model.structure(current,read(current),"task");
         else if (key==="tab" && !combo && (context(current)==="item" || event.shiftKey && context(current)==="quote"))
             fn=()=>model.structure(current,read(current),event.shiftKey?"outdent":"indent");
         else if (key==="enter") fn=event.shiftKey ? ()=>model.type(current,read(current),"\n") : paragraphBreak;

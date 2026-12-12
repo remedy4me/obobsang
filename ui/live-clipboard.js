@@ -1,6 +1,7 @@
 // Copy values from the immutable model, never the rendered WebView tree.
 // All HTML below is an outbound clipboard string. Inbound markup is parsed
 // by the bounded, offline Rust tokenizer before it can become a draft.
+import {crossing,markdownLines} from "./live-continuity.js";
 const fail = () => { throw Error("所选范围含暂不支持的富文本片段。"); };
 const escape = s => s.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")
     .replaceAll('"',"&quot;").replaceAll("'","&#39;");
@@ -115,7 +116,7 @@ function markdown(p) {
 }
 function encodeURIComponentSafe(c) { return c === "(" ? "%28" : "%29"; }
 
-export function serialize(blocks) {
+export function serialize(blocks,rows) {
     const native = [], rich = [], plain = [], md = [];
     for (const {level,parts} of blocks) {
         if (!Number.isInteger(level) || level<0 || level>6) fail();
@@ -131,7 +132,7 @@ export function serialize(blocks) {
     }
     const source = native.join("");
     if (new TextEncoder().encode(source).length>524288) fail();
-    return {"text/plain":plain.join("\n"),"text/markdown":md.join("\n\n"),"text/siyuan":source,
+    return {"text/plain":plain.join("\n"),"text/markdown":rows && crossing(rows) ? markdownLines(rows,md) : md.join("\n\n"),"text/siyuan":source,
         "text/html":"<!--data-siyuan='"+encode(source)+"'-->"+rich.join("")};
 }
 

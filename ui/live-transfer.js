@@ -1,14 +1,14 @@
 import {extract,readClipboard,serialize} from "./live-clipboard.js";
 import {endpoint} from "./live-dom.js";
-import {siblings} from "./live-range.js";
+import {continuous,crossing} from "./live-continuity.js";
 import {prepare} from "./live-session.js";
 
-// Treat a multi-paragraph selection as a range on physical sibling rows,
+// Treat a multi-paragraph selection as a range on physical rows,
 // not a string split on the platform's paragraph separator.
 export function readRange(model,hosts) {
     const selection=getSelection();
     const range=selection?.rangeCount===1 && selection.getRangeAt(0);
-    const invalid=()=>{throw Error("请在同一容器的连续段落内选择文字。");};
+    const invalid=()=>{throw Error("请选择连续的段落或标题，最多 256 段。");};
     if (!range) invalid();
     function locate(node,offset,end) {
         const el=node.nodeType===Node.ELEMENT_NODE ? node : node.parentElement;
@@ -25,7 +25,7 @@ export function readRange(model,hosts) {
     const first=model.rows.indexOf(a.row), last=model.rows.indexOf(b.row);
     if (first<0 || last<first || last-first>=256) invalid();
     const rows=model.rows.slice(first,last+1).map(prepare);
-    siblings(rows);
+    continuous(rows);
     return {rows,sel:{start:a.pos,end:b.pos,bias:a.bias}};
 }
 
@@ -65,7 +65,7 @@ export function transfer({reader,api,notify,get,active,selection}) {
         let selected,content;
         try {
             selected=selection();
-            content=serialize(extract(selected.rows,selected.sel));
+            content=serialize(extract(selected.rows,selected.sel),selected.rows);
         } catch {
             try { event.clipboardData.setData("text/plain",raw.toString()); }
             catch { notify("未能写入剪贴板。"); return; }
@@ -121,12 +121,12 @@ export function transfer({reader,api,notify,get,active,selection}) {
 
 // In range mode the reader itself is not editable. A native textarea lets
 // an IME commit a whole replacement without exposing the document DOM.
-export function replaceRange(count,apply,restoreFocus) {
+export function replaceRange(rows,apply,restoreFocus) {
     const dialog=document.createElement("dialog");
     dialog.id="liveReplacement";
     const title=document.createElement("h3");
     title.id="liveReplaceTitle";
-    title.textContent="替换选区 · "+count+" 段";
+    title.textContent="替换选区 · "+rows.length+" 段";
     dialog.setAttribute("aria-labelledby",title.id);
     const text=document.createElement("textarea");
     text.rows=4;
@@ -155,7 +155,13 @@ export function replaceRange(count,apply,restoreFocus) {
         } catch (e) { error.textContent=e.message || String(e); }
     };
     dialog.onclose=()=>dialog.remove();
-    dialog.append(title,text,error,cancel,save);
+    dialog.append(title);
+    if (crossing(rows)) {
+        const help=document.createElement("p");
+        help.textContent="保留每段及其原结构。输入每行对应一段，缺少的行清空该段选中文字，最多 "+rows.length+" 行。";
+        dialog.append(help);
+    }
+    dialog.append(text,error,cancel,save);
     document.body.append(dialog);
     dialog.showModal();
     text.focus();

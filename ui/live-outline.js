@@ -41,11 +41,12 @@ export function spliceRows(from,to) {
     });
     parent.children.splice(from[0].row.path.at(-1),from.length,...next);
 }
-export function ancestry(row) {
+export function trail(row) {
     const result=[];
-    for (let s=slot(row).parent;s?.parent;s=s.parent) result.unshift(s);
+    for (let s=slot(row).parent;s;s=s.parent) result.unshift(s);
     return result;
 }
+export const ancestry=row=>trail(row).slice(1);
 export const describe=s=>[kind(s),s.id ?? null,list(s)||item(s) ? type(s) : null];
 export function bindContainer(s,id,bind) {
     if (!s.id && id) {

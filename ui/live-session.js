@@ -4,7 +4,8 @@ import {objectChange} from "./live-object.js";
 import {ancestry,bindContainer,describe,indexContainers,outline,spliceRows} from "./live-outline.js";
 import {format, join, prediction, replace, runs, split} from "./live-model.js";
 
-import {flattened,richRange,styledRange} from "./live-range.js";
+import {crossing} from "./live-continuity.js";
+import {distributed,levelRange,flattened,richRange,styledRange} from "./live-range.js";
 
 const containers = new Set(["NodeDocument","NodeList","NodeListItem","NodeBlockquote","NodeSuperBlock","NodeCallout"]);
 const isTag = n => String(n.TextMarkType||"").split(/\s+/).includes("tag");
@@ -130,6 +131,8 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     }
     function submit(before, result, sel, coalesce) {
         if (!result.edits.length) return false;
+        if (before.length>1 && pending.slice(sent).reduce((n,f)=>n+f.edits.length,result.edits.length)>4096)
+            throw Error("本批操作过多，请先保存或缩小选区。");
         if (before.some(row=>row.source) && result.edits.some(edit=>edit.kind!=="source_block"))
             throw Error("请在源码编辑器里修改代码或公式。");
         const row = before[0];
@@ -138,7 +141,8 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
             layout:result.layout,inserted:result.inserted,
             before:before.map(row => ({row,nodes:row.nodes,level:row.level || 0})),after,edits:result.edits,
             start:{row:sel.first ?? before.at(-1),path:(sel.first ?? before.at(-1)).path,offset:sel.start,bias:sel.bias},
-            end:{row:after.at(-1).row,offset:result.offset,bias:result.bias}
+            scope:before.length>1 && crossing(before),
+            end:{row:result.focus ?? after.at(-1).row,offset:result.offset,bias:result.bias}
         };
         const last = pending.length > sent && pending.at(-1);
         if (coalesce && last?.typing && last.end.row === row && last.edits.length === 1 &&
@@ -173,7 +177,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         return submit([row],result,sel,lines.length === 1 && sel.start === sel.end && !typingStyles.length);
     }
     function paste(group,sel,blocks) {
-        const result=richRange(group,sel,blocks,(i,level)=>{
+        const result=crossing(group) ? distributed(group,sel,blocks,true) : richRange(group,sel,blocks,(i,level)=>{
             const path=[...group[0].path];
             path[path.length-1]+=i;
             return fresh(path,makeHost(level));
@@ -185,6 +189,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         if (value.length>1048576) throw Error("单次粘贴最多 100 万字符。");
         const lines=value.replace(/\r\n?/g,"\n").split("\n",257);
         if (lines.length>256) throw Error("单次粘贴最多 256 行。");
+        if (crossing(group)) return submit(group,distributed(group,sel,lines),{...sel,first:group[0]},false);
         const flat=flattened(group,sel);
         const result=splitLines(flat.row,flat.sel,lines,makeHost);
         result.after[0].row=group[0];
@@ -238,7 +243,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         const first = batch[0].start;
         const point = {path:first.path,offset:first.offset,bias:first.bias};
         try {
-            const parents=structural ? targets.map(ancestry) : [];
+            const parents=structural || batch.some(frame=>frame.scope) ? targets.map(ancestry) : [];
             const lines=targets.map(row=>row.source?sourcePrediction(row):prediction(row));
             parents.forEach((scope,i)=>{lines[i].scope=scope.map(describe);});
             const saved = await send({edits,lines});
@@ -261,6 +266,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         source:(row,sel,text,language,point)=>submit([row],sourceChange(row,text,language,point),sel,true),
         slash:(row,sel,action,fields)=>submit([row],slash(row,sel,action,fields,makeScope),sel,false),
         object:(row,sel,value,old)=>submit([row],objectChange(row,sel,value,old),sel,false),
+        levelRange:(group,sel,level)=>submit(group,levelRange(group,sel,level),{...sel,first:group[0]},false),
         styleRange:(group,sel,style)=>submit(group,styledRange(group,sel,style),{...sel,first:group[0]},false),
         style:(row,sel,style) => submit([row],format(row,sel,style),sel,false),
         get dirty() { return !!pending.length; },

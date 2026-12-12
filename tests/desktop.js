@@ -727,6 +727,7 @@
             await window.runInlineObjectSmoke(el,wait);
             await window.runSlashSmoke(el,wait);
             await window.runSourceSmoke(el,wait);
+            await window.runCrossSmoke(el,wait);
 
             const headingFixture = {
                 ID:"20261213000000-outline", Type:"NodeDocument", Spec:"2",

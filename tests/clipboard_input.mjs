@@ -76,7 +76,10 @@ test("promotion, fresh IDs, protected atoms and selection guards",()=>{
     const before=JSON.stringify(refs.nodes);
     assert.throws(()=>m.paste([refs],caret(0,2),fragment),/受保护/);
     assert.throws(()=>m.textRange([intro,refs],caret(1,1),"x"),/受保护/);
-    assert.throws(()=>m.textRange([heading,nested],caret(0,1),"x"),/同一容器/);
+    assert(m.textRange([heading,nested],caret(0,1),"x"));
+    assert.equal(nested.nodes[0].Data,"述");
+    assert.equal(heading.level,2);
+    assert(m.replay(true));
     assert.equal(JSON.stringify(refs.nodes),before);
     assert(!m.dirty);
 });

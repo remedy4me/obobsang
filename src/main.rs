@@ -2450,6 +2450,9 @@ fn main() {
                     ))
                     .unwrap();
                 window
+                    .eval(include_str!("../tests/cross_desktop.js"))
+                    .unwrap();
+                window
                     .eval(include_str!("../tests/source_desktop.js"))
                     .unwrap();
                 window

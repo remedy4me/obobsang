@@ -315,7 +315,7 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 
 双击正文段落或标题，在行首或空白后输入 `/` 打开[斜线命令](docs/slash-commands.md)。可切换标题级别、创建列表和引述，或在当前段前插入代码、公式和分隔线。
 
-可直接[修改代码块、公式块和行内公式的源码](docs/source-editing.md)。在正文输入 `((` 或 `[[` 检索现有块，输入 `#项目/进度#` 创建分层标签。可编辑静态或动态引用及链接，详见[正文中的引用、标签和链接](docs/inline-objects.md)。
+[跨列表与引述的连续选区](docs/cross-range.md)可用 Alt + Shift + ↑ 或 ↓ 扩选。可直接[修改代码块、公式块和行内公式的源码](docs/source-editing.md)。在正文输入 `((` 或 `[[` 检索现有块，输入 `#项目/进度#` 创建分层标签。可编辑静态或动态引用及链接，详见[正文中的引用、标签和链接](docs/inline-objects.md)。
 
 选中文字修改格式，也可在光标处预设格式，再继续输入。使用 Ctrl / ⌘ 加 B、I、U 快速切换粗体、斜体和下划线。[剪贴板](docs/clipboard.md)可选择自动、Markdown 或纯文本，自动模式识别部分思源 BlockDOM、HTML 和显式 Markdown。撤销和重做涵盖未提交输入及已保存的块操作。遇到其他窗口的新版本时保留草稿，可以重试、另存可见纯文本，或确认放弃并重载。
 
