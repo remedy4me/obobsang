@@ -1,7 +1,11 @@
-//! Editing of rectangular, plain-text Lute tables.
+//! Rectangular Lute tables with a single header row.
+mod grid;
+mod metadata;
+mod text;
 use crate::{Error, Result, blocks};
 use serde::Deserialize;
 use serde_json::{Value, json};
+pub(crate) use text::source_fields;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -25,6 +29,25 @@ pub enum TableEdit {
         column: usize,
         text: String,
     },
+    Fragment {
+        index: usize,
+        row: usize,
+        column: usize,
+        fragment: usize,
+        text: String,
+    },
+    Merge {
+        index: usize,
+        row: usize,
+        column: usize,
+        rows: usize,
+        columns: usize,
+    },
+    Split {
+        index: usize,
+        row: usize,
+        column: usize,
+    },
     InsertRow {
         index: usize,
         row: usize,
@@ -40,14 +63,15 @@ pub enum TableEdit {
     },
 }
 
-const INVALID: Error = Error::Invalid("仅可编辑带单行表头、无合并及富文本的普通表格");
+const INVALID: Error = Error::Invalid("表格行列、合并标记或对齐信息不受支持");
 const RANGE: Error = Error::Invalid("表格行列位置或对齐方式无效");
 
-fn plain(node: &Value, kind: &str) -> Result<()> {
+fn node_shape(node: &Value, kind: &str) -> Result<()> {
     if node["Type"] != kind
         || node.as_object().is_none_or(|fields| {
             fields.keys().any(|k| {
-                k.eq_ignore_ascii_case("TableCellRich")
+                (k.eq_ignore_ascii_case("TableCellRich")
+                    && (kind != "NodeTableCell" || k != "TableCellRich"))
                     || k.eq_ignore_ascii_case("rowspan")
                     || k.eq_ignore_ascii_case("colspan")
             })
@@ -58,7 +82,24 @@ fn plain(node: &Value, kind: &str) -> Result<()> {
     if !node["Properties"].is_null() {
         for (key, val) in node["Properties"].as_object().ok_or(INVALID)? {
             match key.to_ascii_lowercase().as_str() {
+                "custom-sy-table-rich"
+                    if kind == "NodeTable" && key == "custom-sy-table-rich" && val == "1" => {}
+                "rowspan" | "colspan"
+                    if kind == "NodeTableCell" && matches!(key.as_str(), "rowspan" | "colspan") => {
+                }
+                "class"
+                    if kind == "NodeTableCell"
+                        && (key != "class"
+                            || val.as_str().is_none_or(|s| {
+                                s != "fn__none" && s.split_whitespace().any(|p| p == "fn__none")
+                            })) =>
+                {
+                    return Err(INVALID);
+                }
                 "custom-sy-table-rich" | "rowspan" | "colspan" | "align" => return Err(INVALID),
+                "style" if kind == "NodeTableCell" && key == "style" => {
+                    metadata::style(node)?;
+                }
                 "style"
                     if val
                         .as_str()
@@ -90,11 +131,12 @@ fn check_aligns(node: &Value, width: usize) -> Result<()> {
     Ok(())
 }
 
-fn validate(table: &Value) -> Result<usize> {
-    plain(table, "NodeTable")?;
+fn validate(table: &Value) -> Result<(usize, Vec<grid::Rect>)> {
+    let mut rich = false;
+    node_shape(table, "NodeTable")?;
     let rows = children(table)?;
     let head = rows.first().ok_or(INVALID)?;
-    plain(head, "NodeTableHead")?;
+    node_shape(head, "NodeTableHead")?;
     let [header] = children(head)? else {
         return Err(INVALID);
     };
@@ -104,14 +146,14 @@ fn validate(table: &Value) -> Result<usize> {
     }
     check_aligns(table, width)?;
     for (i, row) in std::iter::once(header).chain(&rows[1..]).enumerate() {
-        plain(row, "NodeTableRow")?;
+        node_shape(row, "NodeTableRow")?;
         check_aligns(row, width)?;
         let cells = children(row)?;
         if cells.len() != width {
             return Err(INVALID);
         }
         for cell in cells {
-            plain(cell, "NodeTableCell")?;
+            node_shape(cell, "NodeTableCell")?;
             let tag = if i == 0 { "th" } else { "td" };
             if !cell["Data"].is_null() && cell["Data"] != tag
                 || !cell["TableCellAlign"].is_null()
@@ -119,24 +161,14 @@ fn validate(table: &Value) -> Result<usize> {
             {
                 return Err(INVALID);
             }
-            match children(cell)? {
-                [] => (),
-                [leaf] => {
-                    plain(leaf, "NodeText")?;
-                    if !children(leaf)?.is_empty()
-                        || !leaf["Data"].is_null()
-                            && leaf["Data"]
-                                .as_str()
-                                .is_none_or(|s| s.contains(['\0', '\r', '\n']))
-                    {
-                        return Err(INVALID);
-                    }
-                }
-                _ => return Err(INVALID),
-            }
+            children(cell)?;
+            rich |= cell.get("TableCellRich").is_some();
         }
     }
-    Ok(width)
+    if rich != (table["Properties"]["custom-sy-table-rich"] == "1") {
+        return Err(INVALID);
+    }
+    Ok((width, grid::scan(table, width)?))
 }
 
 fn row_node(row: &mut Value, number: usize) -> &mut Value {
@@ -242,14 +274,20 @@ pub fn apply(
     apply_cached(db, root, edit, now, &mut None)
 }
 
-// Consecutive cell writes cannot change the table shape or introduce
-// non-plain content. Scan a large table only once per run of such writes.
+// Text and alignment commands never change the physical layout. Keep its
+// validated spans for a subsequent structural command in the same batch.
+pub(crate) struct Layout {
+    index: usize,
+    width: usize,
+    spans: Vec<grid::Rect>,
+}
+
 pub(crate) fn apply_cached(
     db: &rusqlite::Connection,
     root: &mut Value,
     edit: TableEdit,
     now: &str,
-    cache: &mut Option<(usize, usize)>,
+    cache: &mut Option<Layout>,
 ) -> Result<()> {
     let previous = cache.take();
     let index = match edit {
@@ -270,6 +308,9 @@ pub(crate) fn apply_cached(
         }
         TableEdit::InsertColumn { index, .. }
         | TableEdit::DeleteColumn { index, .. }
+        | TableEdit::Merge { index, .. }
+        | TableEdit::Split { index, .. }
+        | TableEdit::Fragment { index, .. }
         | TableEdit::Cell { index, .. }
         | TableEdit::InsertRow { index, .. }
         | TableEdit::DeleteRow { index, .. }
@@ -279,36 +320,115 @@ pub(crate) fn apply_cached(
         .get_mut("Children")
         .and_then(|nodes| nodes.get_mut(index))
         .ok_or(RANGE)?;
-    let width = match previous {
-        Some((last, width)) if index == last => width,
+    let (width, spans) = match previous {
+        Some(layout) if index == layout.index => (layout.width, layout.spans),
         _ => validate(table)?,
     };
     let len = children(table)?.len();
+    let fragment = match &edit {
+        TableEdit::Fragment { fragment, .. } => Some(*fragment),
+        _ => None,
+    };
+    if let TableEdit::Cell {
+        row, column, text, ..
+    }
+    | TableEdit::Fragment {
+        row, column, text, ..
+    } = edit
+    {
+        if row >= len || column >= width {
+            return Err(RANGE);
+        }
+        let parent = row_node(&mut table["Children"][row], row);
+        let cell = &mut parent["Children"][column];
+        if grid::hidden(cell) {
+            return Err(RANGE);
+        }
+        text::replace(cell, fragment, text)?;
+        blocks::touch(cell, now)?;
+        blocks::touch(parent, now)?;
+        *cache = Some(Layout {
+            index,
+            width,
+            spans,
+        });
+        return blocks::touch(table, now);
+    }
+
+    if let TableEdit::Align { column, align, .. } = edit {
+        if column >= width || align > 3 {
+            return Err(RANGE);
+        }
+        if table["TableAligns"].is_null() {
+            let aligns = children(&table["Children"][0]["Children"][0])?
+                .iter()
+                .map(|cell| cell["TableCellAlign"].as_u64().unwrap_or_default())
+                .collect::<Vec<_>>();
+            table["TableAligns"] = json!(aligns);
+        }
+        table["TableAligns"][column] = json!(align);
+        for (i, entry) in table["Children"]
+            .as_array_mut()
+            .ok_or(INVALID)?
+            .iter_mut()
+            .enumerate()
+        {
+            let row = row_node(entry, i);
+            if row["TableAligns"].is_array() {
+                row["TableAligns"][column] = json!(align);
+            }
+            let cell = &mut row["Children"][column];
+            metadata::detach_alignment(cell)?;
+            cell["TableCellAlign"] = json!(align);
+            blocks::touch(cell, now)?;
+            blocks::touch(row, now)?;
+        }
+        *cache = Some(Layout {
+            index,
+            width,
+            spans,
+        });
+        return blocks::touch(table, now);
+    }
+
+    // A geometry edit may discover an unsupported field late (for
+    // example a hidden cell at the far edge). Publish it only as a unit.
+    let original = table;
+    let mut draft = original.clone();
+    let table = &mut draft;
     match edit {
-        TableEdit::Create { .. } => unreachable!(),
-        TableEdit::InsertColumn { column, .. } => change_column(table, column, width, true, now)?,
-        TableEdit::DeleteColumn { column, .. } => change_column(table, column, width, false, now)?,
-        TableEdit::Cell {
-            row, column, text, ..
-        } => {
-            *cache = Some((index, width));
-            if row >= len || column >= width {
+        TableEdit::Create { .. } | TableEdit::Cell { .. } | TableEdit::Fragment { .. } => {
+            unreachable!()
+        }
+        TableEdit::Merge {
+            row,
+            column,
+            rows,
+            columns,
+            ..
+        } => grid::merge(
+            table,
+            width,
+            &spans,
+            grid::Rect {
+                r: row,
+                c: column,
+                h: rows,
+                w: columns,
+            },
+            now,
+        )?,
+        TableEdit::Split { row, column, .. } => grid::split(table, &spans, row, column, now)?,
+        TableEdit::InsertColumn { column, .. } => {
+            change_column(table, column, width, true, now)?;
+            grid::stripe(table, &spans, false, column, true, now)?;
+        }
+        TableEdit::DeleteColumn { column, .. } => {
+            if column >= width || width == 1 {
                 return Err(RANGE);
             }
-            if text.contains(['\0', '\r', '\n']) || text.len() > 1024 * 1024 {
-                return Err(Error::Invalid("单元格只支持单行文本，最多 1 MiB"));
-            }
-            let parent = row_node(&mut table["Children"][row], row);
-            let cell = &mut parent["Children"][column];
-            if children(cell)?.is_empty() {
-                if !text.is_empty() {
-                    cell["Children"] = json!([{"Type":"NodeText","Data":text}]);
-                }
-            } else {
-                cell["Children"][0]["Data"] = json!(text);
-            }
-            blocks::touch(cell, now)?;
-            blocks::touch(parent, now)?;
+            grid::stripe(table, &spans, false, column, false, now)?;
+            change_column(table, column, width, false, now)?;
         }
         TableEdit::InsertRow { row, .. } => {
             if row == 0 || row > len || (len + 1) * width > 50000 {
@@ -333,41 +453,19 @@ pub(crate) fn apply_cached(
                 row,
                 json!({"Type":"NodeTableRow","Data":"tr","Children":cells}),
             );
+            grid::stripe(table, &spans, true, row, true, now)?;
         }
         TableEdit::DeleteRow { row, .. } => {
             if row == 0 || row >= len || len <= 2 {
                 return Err(RANGE);
             }
+            grid::stripe(table, &spans, true, row, false, now)?;
             table["Children"].as_array_mut().ok_or(INVALID)?.remove(row);
         }
-        TableEdit::Align { column, align, .. } => {
-            if column >= width || align > 3 {
-                return Err(RANGE);
-            }
-            if table["TableAligns"].is_null() {
-                let aligns = children(&table["Children"][0]["Children"][0])?
-                    .iter()
-                    .map(|cell| cell["TableCellAlign"].as_u64().unwrap_or_default())
-                    .collect::<Vec<_>>();
-                table["TableAligns"] = json!(aligns);
-            }
-            table["TableAligns"][column] = json!(align);
-            for (i, entry) in table["Children"]
-                .as_array_mut()
-                .ok_or(INVALID)?
-                .iter_mut()
-                .enumerate()
-            {
-                let row = row_node(entry, i);
-                if row["TableAligns"].is_array() {
-                    row["TableAligns"][column] = json!(align);
-                }
-                let cell = &mut row["Children"][column];
-                cell["TableCellAlign"] = json!(align);
-                blocks::touch(cell, now)?;
-                blocks::touch(row, now)?;
-            }
-        }
+        TableEdit::Align { .. } => unreachable!(),
     }
-    blocks::touch(table, now)
+    validate(table)?;
+    blocks::touch(table, now)?;
+    *original = draft;
+    Ok(())
 }

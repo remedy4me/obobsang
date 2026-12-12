@@ -1,0 +1,149 @@
+{
+  "Type": "NodeTable",
+  "Children": [
+    {
+      "Type": "NodeTableHead",
+      "Children": [
+        {
+          "Type": "NodeTableRow",
+          "Children": [
+            {
+              "Type": "NodeTableCell",
+              "Children": [
+                {
+                  "Type": "NodeText",
+                  "Data": "甲"
+                }
+              ]
+            },
+            {
+              "Type": "NodeTableCell",
+              "Children": [
+                {
+                  "Type": "NodeText",
+                  "Data": "乙"
+                }
+              ]
+            },
+            {
+              "Type": "NodeTableCell",
+              "Children": [
+                {
+                  "Type": "NodeText",
+                  "Data": "丙"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "NodeTableRow",
+      "Children": [
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "首格"
+            },
+            {
+              "Type": "NodeTextMark",
+              "TextMarkType": "strong",
+              "TextMarkTextContent": "加粗"
+            }
+          ],
+          "Properties": {
+            "style": "color: red;"
+          }
+        },
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "上右"
+            }
+          ]
+        },
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "旁列"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "NodeTableRow",
+      "Children": [
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "下左"
+            }
+          ]
+        },
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeTextMark",
+              "TextMarkType": "em",
+              "TextMarkTextContent": "末格"
+            }
+          ]
+        },
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "侧边"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "Type": "NodeTableRow",
+      "Children": [
+        {
+          "Type": "NodeTableCell",
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "底部"
+            }
+          ]
+        },
+        {
+          "Type": "NodeTableCell",
+          "Children": []
+        },
+        {
+          "Type": "NodeTableCell",
+          "Children": []
+        }
+      ]
+    }
+  ],
+  "ID": "20261025000003-table04",
+  "Properties": {
+    "id": "20261025000003-table04",
+    "colgroup": "120px|140px|",
+    "updated": "20261025000003",
+    "custom-version": "keep"
+  },
+  "TableAligns": [
+    0,
+    0,
+    0
+  ]
+}

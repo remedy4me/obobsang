@@ -11,3 +11,14 @@
 #tableEdit input:focus{background:var(--paper)}
 #tableEdit select{min-width:86px;font-size:12px;font-weight:400;color:var(--muted)}
 #tableAppendRow,#tableAppendColumn{background:var(--active);color:var(--ink)}
+#tableEdit .spanControls input{min-width:0;width:70px;text-align:center;padding:5px 3px}
+#tableEdit .spanControls{gap:6px;align-items:center}
+#tableEdit .mergeSlot{background:var(--active)}
+#tableEdit .selectedSlot{outline:2px solid var(--muted);outline-offset:-2px}
+#tableEdit small,#tableEdit pre{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);max-width:32ch}
+#tableEdit [data-style~="strong"]{font-weight:bold}
+#tableEdit [data-style~="em"]{font-style:italic}
+#tableEdit [data-style~="s"]{text-decoration:line-through}
+#tableEdit [data-style~="u"]{text-decoration:underline}
+#tableEdit [data-style~="code"]{font-family:monospace}
+#tableEdit [data-style~="mark"]{background:var(--active)}

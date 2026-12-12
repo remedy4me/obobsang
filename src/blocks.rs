@@ -281,6 +281,9 @@ impl Store {
     /// title JSON and rich cell Kramdown, opaque and untouched.
     pub fn display_document(&self, id: i64, revision: i64) -> Result<Value> {
         fn decode(node: &mut Value) {
+            if node.get("TableCellRich").is_some() {
+                node["_sourceFields"] = json!(crate::table_edit::source_fields(node));
+            }
             if let Some(Value::String(bookmark)) = node
                 .get_mut("Properties")
                 .and_then(|props| props.get_mut("bookmark"))
@@ -405,7 +408,13 @@ impl Store {
         let tx = self.0.unchecked_transaction()?;
         let mut joined = Vec::new();
         let mut root = self.document(id, revision)?;
-        let protected = siyuan::has_rich_table(&root).then(|| root.clone());
+        // Table commands validate the physical grid and any changed source
+        // against its projection. A bookmark only affects a top-level block.
+        // Keep the full snapshot guard for generic edits and mixed batches.
+        let table_only = edits
+            .iter()
+            .all(|e| matches!(e, Edit::Table { .. } | Edit::Bookmark { .. }));
+        let protected = (!table_only && siyuan::has_rich_table(&root)).then(|| root.clone());
         let now = stamp(&self.0)?;
         touch(&mut root, &now)?;
         let mut table_cache = None;

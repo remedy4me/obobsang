@@ -1245,6 +1245,9 @@ fn main() {
                     ))
                     .unwrap();
                 window
+                    .eval(include_str!("../tests/table_spans_desktop.js"))
+                    .unwrap();
+                window
                     .eval(include_str!("../tests/tag_desktop.js"))
                     .unwrap();
                 window

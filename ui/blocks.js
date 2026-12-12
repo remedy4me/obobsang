@@ -139,7 +139,7 @@ export function blockEditor(api, onSaved) {
         $("formats").hidden = $("tag").hidden = block?.Type === "NodeTable";
         if (block?.Type === "NodeTable") {
             table = tableEditor(pane, block, index, edit => apply([edit], index), row);
-            $("deleteBlock").disabled = !table;
+            $("deleteBlock").disabled = !table || table.rich;
             return;
         }
         const fragments = [];

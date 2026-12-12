@@ -1,3 +1,4 @@
+import { tableGrid } from "./table-grid.js";
 import {formula} from "./math.js";
 import {renderTitle, richCell} from "./rich.js";
 const tags = new Map(Object.entries({
@@ -178,6 +179,7 @@ export function reader(container, outline, jump, view, download, recognize) {
             observer.observe(holder);
             return holder;
         }
+        const tableCells = new WeakMap();
         function build(node) {
             const kind = node.Type;
             if (kind === "NodeTextMark" && !blockTarget(node.TextMarkAHref) && assets.has(node.TextMarkAHref)) {
@@ -226,11 +228,20 @@ export function reader(container, outline, jump, view, download, recognize) {
             if (kind === "NodeHeading") tag = "h" + Math.min(6,Math.max(1,Number(node.HeadingLevel) || 1));
             if (kind === "NodeList") tag = node.ListData?.Typ === 1 ? "ol" : "ul";
             if (kind === "NodeCodeSpan") tag = node.Children?.length ? "span" : "code";
-            if (kind === "NodeTableCell") tag = node.Data === "th" ? "th" : "td";
+            if (kind === "NodeTable") {
+                const layout = tableGrid(node);
+                layout?.rows.forEach((row, r) => row.Children.forEach((cell, c) =>
+                    tableCells.set(cell, layout.slots[r * layout.width + c])));
+            }
+            const span = tableCells.get(node);
+            if (span && span.cell !== node) return document.createTextNode("");
+            if (kind === "NodeTableCell") tag = span ? (span.r ? "td" : "th") : (node.Data === "th" ? "th" : "td");
             if (!tag && !node.Children?.length) return document.createTextNode(node.Data || "");
             const el = document.createElement(tag || "div");
             if (node.ID) el.dataset.block = node.ID;
             if (kind === "NodeTableCell") {
+                if (span?.h > 1) el.rowSpan = span.h;
+                if (span?.w > 1) el.colSpan = span.w;
                 const align = ["","left","center","right"][node.TableCellAlign];
                 if (align) el.style.textAlign = align;
                 if (richCell(el,node,build)) return el;

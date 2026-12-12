@@ -1,39 +1,4 @@
-// Keep these guards in sync with src/table_edit.rs. In particular, a rich
-// cell can have a plain projected child that must never become editable.
-function plain(node, type) {
-    if (node?.Type !== type || Object.keys(node).some(key => /^(TableCellRich|rowspan|colspan)$/i.test(key))) return false;
-    if (node.Children != null && !Array.isArray(node.Children)) return false;
-    const props = node.Properties ?? {};
-    return typeof props === "object" && !Array.isArray(props) && Object.entries(props).every(([key, value]) =>
-        !/^(custom-sy-table-rich|rowspan|colspan|align)$/i.test(key)
-        && (!/^style$/i.test(key) || (typeof value === "string" && !/text-align/i.test(value))));
-}
-
-const validAlign = value => Number.isInteger(value) && value >= 0 && value <= 3;
-function validAligns(values, width) {
-    return values == null || (Array.isArray(values) && values.length === width && values.every(validAlign));
-}
-
-function plainRows(block) {
-    if (!plain(block, "NodeTable")) return;
-    const [head, ...body] = block.Children ?? [];
-    if (!plain(head, "NodeTableHead") || head.Children?.length !== 1) return;
-    const rows = [head.Children[0], ...body];
-    const width = rows[0]?.Children?.length;
-    if (!width || width > 256 || rows.length * width > 50000 || !validAligns(block.TableAligns, width)) return;
-    for (const [i, row] of rows.entries()) {
-        if (!plain(row, "NodeTableRow") || row.Children?.length !== width || !validAligns(row.TableAligns, width)) return;
-        for (const cell of row.Children) {
-            if (!plain(cell, "NodeTableCell") || (cell.Data != null && cell.Data !== (i ? "td" : "th"))) return;
-            if (cell.TableCellAlign != null && !validAlign(cell.TableCellAlign)) return;
-            if (!cell.Children?.length) continue;
-            const [leaf] = cell.Children;
-            if (cell.Children.length !== 1 || !plain(leaf, "NodeText") || leaf.Children?.length) return;
-            if (leaf.Data != null && (typeof leaf.Data !== "string" || /[\r\n\0]/.test(leaf.Data))) return;
-        }
-    }
-    return rows;
-}
+import { tableGrid, cellOffset } from "./table-grid.js";
 
 function element(type, text) {
     const el = document.createElement(type);
@@ -50,15 +15,15 @@ function button(label, title, click) {
 }
 
 export function tableEditor(pane, block, index, save, initialRow = 1) {
-    const rows = plainRows(block);
-    if (!rows) {
-        const notice = element("p", "此表格只读。仅可编辑单行表头、各行等宽的普通文本表格。富源、合并单元格、复杂内容或超出大小限制的表格会保留原样。");
+    const layout = tableGrid(block);
+    if (!layout) {
+        const notice = element("p", "此表格只读。需要单行表头、完整矩阵和有效合并标记，最多 256 列、5 万个单元格。");
         notice.id = "tableReadonly";
         pane.append(notice);
         return null;
     }
+    const {rows, width, slots, rich} = layout;
     const header = rows[0].Children;
-    const width = header.length;
     const aligns = header.map((cell, i) => block.TableAligns?.[i] ?? cell.TableCellAlign ?? 0);
     const selects = [];
     const draft = new Map();
@@ -130,40 +95,101 @@ export function tableEditor(pane, block, index, save, initialRow = 1) {
             actions.append(add, remove);
         }
         tr.append(actions);
-        rows[row].Children.forEach((cell, column) => {
+        rows[row].Children.forEach((_, column) => {
+            const span = slots[row * width + column];
+            if (span.c !== column || span.r !== row && row !== first) return;
             const td = element(row ? "td" : "th");
-            if (!row) {
-                const select = element("select");
-                select.dataset.column = column;
-                select.setAttribute("aria-label", `第 ${column + 1} 列对齐方式`);
-                ["默认对齐","左对齐","居中","右对齐"].forEach((name, i) => select.add(new Option(name, String(i))));
-                select.value = String(aligns[column]);
-                select.onchange = () => {
-                    for (const line of grid.rows) line.cells[column + 1].style.textAlign = alignment(column);
-                };
-                selects.push(select);
-                const controls = element("div");
-                controls.className = "columnControls";
-                const add = button("＋", `在第 ${column + 1} 列前插入空列并保存`, () => changeColumns("insert_column", column));
-                add.dataset.insertColumn = column;
-                add.disabled = columnsFull;
-                const remove = button("删", `删除第 ${column + 1} 列并保存`, () => changeColumns("delete_column", column));
-                remove.dataset.deleteColumn = column;
-                remove.disabled = fixedColumns || width === 1;
-                controls.append(select, add, remove);
-                td.append(controls);
-            }
+            td.dataset.gridColumn = column;
             td.style.textAlign = alignment(column);
+            td.colSpan = span.w;
+            td.rowSpan = Math.min(span.r + span.h - row, first + size - row);
+            if (span.r !== row) {
+                td.append(button("续自第 " + span.r + " 行", "返回合并单元格", () => {
+                    display(1 + Math.floor((span.r - 1) / size) * size);
+                    choose(span);
+                    selectedCell()?.scrollIntoView({block:"nearest", inline:"nearest"});
+                }));
+            } else {
+                td.dataset.slot = row * width + column;
+                td.tabIndex = 0;
+                td.onclick = td.onfocusin = () => choose(span);
+                fields(td, span, label);
+            }
+            tr.append(td);
+        });
+        return tr;
+    }
+
+    function columnTools() {
+        const line = element("tr");
+        line.append(element("th","列操作"));
+        header.forEach((_, column) => {
+            const td = element("th");
+            const select = element("select");
+            select.dataset.column = column;
+            select.setAttribute("aria-label", `第 ${column + 1} 列对齐方式`);
+            ["默认对齐","左对齐","居中","右对齐"].forEach((name, i) => select.add(new Option(name, String(i))));
+            select.value = String(aligns[column]);
+            select.onchange = () => {
+                for (const el of grid.querySelectorAll(`[data-grid-column="${column}"]`)) el.style.textAlign = alignment(column);
+            };
+            selects.push(select);
+            const controls = element("div");
+            controls.className = "columnControls";
+            const add = button("＋", `在第 ${column + 1} 列前插入空列并保存`, () => changeColumns("insert_column", column));
+            add.dataset.insertColumn = column;
+            add.disabled = columnsFull;
+            const remove = button("删", `删除第 ${column + 1} 列并保存`, () => changeColumns("delete_column", column));
+            remove.dataset.deleteColumn = column;
+            remove.disabled = fixedColumns || width === 1;
+            controls.append(select, add, remove);
+            td.append(controls);
+            line.append(td);
+        });
+        return line;
+    }
+
+    function fields(td, {cell, r:row, c:column}, label) {
+        const offset = cellOffset(cell);
+        const parts = (cell.Children ?? []).slice(offset);
+        const source = cell.TableCellRich;
+        const simple = !source && (!parts.length || parts.length === 1 && parts[0].Type === "NodeText");
+        const allowed = new Set(source && Array.isArray(cell._sourceFields) ? cell._sourceFields : []);
+        if (source && !allowed.size) {
+            td.append(element("small","富源只读"), element("pre",source.content));
+            return;
+        }
+        if (source) td.append(element("small","富源 · 仅替换文字"));
+        (parts.length ? parts : [{Type:"NodeText",Data:""}]).forEach((part, i) => {
+            const fragment = i + offset;
+            if (part.Type === "NodeBr") { td.append(element("br")); return; }
+            const mark = part.Type === "NodeTextMark";
+            const style = mark && typeof part.TextMarkType === "string" ? part.TextMarkType : "";
+            const ordinary = part.Type === "NodeText" || mark && style?.trim() &&
+                style.trim().split(/\s+/).every(t => /^(text|strong|em|s|u|mark|code|sup|sub|kbd)$/.test(t));
+            const original = (mark ? part.TextMarkTextContent : part.Data) ?? "";
+            if (!ordinary || source && !allowed.has(fragment) || part.Children?.length ||
+                typeof original !== "string" || /[\r\n\0]/.test(original)) {
+                if (part.Type !== "NodeKramdownSpanIAL") td.append(element("small",
+                    (mark ? part.TextMarkInlineMathContent || original : part.Type === "NodeText" && original) || "〔只读片段〕"));
+                return;
+            }
             const input = element("input");
-            const key = row * width + column;
-            const original = cell.Children?.[0]?.Data ?? "";
+            const key = [row, column, fragment].join("/");
+            const edit = simple ? {kind:"cell"} : {kind:"fragment",fragment};
             input.value = draft.get(key)?.text ?? original;
             input.dataset.row = row;
             input.dataset.column = column;
-            input.setAttribute("aria-label", `${label}第 ${column + 1} 列`);
+            if (!simple) input.dataset.fragment = fragment;
+            if (style) {
+                input.dataset.style = style;
+                input.title = style;
+            }
+            input.setAttribute("aria-label", label + "第 " + (column + 1) + " 列" +
+                (simple ? "" : "第 " + (fragment + 1) + " 个片段"));
             input.oninput = () => {
                 if (input.value === original) draft.delete(key);
-                else draft.set(key, {kind:"cell", row, column, text:input.value});
+                else draft.set(key, {...edit, row, column, text:input.value});
             };
             input.onpaste = event => {
                 if (/[\r\n\0]/.test(event.clipboardData?.getData("text/plain"))) {
@@ -172,9 +198,85 @@ export function tableEditor(pane, block, index, save, initialRow = 1) {
                 }
             };
             td.append(input);
-            tr.append(td);
         });
-        return tr;
+    }
+
+    let active;
+    const area = element("div");
+    area.className = "row spanControls";
+    const position = element("span", "选中单元格后可向右、向下合并");
+    function extent(id, label) {
+        const el = element("input");
+        el.id = id;
+        el.type = "number";
+        el.min = el.value = "1";
+        el.disabled = true;
+        el.setAttribute("aria-label", label);
+        el.oninput = updateArea;
+        return el;
+    }
+    const height = extent("tableMergeRows","合并行数");
+    const length = extent("tableMergeColumns","合并列数");
+    const merge = button("合并并保存","按行合并内容，以换行分隔", () => reshape("merge"));
+    const split = button("拆分并保存","拆分后内容保留在左上角", () => reshape("split"));
+    merge.id = "tableMerge";
+    split.id = "tableSplit";
+    merge.disabled = split.disabled = true;
+    const hint = element("small");
+    area.append(position, height, "行 ×", length, "列", merge, split, hint);
+    const selectedCell = () => active && grid.querySelector('[data-slot="' + (active.r * width + active.c) + '"]');
+    function choose(span) {
+        if (span === active) return;
+        active = span;
+        position.textContent = (span.r ? "第 " + span.r + " 行" : "表头") + " · 第 " + (span.c + 1) + " 列起";
+        height.value = span.h;
+        length.value = span.w;
+        height.max = span.r ? rows.length - span.r : 1;
+        length.max = width - span.c;
+        height.disabled = !span.r;
+        length.disabled = false;
+        split.disabled = span.h * span.w === 1;
+        updateArea();
+    }
+    function updateArea() {
+        const h = height.valueAsNumber, w = length.valueAsNumber;
+        let reason = "";
+        const {r, c} = active;
+        if (!height.checkValidity() || !length.checkValidity() || !h || !w) reason = "请填写范围内的整数";
+        else if (h === active.h && w === active.w) reason = "增加行数或列数可合并";
+        else {
+            let sources = 0, occupied = 0;
+            outer: for (let y = r; y < r + h; y++) {
+                for (let x = c; x < c + w; x++) {
+                    const slot = slots[y * width + x];
+                    if (slot.r < r || slot.c < c || slot.r + slot.h > r + h || slot.c + slot.w > c + w)
+                        reason = "请完整包含已有合并区域";
+                    else if (y === slot.r && x === slot.c) {
+                        if (slot.cell.TableCellRich) sources++;
+                        else if (slot.cell.Children?.length > cellOffset(slot.cell)) occupied++;
+                        if (sources > 1 || sources && occupied) reason = "富源单元格只能与空白格合并";
+                    }
+                    if (reason) break outer;
+                }
+            }
+        }
+        for (const td of grid.querySelectorAll("[data-slot]")) {
+            const s = slots[Number(td.dataset.slot)];
+            td.classList.toggle("selectedSlot", s === active);
+            td.classList.toggle("mergeSlot", !reason && s.r >= r && s.r < r+h && s.c >= c && s.c < c+w);
+        }
+        merge.disabled = !!reason;
+        hint.textContent = reason || (r && r + h > first + size ? "包含后续页面，" : "") + "按行合并，拆分时内容留在左上角";
+    }
+    async function reshape(kind) {
+        const {r:row,c:column} = active;
+        const edit = {kind,row,column};
+        if (kind === "merge") {
+            edit.rows = height.valueAsNumber;
+            edit.columns = length.valueAsNumber;
+        }
+        await save(operation(edit));
+        reveal(row,column);
     }
 
     function alignment(column) {
@@ -183,6 +285,11 @@ export function tableEditor(pane, block, index, save, initialRow = 1) {
 
     function display(start) {
         first = start;
+        active = null;
+        height.disabled = length.disabled = merge.disabled = split.disabled = true;
+        position.textContent = "选中单元格后可向右、向下合并";
+        hint.textContent = "";
+        grid.querySelectorAll(".selectedSlot,.mergeSlot").forEach(td => td.classList.remove("selectedSlot","mergeSlot"));
         const last = Math.min(total, first + size - 1);
         status.textContent = total > size ? `${first}–${last} / ${total} 行` : `${total} 行 · ${width} 列`;
         prev.disabled = first === 1;
@@ -191,11 +298,13 @@ export function tableEditor(pane, block, index, save, initialRow = 1) {
         for (let row = first; row <= last; row++) body.append(rowElement(row));
     }
 
-    grid.createTHead().append(rowElement(0));
+    grid.createTHead().append(columnTools(), rowElement(0));
     display(first);
-    root.append(tools, grid);
+    if (rich) tools.append(element("small","富源只支持修改可核对的文字，请保留首尾空格，不要添加 Markdown 标记。"));
+    root.append(tools, area, grid);
     pane.append(root);
     return {
+        rich,
         get row() { return destination ?? first; },
         changes() {
             const edits = Array.from(draft.values(), operation);
