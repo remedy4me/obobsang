@@ -10,8 +10,10 @@ mod attrs;
 mod blocks;
 mod docs;
 pub(crate) mod markdown;
+mod renderer_books;
 mod replace;
 mod tags;
+mod transactions;
 
 pub const ROUTES: &[&str] = &[
     "/api/block/updateBlock",

@@ -117,7 +117,7 @@ pub(crate) fn register(db: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn config(db: &Connection, entry: &Entry, field: &str, value: &str) -> Result<()> {
+pub(crate) fn config(db: &Connection, entry: &Entry, field: &str, value: &str) -> Result<()> {
     let Some(workspace) = entry.workspace else {
         return Ok(());
     };

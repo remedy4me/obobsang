@@ -7,6 +7,9 @@ use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+#[path = "renderer_tree.rs"]
+mod renderer_tree;
+
 const CONFLICT: Error = Error::Invalid("同级文档重名或路径不唯一");
 const PATH: Error = Error::Invalid("文档路径无效或已变化");
 
@@ -35,7 +38,7 @@ fn sibling(db: &Connection, book: i64, parent: Option<i64>, title: &str) -> Resu
     Ok(first)
 }
 
-fn doc(db: &Connection, id: &str) -> Result<Target> {
+pub(super) fn doc(db: &Connection, id: &str) -> Result<Target> {
     let found = target(db, id)?;
     if found.root != id || notebook::document_book(db, found.row)?.is_some() {
         return Err(Error::Invalid("需要普通文档 ID"));
@@ -145,33 +148,38 @@ fn create(db: &Connection, body: &Value) -> Result<Value> {
         md_import::set_markdown(db, &mut root, &now, if last { markdown } else { "" })?;
         check_links(&root)?;
         siyuan::write_title(&mut root, name)?;
-        let raw = root.to_string();
-        let (_, draft) = siyuan::parse(&raw)?;
-        crate::check(&draft)?;
-        if db
-            .prepare_cached(
-                "SELECT 1 FROM json_tree(?1) j WHERE j.key='ID' AND (EXISTS(
-                SELECT 1 FROM source_blocks WHERE block=j.value) OR EXISTS(
-                SELECT 1 FROM main.books WHERE source_path=j.value)) LIMIT 1",
-            )?
-            .exists([&raw])?
-        {
-            return Err(DUPLICATE);
-        }
-        // A local document is not an imported source. Materialise only its
-        // current tree and let the normal structure trigger index all blocks.
-        db.execute(
-            "INSERT INTO main.notes(book,parent,title,body) VALUES(?,?,?,?)",
-            params![book.id, parent, name, draft.body],
-        )?;
-        let row = db.last_insert_rowid();
-        db.execute("UPDATE main.notes SET structure=? WHERE id=?", (raw, row))?;
+        let row = insert_document(db, book.id, parent, &root)?;
         if last {
             return Ok(json!(id));
         }
         parent = Some(row);
     }
     Err(PATH)
+}
+
+fn insert_document(db: &Connection, book: i64, parent: Option<i64>, root: &Value) -> Result<i64> {
+    let raw = root.to_string();
+    let (_, draft) = siyuan::parse(&raw)?;
+    crate::check(&draft)?;
+    if db
+        .prepare_cached(
+            "SELECT 1 FROM json_tree(?1) j WHERE j.key='ID' AND (EXISTS(
+                SELECT 1 FROM source_blocks WHERE block=j.value) OR EXISTS(
+                SELECT 1 FROM main.books WHERE source_path=j.value)) LIMIT 1",
+        )?
+        .exists([&raw])?
+    {
+        return Err(DUPLICATE);
+    }
+    // A local document is not an imported source. Materialise only its
+    // current tree and let the normal structure trigger index all blocks.
+    db.execute(
+        "INSERT INTO main.notes(book,parent,title,body) VALUES(?,?,?,?)",
+        params![book, parent, draft.title, draft.body],
+    )?;
+    let row = db.last_insert_rowid();
+    db.execute("UPDATE main.notes SET structure=? WHERE id=?", (raw, row))?;
+    Ok(row)
 }
 
 fn move_docs(tx: &Transaction<'_>, body: &Value, by_id: bool) -> Result<()> {

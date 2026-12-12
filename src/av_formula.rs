@@ -41,7 +41,7 @@ pub struct FormulaPreview {
 }
 
 #[derive(Default)]
-pub(super) struct Projection<'a> {
+pub(crate) struct Projection<'a> {
     pub status: Vec<FormulaStatus>,
     values: HashMap<&'a str, HashMap<&'a str, String>>,
 }

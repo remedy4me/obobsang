@@ -115,6 +115,25 @@ impl Catalog {
         key: &str,
         budget: &mut usize,
     ) -> Result<Option<Database<'a>>> {
+        self.load(db, key, budget, false)
+    }
+
+    pub fn for_render<'a>(
+        &'a self,
+        db: &Connection,
+        key: &str,
+        budget: &mut usize,
+    ) -> Result<Option<Database<'a>>> {
+        self.load(db, key, budget, true)
+    }
+
+    fn load<'a>(
+        &'a self,
+        db: &Connection,
+        key: &str,
+        budget: &mut usize,
+        render: bool,
+    ) -> Result<Option<Database<'a>>> {
         let Some(carriers) = self.entries.get(key) else {
             return Ok(None);
         };
@@ -155,11 +174,14 @@ impl Catalog {
                 .map_err(|_| INVALID)?
                 .trim_start_matches('\u{feff}');
             crate::unique_json::check(raw)?;
-            let data: Value = serde_json::from_str(raw).map_err(|_| INVALID)?;
+            let mut data: Value = serde_json::from_str(raw).map_err(|_| INVALID)?;
             if data["id"] != key || !matches!(data["spec"].as_i64(), Some(1..=17)) {
                 return Err(INVALID);
             }
             crate::av::validate_addresses(&data)?;
+            if render {
+                super::render::upgrade(&mut data)?;
+            }
             let doc = schema::response(data)?;
             let result = Database {
                 doc,

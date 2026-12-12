@@ -163,7 +163,7 @@ pub(super) fn by_name(db: &Connection, v: &Value) -> Result<Value> {
     Ok(json!({"results":results.into_iter().map(|r|r.2).collect::<Vec<_>>() }))
 }
 
-fn content(value: &Value) -> String {
+pub(super) fn content(value: &Value) -> String {
     let kind = text(&value["type"]);
     match kind {
         "number" | "date" | "created" | "updated" => {
@@ -189,7 +189,7 @@ fn content(value: &Value) -> String {
     }
 }
 
-fn order<'a>(av: &'a Database, view: &'a Value) -> Result<Vec<&'a str>> {
+pub(super) fn order<'a>(av: &'a Database, view: &'a Value) -> Result<Vec<&'a str>> {
     let mut seen = HashSet::new();
     let primary = rows(&av.primary()?["values"])
         .iter()

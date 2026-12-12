@@ -149,7 +149,14 @@ fn cursor<'a>(
                 let up = path[path.len() - 2];
                 parent = id(up.node());
                 if pos.node()["Type"] == "NodeListItem" {
-                    heading_pos = Some(up)
+                    // treenode.HeadingParent starts at the list, not the
+                    // item. With no heading it returns the list's parent.
+                    let container = if path.len() > 2 {
+                        path[path.len() - 3].node()
+                    } else {
+                        root
+                    };
+                    heading_pos = Some((up, id(container)))
                 }
             }
         }
@@ -169,7 +176,8 @@ fn cursor<'a>(
             offset -= w.nodes;
         }
     }
-    let parent2 = parent_heading(heading_pos.unwrap_or(pos)).unwrap_or(parent);
+    let (at, fallback) = heading_pos.unwrap_or((pos, parent));
+    let parent2 = parent_heading(at).unwrap_or(fallback);
     Ok(Cursor {
         pos,
         parent,
@@ -228,7 +236,13 @@ fn window<'a>(
     };
     count = 0;
     for i in (next..nodes.len()).filter(visible) {
-        if mode == 0 && !doc && heading(&nodes[i]) <= heading(pos.node()) {
+        // Zoom into a nested heading: the superblock's closing marker
+        // belongs to the outer layout and cannot form a standalone block.
+        if mode == 0
+            && !doc
+            && (heading(&nodes[i]) <= heading(pos.node())
+                || nodes[i]["Type"] == "NodeSuperBlockCloseMarker")
+        {
             break;
         }
         out.push(&nodes[i]);

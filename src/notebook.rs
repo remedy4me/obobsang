@@ -101,7 +101,7 @@ pub(crate) fn replace_field(
         // preserves unknown extensions, numeric precision and whitespace.
         let token = old.get();
         if !match field {
-            "name" => token.starts_with('"'),
+            "name" | "icon" => token.starts_with('"'),
             "closed" => matches!(token, "true" | "false"),
             "sort" => token.parse::<i64>().is_ok(),
             _ => false,
@@ -370,4 +370,20 @@ impl Store {
         )?;
         Ok(Some(id))
     }
+}
+
+// Independent notebooks have no imported conf.json resource. The local
+// override is created lazily on an explicit icon edit only.
+pub(crate) fn local_icon(db: &Connection, book: i64) -> Result<String> {
+    if !db.table_exists(None, "renderer_book_icons")? {
+        return Ok(String::new());
+    }
+    Ok(db
+        .query_row(
+            "SELECT icon FROM renderer_book_icons WHERE book=?",
+            [book],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_default())
 }

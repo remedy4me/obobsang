@@ -324,7 +324,7 @@ pub(crate) fn order<'a>(
     Ok(order.map(|obj| obj.to_string().into_bytes()))
 }
 
-fn source_order(db: &Connection, book: i64, path: &str) -> Result<Value> {
+pub(crate) fn source_order(db: &Connection, book: i64, path: &str) -> Result<Value> {
     let source: Option<Vec<u8>> = db
         .query_row(
             "SELECT coalesce(r.edited,r.data) FROM current_resources r JOIN main.books b

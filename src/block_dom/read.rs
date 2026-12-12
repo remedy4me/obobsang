@@ -46,6 +46,7 @@ impl Element {
 }
 struct Tree {
     html: bool,
+    renderer: bool,
     stack: Vec<Element>,
     count: usize,
     error: bool,
@@ -60,6 +61,10 @@ impl Tree {
             Token::CharacterTokens(t) => self.stack.last_mut().ok_or(INVALID)?.push(&t),
             Token::TagToken(tag) if tag.kind == StartTag => {
                 let name = tag.name.as_ref();
+                if self.renderer && name == "wbr" && tag.attrs.is_empty() {
+                    // Protyle's caret marker is never part of the stored text.
+                    return Ok(());
+                }
                 if name == "br" && tag.attrs.is_empty() {
                     self.stack.last_mut().ok_or(INVALID)?.push("\n");
                     return Ok(());
@@ -133,7 +138,10 @@ impl Tree {
                 if !self.html
                     && self.stack.len() == 1
                     && let Some(index) = el.attrs.remove("data-node-index")
-                    && index.parse::<u32>().ok().is_none_or(|n| n == 0)
+                    && index
+                        .parse::<u32>()
+                        .ok()
+                        .is_none_or(|n| n == 0 && !self.renderer)
                 {
                     return Err(INVALID);
                 }
@@ -194,6 +202,10 @@ fn tokenize(dom: &str) -> Result<Vec<Element>> {
     tree(dom, false)
 }
 pub(crate) fn tree(dom: &str, html: bool) -> Result<Vec<Element>> {
+    tokens(dom, html, false)
+}
+
+fn tokens(dom: &str, html: bool, renderer: bool) -> Result<Vec<Element>> {
     if dom.len() > LIMIT {
         return Err(LARGE);
     }
@@ -203,6 +215,7 @@ pub(crate) fn tree(dom: &str, html: bool) -> Result<Vec<Element>> {
     let parser = Tokenizer::new(
         Sink(RefCell::new(Tree {
             html,
+            renderer,
             stack: vec![Element::default()],
             count: 0,
             error: false,
@@ -398,4 +411,140 @@ pub fn parse(dom: &str) -> Result<Vec<Value>> {
         return Err(INVALID);
     }
     Ok(blocks)
+}
+
+/// Protyle serializes the live editing flag and spellcheck preference.
+/// Normalize only editor chrome, then require the usual exact DOM roundtrip.
+/// This lenience is not used by external DOM imports or HTTP block writes.
+pub(crate) fn renderer_block(dom: &str) -> Result<Value> {
+    let mut roots = tokens(dom, false, true)?;
+    let [e] = roots.as_mut_slice() else {
+        return Err(INVALID);
+    };
+    if e.attrs
+        .get("data-editing")
+        .is_some_and(|s| matches!(s.as_str(), "true" | "false"))
+    {
+        e.attrs.remove("data-editing");
+    }
+    if let Some(eof) = e.attrs.remove("data-eof")
+        && !matches!(eof.as_str(), "1" | "2")
+    {
+        return Err(INVALID);
+    }
+    if let Some(class) = e.attrs.get_mut("class") {
+        *class = class
+            .split_ascii_whitespace()
+            .filter(|name| *name != "protyle-wysiwyg--select")
+            .collect::<Vec<_>>()
+            .join(" ");
+    }
+    if !matches!(e.get("data-type")?, "NodeParagraph" | "NodeHeading") {
+        return Err(INVALID);
+    }
+    if let Some(editable) = e.children.first_mut() {
+        if let Some(s) = editable.attrs.get_mut("spellcheck")
+            && s == "true"
+        {
+            *s = "false".into();
+        }
+        // Chromium inserts NBSP while typing spaces. Lute converts it in
+        // paragraph text, but preserves even a lone ZWSP from genEmptyBlock.
+        for text in editable.children.iter_mut().filter(|e| e.tag.is_empty()) {
+            if text.text.contains('\u{a0}') {
+                text.text = text.text.replace('\u{a0}', " ");
+            }
+        }
+    }
+    if let Some(count) = e.attrs.remove("refcount") {
+        if count.parse::<usize>().ok().is_none_or(|v| v == 0) {
+            return Err(INVALID);
+        }
+        let footer = e.children.last_mut().ok_or(INVALID)?;
+        let mut found = false;
+        footer.children.retain(|badge| {
+            if !found
+                && badge.tag == "div"
+                && badge.attrs.len() == 1
+                && badge
+                    .get("class")
+                    .is_ok_and(|v| v == "protyle-attr--refcount popover__block")
+                && badge.content().ok() == Some(count.as_str())
+            {
+                found = true;
+                return false;
+            }
+            true
+        });
+        if !found {
+            return Err(INVALID);
+        }
+    }
+    let node = block(e, 0)?;
+    if tokenize(&super::render(&node)?)? != roots {
+        return Err(INVALID);
+    }
+    Ok(node)
+}
+
+// documentTitleEditor removes the attribute strip and assigns a transient
+// paragraph ID. It is never an address for a write.
+pub(crate) fn renderer_title(dom: &str) -> Result<Vec<(String, String)>> {
+    let roots = tokens(dom, false, true)?;
+    let [outer] = roots.as_slice() else {
+        return Err(INVALID);
+    };
+    if outer.tag != "div"
+        || outer.get("data-type")? != "NodeParagraph"
+        || outer.get("class")? != "p"
+        || !crate::api::valid(outer.get("data-node-id")?)
+        || outer.attrs.iter().any(|(k, v)| match k.as_str() {
+            "data-type" | "class" | "data-node-id" => false,
+            "updated" => v.len() != 14 || !v.bytes().all(|b| b.is_ascii_digit()),
+            "data-document-title" | "data-editing" => v != "true",
+            _ => true,
+        })
+    {
+        return Err(INVALID);
+    }
+    let [editable] = outer.children.as_slice() else {
+        return Err(INVALID);
+    };
+    if editable.tag != "div"
+        || editable.get("contenteditable")? != "true"
+        || editable.attrs.iter().any(|(k, v)| match k.as_str() {
+            "contenteditable" => false,
+            "class" => v != "protyle-title__input" && !v.is_empty(),
+            "spellcheck" => !matches!(v.as_str(), "true" | "false"),
+            _ => true,
+        })
+    {
+        return Err(INVALID);
+    }
+    let mut result: Vec<(String, String)> = Vec::new();
+    for child in &editable.children {
+        let (kind, text) = match child.tag.as_str() {
+            "" => ("", child.text.as_str()),
+            "span" if child.attrs.len() == 1 => (child.get("data-type")?, child.content()?),
+            _ => return Err(INVALID),
+        };
+        if text.contains(['\n', '\r', '\0']) {
+            return Err(INVALID);
+        }
+        if text == "\u{200b}" && editable.children.len() == 1 && kind.is_empty() {
+            continue;
+        }
+        if kind.is_empty() && !child.tag.is_empty() {
+            return Err(INVALID);
+        }
+        if kind != "backslash"
+            && let Some((style, value)) = result.last_mut()
+            && style == kind
+        {
+            value.push_str(text);
+        } else {
+            result.push((kind.into(), text.into()));
+        }
+    }
+    Ok(result)
 }

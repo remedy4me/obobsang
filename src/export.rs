@@ -302,6 +302,15 @@ impl Store {
                 path
             };
             let mut config = crate::notebook::new_config(&name, sort);
+            let icon = crate::notebook::local_icon(tx, book)?;
+            if !icon.is_empty() {
+                config = crate::notebook::replace_field(
+                    std::str::from_utf8(&config).map_err(|_| Error::Invalid("无效配置"))?,
+                    "icon",
+                    &serde_json::Value::from(icon).to_string(),
+                )?
+                .1;
+            }
             if closed {
                 config = crate::notebook::replace_field(
                     std::str::from_utf8(&config).map_err(|_| Error::Invalid("无效配置"))?,

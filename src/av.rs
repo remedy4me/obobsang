@@ -1251,3 +1251,20 @@ pub(crate) fn api_members(
         .collect::<Vec<_>>();
     Ok((mask, groups::build(doc, view, &ordered)?))
 }
+
+// Use the same offline evaluator as the editor. API callers supply only
+// the already-authorized, schema-projected AV and never follow cached links.
+pub(crate) use cover::{local_image as api_cover, ratio as api_ratio};
+pub(crate) use formula::Projection as ApiFormulas;
+pub(crate) fn api_formulas<'a>(db: &rusqlite::Connection, doc: &'a Value) -> ApiFormulas<'a> {
+    if !formula::has_formulas(doc) {
+        return ApiFormulas::default();
+    }
+    let mut cells = HashMap::new();
+    for f in array(&doc["keyValues"]) {
+        for cell in array(&f["values"]) {
+            cells.insert((text(&f["key"]["id"]), text(&cell["blockID"])), cell);
+        }
+    }
+    formula::evaluate(db, doc, &cells, &links::Links::default())
+}

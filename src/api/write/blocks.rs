@@ -108,7 +108,7 @@ impl<'a> Request<'a> {
 
 // The returned operation refers to the first new block, even when a single
 // insertion contains a forest. The payload is the entire canonical BlockDOM.
-fn transaction(
+pub(super) fn transaction(
     update: bool,
     dom: String,
     key: &str,

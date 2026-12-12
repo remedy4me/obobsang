@@ -47,6 +47,7 @@ pub mod plugin_data;
 pub mod plugin_runtime;
 pub mod plugins;
 pub mod preview;
+pub mod renderer_config;
 pub mod repository;
 pub mod rich_table;
 pub mod rich_title;
@@ -224,6 +225,16 @@ impl Store {
              DROP INDEX IF EXISTS by_book;",
         )?;
         siyuan::migrate_titles(&tx)?;
+        // Provenance for the renderer only. A legacy book with the same
+        // name cannot safely be identified as an untouched placeholder.
+        if version == 0 {
+            tx.execute(
+                "INSERT INTO migrations(name)
+                SELECT 'bootstrap-book-v1:'||source_path FROM main.books
+                WHERE id=1 AND workspace IS NULL AND name='我的笔记'",
+                [],
+            )?;
+        }
         siyuan::migrate_bodies(&tx)?;
         if tx.execute(
             "INSERT OR IGNORE INTO migrations(name) VALUES('inline-title-index-v1')",

@@ -1,6 +1,7 @@
 //! Safe, offline subset of Lute BlockDOM. This is an interchange format,
 //! not general HTML: no scripts, embedded queries, external loads or WebView.
 pub(crate) mod dates;
+mod protyle;
 pub(crate) mod read;
 pub(crate) mod write;
 
@@ -88,7 +89,7 @@ fn css(s: &str) -> bool {
         })
 }
 
-fn properties(n: &Value, out: &mut String) -> Result<()> {
+fn properties(n: &Value, out: &mut String, view: bool) -> Result<()> {
     let Some(props) = n.get("Properties") else {
         return Ok(());
     };
@@ -104,9 +105,9 @@ fn properties(n: &Value, out: &mut String) -> Result<()> {
             }
             continue;
         }
-        if !property(k)
+        if !(property(k) || view && protyle::property(n, k, raw))
             || raw.len() > 65536
-            || k == "style" && !css(raw)
+            || k == "style" && !(css(raw) || view && protyle::style(raw))
             || k == "updated" && (raw.len() != 14 || !raw.bytes().all(|c| c.is_ascii_digit()))
             || matches!(k.as_str(), "heading-fold" | "fold") && !matches!(raw, "0" | "1")
         {
@@ -192,7 +193,7 @@ fn joined(t: &str) -> bool {
     t.split_whitespace()
         .any(|k| matches!(k, "code" | "tag" | "kbd" | "sup" | "sub"))
 }
-fn mark(n: &Value, out: &mut String, prev_tag: bool, next: &Value) -> Result<bool> {
+fn mark(n: &Value, out: &mut String, prev_tag: bool, next: &Value, view: bool) -> Result<bool> {
     let t = field(n, "TextMarkType")?;
     let mut seen = HashSet::new();
     let mut special = 0;
@@ -256,7 +257,9 @@ fn mark(n: &Value, out: &mut String, prev_tag: bool, next: &Value) -> Result<boo
         attr(out, "data-content", &siyuan::decode_title(formula))?;
         out.push_str(" contenteditable=\"false\" class=\"render-node\"");
     }
-    if let Some(props) = n.get("Properties") {
+    if view && protyle::legacy_inline(n) {
+        attr(out, "id", "")?;
+    } else if let Some(props) = n.get("Properties") {
         let s = field(props, "style")?;
         if !css(s) || props.as_object().is_none_or(|p| p.len() != 1) {
             return Err(INVALID);
@@ -280,17 +283,52 @@ fn inline(
     heading: bool,
     out: &mut String,
     highlight: Option<&regex::Regex>,
+    view: bool,
+    in_cell: bool,
 ) -> Result<()> {
-    out.push_str("<div contenteditable=\"true\" spellcheck=\"false\">");
+    if !in_cell {
+        out.push_str("<div contenteditable=\"true\" spellcheck=\"false\">");
+    }
     let mut prev_tag = false;
     for (i, n) in nodes.iter().enumerate() {
+        if view && kind(n)? == "NodeBackslash" {
+            let [content] = children(n)? else {
+                return Err(INVALID);
+            };
+            if !matches!(kind(content)?, "NodeText" | "NodeBackslashContent")
+                || !children(content)?.is_empty()
+                || n.get("ID").is_some()
+                || content.get("ID").is_some()
+            {
+                return Err(INVALID);
+            }
+            out.push_str(r#"<span data-type="backslash">"#);
+            out.push_str(&escape(field(content, "Data")?)?);
+            out.push_str("</span>");
+            if out.len() > LIMIT {
+                return Err(LARGE);
+            }
+            prev_tag = false;
+            continue;
+        }
+        if view && kind(n)? == "NodeImage" {
+            protyle::image(nodes, i, in_cell, out)?;
+            if out.len() > LIMIT {
+                return Err(LARGE);
+            }
+            prev_tag = false;
+            continue;
+        }
         if !children(n)?.is_empty() || n.get("ID").is_some() {
             return Err(INVALID);
         }
         if kind(n)? != "NodeTextMark"
-            && !n
-                .as_object()
-                .is_some_and(|m| m.keys().all(|k| matches!(k.as_str(), "Type" | "Data")))
+            && !n.as_object().is_some_and(|m| {
+                m.keys().all(|k| {
+                    matches!(k.as_str(), "Type" | "Data")
+                        || view && k == "Properties" && protyle::legacy_inline(n)
+                })
+            })
         {
             return Err(INVALID);
         }
@@ -314,11 +352,25 @@ fn inline(
                 out.push_str(&escape(&text[end..])?);
                 false
             }
+            "NodeBr" if in_cell => {
+                out.push_str("<br />");
+                false
+            }
             "NodeBr" | "NodeHardBreak" | "NodeSoftBreak" => {
                 out.push('\n');
                 false
             }
-            "NodeTextMark" => mark(n, out, prev_tag, nodes.get(i + 1).unwrap_or(&Value::Null))?,
+            "NodeTextMark" => mark(
+                n,
+                out,
+                prev_tag,
+                nodes.get(i + 1).unwrap_or(&Value::Null),
+                view,
+            )?,
+            "NodeKramdownSpanIAL" if view && i > 0 && nodes[i - 1]["Type"] == "NodeImage" => {
+                protyle::image_ial(&nodes[i - 1], n)?;
+                false
+            }
             "NodeKramdownSpanIAL"
                 if i > 0
                     && nodes[i - 1]["Type"] == "NodeTextMark"
@@ -336,7 +388,9 @@ fn inline(
             return Err(LARGE);
         }
     }
-    out.push_str("</div>");
+    if !in_cell {
+        out.push_str("</div>");
+    }
     Ok(())
 }
 
@@ -444,6 +498,7 @@ impl<'a> Folds<'a> {
 struct Renderer<'a> {
     html: String,
     ids: HashSet<String>,
+    view: bool,
     page: Option<&'a HashMap<String, usize>>,
     highlight: Option<&'a regex::Regex>,
 }
@@ -474,7 +529,10 @@ impl Renderer<'_> {
         {
             return Err(INVALID);
         }
-        if t != "NodeThematicBreak" && !field(n, "Data")?.is_empty() {
+        if t != "NodeThematicBreak"
+            && !field(n, "Data")?.is_empty()
+            && !(self.view && protyle::legacy_marker(n))
+        {
             return Err(INVALID);
         }
         let out = &mut self.html;
@@ -482,6 +540,8 @@ impl Renderer<'_> {
         let mut marker = String::new();
         let mut action = "";
         let mut start = 0;
+        let mut end = nodes.len();
+        let mut columns = false;
         let class = match t {
             "NodeParagraph" => "p".into(),
             "NodeHeading" => {
@@ -496,6 +556,41 @@ impl Renderer<'_> {
             "NodeMathBlock" => "render-node".into(),
             "NodeThematicBreak" => "hr".into(),
             "NodeCodeBlock" => "code-block".into(),
+            "NodeTable" if self.view => "table".into(),
+            "NodeAttributeView" if self.view && nodes.is_empty() => {
+                let av = field(n, "AttributeViewID")?;
+                let mode = field(n, "AttributeViewType")?;
+                if !api::valid(av) || !matches!(mode, "table" | "gallery" | "kanban") {
+                    return Err(INVALID);
+                }
+                attr(out, "data-av-id", av)?;
+                attr(out, "data-av-type", mode)?;
+                "av".into()
+            }
+            "NodeCallout" if self.view => {
+                attr(out, "data-subtype", field(n, "CalloutType")?)?;
+                "callout".into()
+            }
+            "NodeSuperBlock" if self.view => {
+                if nodes.len() < 4
+                    || kind(&nodes[0])? != "NodeSuperBlockOpenMarker"
+                    || kind(&nodes[1])? != "NodeSuperBlockLayoutMarker"
+                    || kind(&nodes[end - 1])? != "NodeSuperBlockCloseMarker"
+                    || !children(&nodes[1])?.is_empty()
+                    || !children(&nodes[end - 1])?.is_empty()
+                {
+                    return Err(INVALID);
+                }
+                let layout = field(&nodes[1], "Data")?;
+                if !matches!(layout, "" | "row" | "col") {
+                    return Err(INVALID);
+                }
+                columns = layout == "col";
+                attr(out, "data-sb-layout", if columns { "col" } else { "row" })?;
+                start = 2;
+                end -= 1;
+                "sb".into()
+            }
             "NodeBlockquote" => {
                 start = usize::from(
                     nodes
@@ -547,7 +642,7 @@ impl Renderer<'_> {
         }
         attr(out, "data-type", t)?;
         attr(out, "class", &class)?;
-        properties(n, out)?;
+        properties(n, out, self.view)?;
         let refs = self
             .page
             .as_ref()
@@ -579,15 +674,27 @@ impl Renderer<'_> {
         out.push('>');
         match t {
             "NodeHeading" | "NodeParagraph" => {
-                inline(nodes, t == "NodeHeading", out, self.highlight)?;
+                inline(
+                    nodes,
+                    t == "NodeHeading",
+                    out,
+                    self.highlight,
+                    self.view,
+                    false,
+                )?;
             }
             "NodeMathBlock" => out.push_str("<div spin=\"1\"></div>"),
             "NodeCodeBlock" => code(nodes, out)?,
+            "NodeTable" => protyle::table(n, out, self.highlight)?,
+            "NodeAttributeView" => out.push_str(r#"<div spellcheck="false"></div>"#),
             "NodeThematicBreak" if nodes.is_empty() => {
                 out.push_str("<div></div></div>");
                 return Ok(());
             }
-            "NodeList" | "NodeListItem" | "NodeBlockquote" => {
+            "NodeList" | "NodeListItem" | "NodeBlockquote" | "NodeCallout" | "NodeSuperBlock" => {
+                if t == "NodeCallout" {
+                    protyle::callout(n, out)?
+                }
                 match action {
                     "o" => {
                         out.push_str(r#"<div class="protyle-action protyle-action--order" contenteditable="false" draggable="true">"#);
@@ -611,16 +718,24 @@ impl Renderer<'_> {
                     return Err(INVALID);
                 }
                 let mut folds = Folds::default();
-                for child in &nodes[start..] {
+                for (i, child) in nodes[start..end].iter().enumerate() {
                     if (t == "NodeList") != (child["Type"] == "NodeListItem")
-                        || t == "NodeList" && list_type(n)? != list_type(child)?
+                        || !self.view && t == "NodeList" && list_type(n)? != list_type(child)?
                     {
                         return Err(INVALID);
                     }
                     let folded = folds.advance(child);
                     if self.page.is_none() || folded.is_none() {
+                        if columns && i != 0 {
+                            self.html.push_str(
+                                r#"<span class="sb__resize" contenteditable="false"></span>"#,
+                            );
+                        }
                         self.block(child, None, depth + 1, folded)?;
                     }
+                }
+                if t == "NodeCallout" {
+                    self.html.push_str("</div>")
                 }
             }
             _ => return Err(INVALID),
@@ -657,8 +772,16 @@ pub fn render_many(nodes: &[Value]) -> Result<String> {
 }
 
 pub(crate) fn render_target(root: &Value, target: &Value) -> Result<String> {
+    let mut renderer = Renderer {
+        view: true,
+        ..Renderer::default()
+    };
     if std::ptr::eq(root, target) {
-        return render(root);
+        let mut folds = Folds::default();
+        for (i, node) in children(root)?.iter().enumerate() {
+            renderer.block(node, Some(i + 1), 0, folds.advance(node))?;
+        }
+        return Ok(renderer.html);
     }
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
@@ -666,7 +789,6 @@ pub(crate) fn render_target(root: &Value, target: &Value) -> Result<String> {
         for sub in children(n)? {
             let parent = folds.advance(sub);
             if std::ptr::eq(sub, target) {
-                let mut renderer = Renderer::default();
                 renderer.block(sub, Some(1), 0, parent)?;
                 return Ok(renderer.html);
             }
@@ -686,6 +808,7 @@ pub(crate) fn render_page(
     target: Option<&str>,
 ) -> Result<String> {
     let mut renderer = Renderer {
+        view: true,
         page: Some(counts),
         highlight,
         ..Renderer::default()

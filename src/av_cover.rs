@@ -36,7 +36,7 @@ pub(super) fn settings(view: &Value) -> Option<CoverSettings> {
         fit: g["fitImage"] == true,
     })
 }
-pub(super) fn ratio(g: &Value) -> f64 {
+pub(crate) fn ratio(g: &Value) -> f64 {
     g["cardAspectRatioValue"]
         .as_f64()
         .filter(|r| (0.25..=2.5).contains(r))
@@ -51,7 +51,7 @@ pub(super) fn ratio(g: &Value) -> f64 {
         })
 }
 
-fn local_image(cell: &Value) -> Option<&str> {
+pub(crate) fn local_image(cell: &Value) -> Option<&str> {
     if cell["type"] != "mAsset" {
         return None;
     }

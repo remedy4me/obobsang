@@ -189,7 +189,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 json!({"id":bound})
             }
             "/api/av/getAttributeViewItemStatuses" => json!({"id":av,"itemIDs":[item]}),
-            "/api/av/getAttributeViewFilterSort" => json!({"id":av,"blockID":carrier}),
+            "/api/av/getAttributeViewFilterSort" | "/api/av/renderAttributeView" => {
+                json!({"id":av,"blockID":carrier})
+            }
             "/api/av/searchAttributeView" => json!({"keyword":"样本库"}),
             "/api/av/searchAttributeViewRelationKey"
             | "/api/av/searchAttributeViewRollupDestKeys" => json!({"avID":av,"keyword":""}),

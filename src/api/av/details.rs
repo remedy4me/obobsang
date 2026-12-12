@@ -63,7 +63,7 @@ fn resolve<'a>(
 
 // Native row inspection returns a transient address for each missing
 // scalar. It is neither a persisted cell nor a write capability.
-fn empty_cell(db: &Connection, key: &Value, item: &str) -> Result<Value> {
+pub(super) fn empty_cell(db: &Connection, key: &Value, item: &str) -> Result<Value> {
     let timestamp = item.get(..14).filter(|_| valid(item)).ok_or(UNSUPPORTED)?;
     let ms = chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%d%H%M%S")
         .map_err(|_| UNSUPPORTED)?
@@ -82,7 +82,8 @@ fn empty_cell(db: &Connection, key: &Value, item: &str) -> Result<Value> {
             cell[kind] = json!({"content":0,"isNotEmpty":false,"hasEndDate":false,
             "isNotTime":key["date"]["fillSpecificTime"]!=true,"content2":0,"isNotEmpty2":false,"formattedContent":""})
         }
-        "select" | "mSelect" | "mAsset" => {}
+        "select" | "mSelect" | "mAsset" | "rollup" => {}
+        "relation" => cell[kind] = json!({"blockIDs":[]}),
         "checkbox" => cell[kind] = json!({"checked":false}),
         _ => return Err(UNSUPPORTED),
     }

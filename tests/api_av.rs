@@ -228,6 +228,7 @@ fn no_access_through_closed_or_trashed_carrier_or_bound_row() {
             assert_eq!(visible(), 0);
             for (op, body) in [
                 ("getAttributeView", json!({"id":AV})),
+                ("renderAttributeView", json!({"id":AV})),
                 ("getAttributeViewKeys", json!({"id":BOUND})),
                 ("getAttributeViewPrimaryKeyValues", json!({"id":AV})),
                 ("getAttributeViewKeysByAvID", json!({"avID":AV})),
@@ -431,5 +432,91 @@ fn all_guide_database_files_resolve_via_active_carriers() {
         let data = read(&db, "getAttributeView", json!({"id":id}));
         assert_eq!(data["av"]["id"], id);
         assert!(!data["av"]["views"].as_array().unwrap().is_empty());
+        for view in data["av"]["views"].as_array().unwrap() {
+            let instance = read(
+                &db,
+                "renderAttributeView",
+                json!({"id":id,"viewID":view["id"]}),
+            );
+            assert_eq!(instance["view"]["id"], view["id"]);
+        }
     }
+}
+
+#[test]
+fn protyle_render_projects_visible_rows_and_never_creates_or_mutates_files() {
+    let mut doc = av();
+    let gallery = "20240208155918-j5lys79";
+    doc["views"].as_array_mut().unwrap().push(json!({
+        "type":"gallery","id":gallery,"name":"图册","itemIds":[SECOND,FIRST],
+        "gallery":{"showIcon":true,"fields":[{"id":TEXT,"fullRow":true},{"id":KEY}]}
+    }));
+    let db = fixture(&doc);
+    let original = read(&db, "getAttributeView", json!({"id":AV}));
+    let render = |q| read(&db, "renderAttributeView", q);
+    let data = render(
+        json!({"id":AV,"blockID":CARRIER,"viewID":"","page":1,"pageSize":0,
+        "groupPaging":{},"initialLayout":"table","createIfNotExist":true,"query":"",
+        "automaticRefresh":false,"preserveHTTPResults":false,"targetItemID":SECOND,
+        "targetGroupID":"","deferHTTPTemplates":true}),
+    );
+    assert_eq!(data["viewType"], "table");
+    assert_eq!(data["views"][1]["id"], gallery);
+    assert_eq!(data["target"]["status"], "filtered");
+    assert_eq!(data["view"]["rowCount"], 1);
+    assert_eq!(data["view"]["columns"][1]["hidden"], true);
+    assert_eq!(
+        data["view"]["rows"][0]["cells"][1]["value"]["text"]["content"],
+        "刘慈欣"
+    );
+    assert!(!data.to_string().contains("private"));
+    let page = render(json!({"id":AV,"viewID":gallery,"pageSize":1}));
+    let card = &page["view"]["cards"][0];
+    assert_eq!(page["view"]["cardCount"], 2);
+    assert_eq!(page["view"]["cards"].as_array().unwrap().len(), 1);
+    assert_eq!(page["view"]["fields"][0]["fullRow"], true);
+    assert_eq!(card["id"], SECOND);
+    assert_eq!(card["values"][0]["value"]["text"]["content"], "");
+    assert_eq!(card["values"][0]["id"], card["values"][0]["value"]["id"]);
+    assert_eq!(card["values"][1]["value"]["block"]["id"], BOUND);
+    let target = render(json!({"id":AV,"viewID":gallery,"pageSize":1,"targetItemID":FIRST}));
+    assert_eq!(target["target"]["index"], 1);
+    assert_eq!(target["view"]["cards"].as_array().unwrap().len(), 2);
+    let search = render(json!({"id":AV,"viewID":gallery,"query":"刘"}));
+    assert_eq!(search["view"]["cardCount"], 1);
+    assert_eq!(search["view"]["cards"][0]["id"], FIRST);
+    assert_eq!(
+        render(json!({"id":AV,"ignoreRows":true}))["view"]["rows"],
+        json!([])
+    );
+    let missing = request(&db, "renderAttributeView", json!({"id":AV,"viewID":DOC}));
+    assert_eq!(missing["data"], json!({"error":"viewNotFound"}));
+    for q in [
+        json!({"id":AV,"blockID":BOUND}),
+        json!({"id":DOC,"createIfNotExist":true}),
+        json!({"id":AV,"pageSize":"100"}),
+        json!({"id":AV,"query":5}),
+        json!({"id":AV,"query":"x".repeat(4097)}),
+        json!({"id":AV,"relationContext":{}}),
+    ] {
+        assert_ne!(request(&db, "renderAttributeView", q)["code"], 0);
+    }
+    assert_eq!(read(&db, "getAttributeView", json!({"id":AV})), original);
+    assert_eq!(
+        read(&db, "getAttributeView", json!({"id":DOC})),
+        json!({"av":null})
+    );
+}
+
+#[test]
+fn render_rejects_duplicate_column_placement_and_unauthorized_relation_targets() {
+    let mut doc = av();
+    doc["views"][0]["table"]["columns"][1]["id"] = json!(KEY);
+    let response = |doc: &Value| request(&fixture(doc), "renderAttributeView", json!({"id":AV}));
+    assert_ne!(response(&doc)["code"], 0);
+    let mut doc = av();
+    doc["keyValues"][1] =
+        json!({"key":{"type":"relation","id":TEXT,"name":"Link","relation":{"avID":DOC}}});
+    doc["views"][0]["filters"] = json!([]);
+    assert_ne!(response(&doc)["code"], 0);
 }

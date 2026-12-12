@@ -2,6 +2,7 @@
 //! in Store::api's read transaction. Never repair, execute or save an AV.
 mod catalog;
 mod details;
+mod render;
 mod schema;
 mod search;
 pub(super) use search::similarity;
@@ -221,6 +222,7 @@ fn field_views(av: &Database, key: &str) -> Result<Value> {
 
 pub(super) fn query(db: &Connection, op: &str, v: &Value) -> Result<Value> {
     let key = match op {
+        "renderAttributeView" => return checked(render::render(db, v)?),
         "searchAttributeView" => return checked(search::by_name(db, v)?),
         "getAttributeViewKeys" | "getAttributeViewBacklinks" => {
             return checked(details::query(db, v, op == "getAttributeViewBacklinks")?);

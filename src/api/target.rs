@@ -67,10 +67,12 @@ fn target(db: &Connection, source: &str, purpose: &str) -> Result<Target> {
     }
     let row = paths::notebook(db, source).map_err(|_| UNAVAILABLE)?.row;
     let bytes: Option<Vec<u8>> = db.query_row(
-        "SELECT coalesce(r.edited,r.data) FROM books b LEFT JOIN resources r
+        "SELECT coalesce(r.edited,r.data),b.workspace IS NULL,b.name,b.sort FROM books b LEFT JOIN resources r
         ON r.workspace=b.workspace AND r.path=b.source_path||'/.siyuan/conf.json' WHERE b.id=?",
         [row],
-        |r| r.get(0),
+        |r| if r.get::<_,bool>(1)? {
+            Ok(Some(crate::notebook::new_config(&r.get::<_,String>(2)?, r.get(3)?)))
+        } else { r.get(0) },
     )?;
     let bytes = bytes.ok_or(Error::Invalid("notebook configuration is missing"))?;
     if bytes.len() > 1 << 20 {
@@ -204,7 +206,12 @@ fn clock(db: &Connection, v: &Value) -> Result<Calendar> {
     };
     Calendar::at(db, now)
 }
-fn resolve(db: &Connection, book: &str, parent: &Value, child: Option<&str>) -> Result<Value> {
+pub(super) fn resolve(
+    db: &Connection,
+    book: &str,
+    parent: &Value,
+    child: Option<&str>,
+) -> Result<Value> {
     let start = if parent.is_null() {
         json!({"kind":"root"})
     } else {

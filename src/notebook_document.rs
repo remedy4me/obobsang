@@ -97,7 +97,7 @@ fn ensure_metadata(db: &Connection, workspace: i64, folder: &str) -> Result<()> 
     Ok(())
 }
 
-fn existing(db: &Connection, book: i64, folder: &str) -> Result<Option<i64>> {
+pub(crate) fn existing(db: &Connection, book: i64, folder: &str) -> Result<Option<i64>> {
     // Trashed and nested blocks reserve their IDs too. The block index is
     // unique per note, so check for a second occurrence inside a matched tree.
     let mut query = db.prepare(
@@ -190,7 +190,8 @@ impl Store {
             .as_str()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&name);
-        let icon = config["icon"].as_str().unwrap_or_default();
+        let local_icon = notebook::local_icon(&tx, book)?;
+        let icon = config["icon"].as_str().unwrap_or(&local_icon);
         let note = match existing(&tx, book, &folder)? {
             Some(row) => row,
             None => create(&tx, book, &folder, title, icon)?,

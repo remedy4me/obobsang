@@ -58,7 +58,7 @@ impl Entry {
     }
 }
 
-fn stamp(text: &str) -> Option<i64> {
+pub(super) fn stamp(text: &str) -> Option<i64> {
     if text.len() != 14 || !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -425,4 +425,28 @@ pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> 
         json!({"box":id,"parentID":target,"path":dir.path,"files":files,"total":entries.len(),
         "offset":offset,"limit":limit,"effectiveSortMode":dir.sort,"revision":current,"stale":stale}),
     )
+}
+
+// Use the exact same visible and hidden ranks as the renderer. Refuse to
+// remove or silently override a configured title/date/etc. sort.
+pub(super) fn manual_siblings(
+    db: &Connection,
+    book: &Book,
+    parent: Option<i64>,
+) -> Result<(String, Vec<i64>)> {
+    let mut dir = Directory::root(db, book)?;
+    if let Some(row) = parent {
+        for part in Cache::default().chain(db, book, row)? {
+            dir.descend(db, book, &part.id, false)?;
+        }
+    }
+    if dir.sort != 6 {
+        return Err(Error::Invalid("请先将目标目录改为手动排序"));
+    }
+    let rows = dir
+        .entries(db, book, true)?
+        .into_iter()
+        .map(|e| e.row)
+        .collect();
+    Ok((dir.path, rows))
 }
