@@ -16,7 +16,7 @@ use zeroize::Zeroizing;
 use super::super::read;
 
 #[cfg(target_os = "linux")]
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(in crate::repository) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     use rustix::fs::OFlags;
     use std::io::Read;
 

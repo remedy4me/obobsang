@@ -1,4 +1,5 @@
-// Only local encrypted repositories. No network requests or workspace writes.
+import {updateFlow} from "./sync-update.js";
+// Offline merge and explicit remote updates share the same three-way view.
 const actions = {
     unchanged:"未变化", metadata:"时间变化", add:"新增", modify:"修改",
     remove:"删除", move:"移动", move_modify:"移动并修改"
@@ -77,7 +78,7 @@ function compareText(texts, entry) {
     return contents;
 }
 
-export function openMerge(api) {
+export function openMerge(api, updates) {
     if (document.querySelector("#mergeDialog[open]")) return;
     const panel = element("dialog");
     panel.id = "mergeDialog";
@@ -125,7 +126,9 @@ export function openMerge(api) {
         sources.inert = review.inert = value;
         el("Close").disabled = value;
     }
-    const call = (kind, data) => api("transfer", {request:{kind,sources:inputs,...data}});
+    const flow = updates ? updateFlow(api, panel, updates) : null;
+    const call = (kind, data) => flow && kind === "compare_merge" ? flow.compare(data) :
+        api("transfer", {request:{kind,sources:inputs,...data}});
     const fail = err => { error.textContent = String(err.message || err); };
     function progress() {
         if (!plan) return;
@@ -280,6 +283,12 @@ export function openMerge(api) {
         status.textContent = "正在重新验证三端并生成新仓库…";
         const choices = Array.from(selected,([path,side]) => ({path,side}));
         try {
+            if (flow) {
+                status.textContent = "正在验证选择并检查写回范围…";
+                await flow.prepare(plan.token,choices);
+                status.textContent = "";
+                return;
+            }
             const result = await call("apply_merge",{token:plan.token,choices});
             clear();
             el("Done").hidden = false;
@@ -320,8 +329,13 @@ export function openMerge(api) {
     trust.onchange = progress;
     el("Close").onclick = () => { if (!busy) panel.close(); };
     panel.oncancel = event => { if (busy) event.preventDefault(); };
-    panel.onclose = () => { clear(); panel.remove(); };
+    panel.onclose = () => { clear(); panel.remove(); flow?.close(); };
     document.body.append(panel);
     panel.showModal();
-    el("Base").focus();
+    if (flow) {
+        plan = updates.review.merge;
+        inputs = {base:"已核实的基线",local:"本机已保存的数据",cloud:updates.review.destination};
+        display();
+        search.focus();
+    } else el("Base").focus();
 }

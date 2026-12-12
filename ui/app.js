@@ -1315,7 +1315,17 @@ $("deepSearch").onclick = () => transition(() =>
     openSearch(api, selectedBook(), $("search").value, jumpToBlock));
 $("repository").onclick = () => transition(() => {
     const book = books.find(b => b.id === selectedBook());
-    openRepository(api,book?.id ?? null,book?.name);
+    const ready = () => !dirty && !live.dirty && !live.composing &&
+        !document.querySelector("dialog[open]:not(#mergeDialog):not(#autoDialog):not(#repoDialog)");
+    openRepository(api,book?.id ?? null,book?.name,{
+        ready,
+        changed: () => queue(async () => {
+            changes.postMessage({subtree:true});
+            if (note && ready()) await show(note.id);
+            await refresh();
+            if (!ready()) notify("已保留草稿，提交前请核对版本。");
+        })
+    });
 });
 
 function reopenCards(id, book) {

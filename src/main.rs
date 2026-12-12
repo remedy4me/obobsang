@@ -435,6 +435,10 @@ enum Action {
         token: String,
     },
     #[cfg(target_os = "linux")]
+    CheckUpdates {
+        request: Box<desktop_transfer::Update>,
+    },
+    #[cfg(target_os = "linux")]
     AutoBackup {
         request: Box<desktop_transfer::Automatic>,
     },
@@ -859,6 +863,20 @@ fn run(
             return Ok(json!(lock()?.finish_plugin(result)?));
         }
         #[cfg(target_os = "linux")]
+        Action::CheckUpdates { request } => {
+            if window != "main" {
+                return Err("请在主窗口检查远端更新".into());
+            }
+            return Ok(request.execute(
+                &app.state::<obobsang::repository::automatic::Service>(),
+                state,
+                || {
+                    let windows = app.webview_windows();
+                    windows.len() == 1 && windows.contains_key("main")
+                },
+            )?);
+        }
+        #[cfg(target_os = "linux")]
         Action::AutoBackup { request } => {
             if window != "main" {
                 return Err("请在主窗口设置自动备份".into());
@@ -1156,7 +1174,7 @@ fn run(
             Value::Null
         }
         #[cfg(target_os = "linux")]
-        Action::AutoBackup { .. } => unreachable!(),
+        Action::CheckUpdates { .. } | Action::AutoBackup { .. } => unreachable!(),
         Action::ImportNativeHistory { .. }
         | Action::PdfPage { .. }
         | Action::PdfImpact { .. }
@@ -1946,6 +1964,18 @@ fn main() {
                     window
                         .eval(include_str!("../tests/merge_desktop.js"))
                         .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_UPDATES") {
+                    if window.label() == "main" {
+                        let source = fs::read_to_string(path).unwrap();
+                        window
+                            .eval(format!("window.updatesJSON={};", json!(source)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/sync_updates_desktop.js"))
+                            .unwrap();
+                    }
                     return;
                 }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_AUTOMATIC") {

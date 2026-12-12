@@ -7,7 +7,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 mod documents;
-mod links;
+pub(crate) mod links;
 use documents::{Parent, Target};
 use serde_json::Value;
 use sha2::{Digest, Sha256};

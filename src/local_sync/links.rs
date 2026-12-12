@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 /// Call after all writes have fired the source_blocks/source_refs triggers.
 /// Do not reject pre-existing unresolved references unrelated to this pull.
-pub(super) fn check(db: &Connection, workspace: i64, removed: &HashSet<String>) -> Result<()> {
+pub(crate) fn check(db: &Connection, workspace: i64, removed: &HashSet<String>) -> Result<()> {
     if removed.is_empty() {
         return Ok(());
     }

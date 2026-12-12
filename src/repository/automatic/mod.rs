@@ -1,5 +1,6 @@
 //! Opt-in, session-only one-way snapshot backup. The worker owns every
 //! credential, never holds the editor's Store, and never applies a download.
+pub mod pull;
 mod snapshot;
 use super::{
     Error, Result, key, random_id,
@@ -174,6 +175,7 @@ struct Worker {
 struct Slot {
     closed: bool,
     worker: Option<Worker>,
+    pull: Option<pull::Lease>,
 }
 
 /// Bind an instance to one already-open desktop space, not a user-controlled
@@ -234,6 +236,9 @@ impl Service {
             ));
         }
         let mut slot = self.slot();
+        if slot.pull.as_ref().is_some_and(pull::Lease::active) {
+            return Err(Error::Invalid("请先关闭检查更新窗口"));
+        }
         if slot.closed {
             return Err(BAD);
         }
@@ -313,6 +318,7 @@ impl Service {
     pub fn shutdown(&self) {
         let mut slot = self.slot();
         slot.closed = true;
+        drop(slot.pull.take());
         if let Some(w) = slot.worker.take() {
             let _ = w.shared.command(Control::Stop);
             let _ = w.handle.join();
@@ -394,6 +400,7 @@ impl Engine<'_> {
         self.enabled = true;
         self.head()?;
         self.publish(&review.confirmation)?;
+        self.bind(&cipher)?;
         self.waiting();
         loop {
             if self.signal.wait()? != Phase::Checking {
@@ -452,7 +459,20 @@ impl Engine<'_> {
         let review = self
             .remote
             .review_upload(&next.archive.root, &self.secret, &self.expected)?;
-        self.publish(&review.confirmation)
+        self.publish(&review.confirmation)?;
+        self.bind(cipher)
+    }
+
+    fn bind(&self, cipher: &super::Aes256Gcm) -> Result<()> {
+        let base = self.base.as_ref().ok_or(BAD)?;
+        let status = self.signal.lock().clone();
+        pull::bind(
+            base,
+            cipher,
+            &status.space_id,
+            self.database.book,
+            &status.destination,
+        )
     }
 
     fn publish(&mut self, confirmation: &str) -> Result<()> {

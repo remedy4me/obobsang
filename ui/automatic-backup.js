@@ -1,3 +1,4 @@
+import {openMerge} from "./snapshot-merge.js";
 // No persisted settings. Status never contains keys, passwords or account IDs.
 const phases = {
     stopped: "未启动", preparing: "正在核对远端，并在本机准备加密快照…",
@@ -26,7 +27,7 @@ function monitorClosed(api, phase) {
         } catch { /* Exiting. The Rust worker is stopped on exit. */ }
     }, 8000);
 }
-export function openAutomaticBackup(api, book, bookName) {
+export function openAutomaticBackup(api, book, bookName, updates) {
     if (document.querySelector("#autoDialog[open]")) return;
     clearTimeout(monitor);
     const dialog = document.createElement("dialog");
@@ -53,11 +54,20 @@ export function openAutomaticBackup(api, book, bookName) {
        <label>检查间隔<select id="autoInterval"><option>1</option><option>5</option><option selected>15</option><option>30</option><option>60</option></select> 分钟</label>
        <div id="autoFields"></div>
        <p class="autoNotice" id="autoNotice"></p>
+       <button id="autoAgree" hidden>首次使用 · 核对内容一致并保存加密基线</button>
        <button id="autoPreview">检查远端并预览，暂不发布</button>
     </div>`;
     const get = name => dialog.querySelector("#auto" + name);
     const val = name => get(name)?.value || "";
-    let state = null, timer = 0, busy = false;
+    let state = null, timer = 0, busy = false, checking = false, closing = false;
+    if (updates) {
+        get("Title").textContent = "检查远端更新";
+        get("Agree").hidden = false;
+        get("Agree").disabled = !book;
+        dialog.querySelector(".autoNotice").textContent = "请先停止自动备份。使用上次确认一致的加密基线核对本地与远端，预览后再决定是否写入当前导入副本。此流程不会修改远端或导入来源。";
+        get("Preview").textContent = "检查远端并对照差异";
+        get("Interval").parentElement.hidden = true;
+    }
     function clear() {
         for (const input of dialog.querySelectorAll("input[type=password]")) input.value = "";
     }
@@ -95,7 +105,8 @@ export function openAutomaticBackup(api, book, bookName) {
             field("Username", "用户名", "", true);
             field("Password", "WebDAV 专用密码", "", true);
         }
-        field("Expected", "上次下载或发布的版本号", "仅空仓库可留空");
+        if (updates) field("Base", "加密基线目录（上次备份停止或写回后保留的 repo 路径）", "绝对路径，需包含同级的加密凭据");
+        else field("Expected", "上次下载或发布的版本号", "仅空仓库可留空");
         field("Key", "仓库口令或密钥", "", true);
         field("Repeat", "再次输入仓库口令或密钥", "", true);
         get("Notice").textContent = (s3 ? "将向服务发送签名请求和临时令牌。使用桶内的 repo/。" :
@@ -106,6 +117,7 @@ export function openAutomaticBackup(api, book, bookName) {
     get("Scope").textContent = book ? "选择了「" + bookName +
         "」。将备份该导入工作空间的全部笔记本，包括已关闭的本。独立笔记本只包含自身。均不含回收站和历史版本。" :
         "请先在主窗口选择一个笔记本，以确定备份范围。";
+    if (updates && book) get("Scope").textContent = "「" + bookName + "」所在的已导入工作空间。只允许安全的文档修改与新增写回。其他变化可另存加密副本。";
     get("Preview").disabled = !book;
     fields();
     function summary(s) {
@@ -158,7 +170,8 @@ export function openAutomaticBackup(api, book, bookName) {
         state = s;
         badge(p);
         dialog.dataset.phase = p;
-        get("Status").textContent = phases[p];
+        get("Status").textContent = updates && p === "stopped" ? "" : phases[p];
+        if (updates && p === "stopped" && s.book === book && s.base && !val("Base")) get("Base").value = s.base;
         get("Error").textContent = s.message;
         get("Form").hidden = !["stopped","blocked"].includes(p);
         get("Review").hidden = !s.destination || p === "preparing";
@@ -201,7 +214,42 @@ export function openAutomaticBackup(api, book, bookName) {
             control("confirm", {confirmation:state.confirmation});
     };
     for (const id of ["Stop","Check","Pause","Resume"]) get(id).onclick = () => control(id.toLowerCase());
-    get("Preview").onclick = () => {
+    const update = request => api("check_updates", {request});
+    async function checkRemote(request) {
+        checking = busy = true;
+        get("Form").inert = true;
+        get("Close").textContent = "取消检查";
+        get("Error").textContent = "";
+        get("Status").textContent = "正在校验基线并读取远端快照…";
+        try {
+            const response = update(request);
+            request = null;
+            clear();
+            const review = await response;
+            if (closing || !dialog.open) return;
+            if (review.path) {
+                get("Base").value = review.path;
+                get("Status").textContent = "核对一致，已保存加密基线 " + review.path + " · " + review.destination + " · 快照 " + review.latest + "。请记录路径，供后续使用。";
+                return;
+            }
+            dialog.close();
+            openMerge(api, {review, ...updates});
+        } catch (err) {
+            get("Status").textContent = "";
+            get("Error").textContent = String(err.message || err);
+        } finally {
+            clear();
+            get("Close").textContent = "关闭";
+            get("Form").inert = false;
+            checking = busy = false;
+        }
+    }
+    function requestBackup(agree) {
+        if (busy || closing) return;
+        if (updates && ((!agree && !val("Base").startsWith("/")) || !updates.ready())) {
+            get("Error").textContent = "请保存当前草稿，并提供已验证的本地基线绝对路径。";
+            return;
+        }
         if (!val("Key") || val("Key") !== val("Repeat")) {
             get("Error").textContent = "两次仓库口令或密钥必须一致，且不能为空。";
             return;
@@ -210,9 +258,20 @@ export function openAutomaticBackup(api, book, bookName) {
         if (site.provider === "s3") Object.assign(site, {region:val("Region").trim(),bucket:val("Bucket").trim(),
             path_style:val("Style") === "path",access_key:val("AccessKey"),secret_key:val("Password"),session_token:val("SessionToken") || null});
         else Object.assign(site, {directory:val("Directory"),username:val("Username"),password:val("Password")});
+        if (updates && agree) return checkRemote({kind:"agree",site,key:val("Key"),book});
+        if (updates) return checkRemote({kind:"review",site,key:val("Key"),book,base:val("Base")});
         send({kind:"preview",site, key:val("Key"),expected:val("Expected").trim() || "empty", book, minutes:Number(val("Interval"))});
-    };
+    }
+    get("Preview").onclick = () => requestBackup(false);
+    get("Agree").onclick = () => requestBackup(true);
     async function close() {
+        if (closing) return;
+        if (checking) {
+            closing = true;
+            get("Status").textContent = "正在取消检查…";
+            try { await update({kind:"close"}); } finally { dialog.close(); }
+            return;
+        }
         if (busy) return;
         if (["preparing","review"].includes(state?.phase)) await control("stop");
         if (["preparing","review"].includes(state?.phase)) return;

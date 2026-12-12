@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use zeroize::Zeroizing;
 
 /// Live document hierarchy only. A copy in trash/history is a separate file.
-pub(super) fn document(path: &str) -> Option<&str> {
+pub(in crate::repository) fn document(path: &str) -> Option<&str> {
     let (dir, name) = path
         .strip_prefix('/')?
         .strip_suffix(".sy")?

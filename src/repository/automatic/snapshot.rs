@@ -68,7 +68,7 @@ impl Contents {
 }
 
 pub(super) struct Database {
-    store: Store,
+    pub(super) store: Store,
     path: PathBuf,
     stamp: Stamp,
     dir: Stamp,
@@ -184,7 +184,7 @@ impl Database {
             return Err(STALE);
         }
         let archive = Archive {
-            directory,
+            directory: Some(directory),
             root,
             tip: contents.snapshot.clone(),
         };
@@ -231,7 +231,7 @@ fn scope(db: &Connection, book: i64) -> Result<Vec<Book>> {
 }
 
 pub(super) struct Archive {
-    directory: TempDir,
+    pub(super) directory: Option<TempDir>,
     pub root: PathBuf,
     pub tip: String,
 }
@@ -247,7 +247,7 @@ impl Archive {
         let root = directory.path().join("repo");
         let head = remote.pull_inner(&root, secret, Some(token), Some((MAX_FILES, MAX_BYTES)))?;
         Ok(Self {
-            directory,
+            directory: Some(directory),
             root,
             tip: head.latest.ok_or(STALE)?,
         })
@@ -289,7 +289,10 @@ impl Archive {
     }
 
     pub fn keep(self) -> PathBuf {
-        self.directory.keep().join("repo")
+        if let Some(directory) = self.directory {
+            let _ = directory.keep();
+        }
+        self.root
     }
 }
 

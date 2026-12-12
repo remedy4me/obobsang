@@ -85,3 +85,12 @@
 #autoPreview{width:100%}
 #autoError{color:#b04530}
 @media(prefers-color-scheme:dark){#autoError{color:#f8a193}}
+#updateStage .row{flex-wrap:wrap}
+#updateApply,#updateUndo{padding:9px;background:var(--accent);color:white}
+#updateCopy{background:var(--active)}
+#updatePaths{max-height:28vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px;unicode-bidi:plaintext}
+#updatePaths:empty{display:none}
+#updateReason{color:var(--muted);font-weight:600}
+#updateDone label,#updateAccept{display:block;margin:10px 0}
+#updateResult input{display:block;width:100%;margin-top:4px}
+#autoAgree{display:block;width:100%;margin:8px 0;background:var(--active);padding:9px}

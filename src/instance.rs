@@ -225,6 +225,20 @@ fn forward(stream: UnixStream, args: &[OsString], deadline: Instant) -> Result<C
     }
 }
 
+/// Reserve the profile for an offline writer. Never send its arguments or
+/// secrets to an existing process and never accept desktop launch requests.
+pub fn reserve_writer(profile: &Path) -> io::Result<ListenerGuard> {
+    let name = name(profile)?;
+    let addr = SocketAddr::from_abstract_name(name.as_bytes())?;
+    let listener = UnixListener::bind_addr(&addr)?;
+    match listen(listener, |_| {
+        Err("当前工作空间正在检查远端更新，结束后请重试".into())
+    })? {
+        Claim::Primary(guard) => Ok(guard),
+        Claim::Forwarded => unreachable!(),
+    }
+}
+
 /// Initial arguments belong to the primary's own startup path. A secondary
 /// forwards its arguments without argv[0]. Its ACK means the request has
 /// been accepted, so the listener callback should enqueue it and return

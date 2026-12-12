@@ -342,3 +342,101 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
         }
     })
 }
+
+#[cfg(target_os = "linux")]
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Update {
+    Agree {
+        site: Site,
+        key: Secret,
+        book: i64,
+    },
+    Review {
+        site: Site,
+        key: Secret,
+        book: i64,
+        base: PathBuf,
+    },
+    Compare {
+        token: String,
+        path: String,
+    },
+    Prepare {
+        token: String,
+        choices: Vec<merge::Choice>,
+    },
+    Copy {
+        confirmation: String,
+    },
+    Apply {
+        confirmation: String,
+        saved: bool,
+    },
+    Undo {
+        token: String,
+        saved: bool,
+    },
+    Close,
+}
+
+#[cfg(target_os = "linux")]
+impl Update {
+    pub fn execute(
+        self,
+        service: &automatic::Service,
+        store: &Mutex<obobsang::Store>,
+        single: impl Fn() -> bool,
+    ) -> Result<Value> {
+        let writer = || {
+            store
+                .try_lock()
+                .map_err(|_| Error::Invalid("当前笔记仍在保存或正在执行其他操作，请稍后再试"))
+        };
+        Ok(match self {
+            Self::Agree {
+                site,
+                mut key,
+                book,
+            } => json!(service.agree_update(
+                book,
+                site.connect()?,
+                zeroize::Zeroizing::new(std::mem::take(&mut key.0))
+            )?),
+            Self::Review {
+                site,
+                mut key,
+                book,
+                base,
+            } => json!(service.check_updates(
+                book,
+                absolute(&base)?,
+                site.connect()?,
+                zeroize::Zeroizing::new(std::mem::take(&mut key.0))
+            )?),
+            Self::Compare { token, path } => json!(service.compare_update(&token, &path)?),
+            Self::Prepare { token, choices } => json!(service.prepare_update(&token, choices)?),
+            Self::Copy { confirmation } => json!(service.finish_update(&confirmation, None)?),
+            Self::Apply {
+                confirmation,
+                saved,
+            } => {
+                if !saved || !single() {
+                    return Err(Error::Invalid("请先保存草稿并关闭其他编辑窗口"));
+                }
+                let db = writer()?;
+                json!(service.finish_update(&confirmation, Some((&*db, &single)))?)
+            }
+            Self::Undo { token, saved } => {
+                if !saved || !single() {
+                    return Err(Error::Invalid("请先保存草稿并关闭其他编辑窗口"));
+                }
+                json!(service.undo_update(&token, &*writer()?, single)?)
+            }
+            Self::Close => {
+                service.close_updates();
+                Value::Null
+            }
+        })
+    }
+}

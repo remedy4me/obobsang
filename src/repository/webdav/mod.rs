@@ -211,6 +211,72 @@ impl Remote {
         Ok(self.session().state()?.head)
     }
 
+    // DejaVu has a catalog, not a parent chain. The local binding separately
+    // certifies that this exact index previously agreed with the chosen scope.
+    #[cfg(target_os = "linux")]
+    pub(super) fn check_anchor(&self, expected: &str, id: &str, packed: &[u8]) -> Result<()> {
+        self.checkpoint()?;
+        let dav = self.session();
+        dav.available()?;
+        let state = dav.expected(expected)?;
+        if !state.head.catalog_current
+            || state.head.sequence_current == Some(false)
+            || !state.entries.indexes.iter().any(|entry| entry.id == id)
+        {
+            return Err(Error::Invalid(
+                "远端历史中找不到一致的共同快照，请手动下载核对",
+            ));
+        }
+        if dav.required(&format!("indexes/{id}"), INDEX_MAX)?.data != packed {
+            return Err(CONFLICT);
+        }
+        self.checkpoint()?;
+        dav.available()?;
+        dav.expected(expected)?;
+        Ok(())
+    }
+
+    /// The head token covers refs and catalog, not object payloads. Re-check
+    /// the complete downloaded graph before a writer may use it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn recheck_download(
+        &self,
+        expected: &str,
+        root: &Path,
+        cipher: &Aes256Gcm,
+    ) -> Result<()> {
+        self.checkpoint()?;
+        let dav = self.session();
+        dav.available()?;
+        let id = graph::local_head(root)?;
+        if dav.expected(expected)?.head.latest.as_ref() != Some(&id) {
+            return Err(CONFLICT);
+        }
+        let name = format!("indexes/{id}");
+        let packed = graph::local_index(root, &id)?;
+        if dav.required(&name, INDEX_MAX)?.data != packed {
+            return Err(CONFLICT);
+        }
+        let index = graph::index(cipher, &id, &packed)?;
+        graph::verify(&index, cipher, |object| {
+            self.checkpoint()?;
+            let data = dav
+                .required(&graph::remote_object(object), OBJECT_MAX)?
+                .data;
+            if data != graph::local_object(root, object)? {
+                return Err(CONFLICT);
+            }
+            Ok(data)
+        })?;
+        self.checkpoint()?;
+        if dav.required(&name, INDEX_MAX)?.data != packed {
+            return Err(CONFLICT);
+        }
+        dav.available()?;
+        dav.expected(expected)?;
+        Ok(())
+    }
+
     /// Download and verify the latest snapshot into a new encrypted repository.
     /// Restoring a plaintext workspace is a separate, explicit operation.
     pub fn pull(&self, output: &Path, secret: &str) -> Result<Head> {
