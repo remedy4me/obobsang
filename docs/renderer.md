@@ -42,6 +42,8 @@ cargo run --locked --features original-ui --bin obobsang-siyuan -- --import-work
 | 上游版本、提取的资源范围 | [prepare.cjs](../renderer/prepare.cjs) |
 | webpack 与上游桌面源文件适配 | [build.cjs](../renderer/build.cjs)、[upstream-loader.cjs](../renderer/upstream-loader.cjs) |
 | 请求顺序、会话通知、错误 | [bridge.js](../renderer/bridge.js)、[Tauri 配置](../renderer/tauri.conf.json) |
+| 窗口控件、拖动和导航约束 | [上游转换](../renderer/platform.cjs)、[标题栏](../renderer/window.js)、[窗口命令](../src/renderer/window.rs) |
+| 上传、本地资源与数据库 | [图片](renderer-media.md)、[数据库事务](av-renderer-transactions.md) |
 | Tauri 命令和路由分派 | [main.rs](../src/renderer/main.rs)、[布局持久化](../src/renderer/prefs.rs) |
 | 已打开的文档与版本绑定 | [renderer.rs](../src/api/renderer.rs)、[文本事务](renderer-transactions.md) |
 | 文档读取和原生结构 | [page.rs](../src/api/page.rs)、[BlockDOM](../BLOCKDOM.md) |
@@ -50,11 +52,12 @@ cargo run --locked --features original-ui --bin obobsang-siyuan -- --import-work
 ## 最小验证
 
 ```sh
+node renderer/window.test.cjs
 cargo fmt --all --check
 cargo test --locked --no-default-features --features server \
   --test renderer_config --test renderer_tree --test renderer_books \
   --test renderer_transactions --test renderer_sessions --test api_protyle --test api_av \
-  --test renderer_recent --test renderer_styles
+  --test renderer_recent --test renderer_styles --test renderer_nav --test renderer_media --test renderer_edit
 cargo test --locked --features original-ui --bin obobsang-siyuan
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
@@ -70,12 +73,14 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --locked --no-default-features --features server \
   --bin obobsang-cli --example api_fixture --example api_inventory \
   --example renderer_probe --example renderer_tree_interop \
-  --example renderer_recent_probe --example renderer_styles
+  --example renderer_recent_probe --example renderer_styles --example renderer_av_write
 python3 -B tests/renderer_native.py --probe "$CARGO_TARGET_DIR/debug/examples/renderer_probe"
 python3 -B tests/renderer_recent_native.py "$CARGO_TARGET_DIR/debug/examples/renderer_recent_probe"
 python3 -B tests/renderer_styles_native.py "$CARGO_TARGET_DIR/debug/examples/renderer_styles"
 python3 -B tests/renderer_tree_compat.py
 python3 -B tests/renderer_books_compat.py
+python3 -B tests/renderer_nav_compat.py
+python3 -B tests/renderer_av_write_native.py
 python3 -B tests/renderer_transactions_native.py
 python3 -B tests/api_protyle_native.py
 python3 -B tests/api_av_render_native.py

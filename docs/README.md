@@ -12,7 +12,7 @@
 
 ## 直接使用原版前端
 
-[构建原版思源界面并回归测试](renderer.md) · [原版前端的本地配置](renderer-config.md) · [原版文件树与本地 Store](renderer-tree.md) · [原版笔记本协议](renderer-books.md) · [Protyle 文本事务](renderer-transactions.md) · [离线渲染器的样式与片段](renderer-styles.md) · [思源前端的最近文档、视图状态与文档历史](renderer-recent.md)
+[构建原版思源界面并回归测试](renderer.md) · [原版前端的本地配置](renderer-config.md) · [原版文件树与本地 Store](renderer-tree.md) · [原版笔记本协议](renderer-books.md) · [Protyle 文本事务](renderer-transactions.md) · [离线渲染器的样式与片段](renderer-styles.md) · [思源前端的最近文档、视图状态与文档历史](renderer-recent.md) · [原版编辑器的本地图片](renderer-media.md) · [原版文档导航与本地回收](renderer-nav.md) · [原版编辑器的数据库事务](av-renderer-transactions.md)
 
 ## 文档、工作空间与导出
 
