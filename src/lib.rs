@@ -56,6 +56,7 @@ pub mod tags;
 pub mod templates;
 pub mod title_edit;
 mod unique_json;
+pub mod web_export;
 mod worker;
 pub mod workspace;
 use rusqlite::{Connection, OptionalExtension, params};

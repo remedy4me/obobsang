@@ -698,6 +698,16 @@ enum Action {
         revision: i64,
         version: i64,
     },
+    PreviewHtml {
+        id: i64,
+        revision: i64,
+        tree: bool,
+    },
+    ExportHtml {
+        id: i64,
+        revision: i64,
+        options: obobsang::web_export::Options,
+    },
     Export {
         id: i64,
         original: bool,
@@ -1503,6 +1513,22 @@ fn run(
             revision,
             version,
         } => json!(store.restore(id, revision, version)?),
+        Action::PreviewHtml { id, revision, tree } => {
+            json!(store.preview_html(id, revision, tree)?)
+        }
+        Action::ExportHtml {
+            id,
+            revision,
+            options,
+        } => {
+            let job = store.prepare_html(id, revision, options)?;
+            drop(store);
+            #[cfg(not(feature = "smoke"))]
+            let dir = app.path().download_dir()?.join("obobsang");
+            #[cfg(feature = "smoke")]
+            let dir = profile(app).join("html");
+            json!(job.save(&dir)?)
+        }
         Action::Export { id, original } => {
             let (ext, content) = if original {
                 ("sy", store.original(id)?)
@@ -1809,6 +1835,17 @@ fn main() {
                             .unwrap();
                         window
                             .eval(include_str!("../tests/duplicate_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_HTML") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.webFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/web_export_desktop.js"))
                             .unwrap();
                     }
                     return;

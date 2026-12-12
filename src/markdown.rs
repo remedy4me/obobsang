@@ -332,7 +332,7 @@ fn rich_inline(node: &Value) -> String {
 // The authoritative source may be newer than the persisted projection.
 // CommonMark treats SiYuan IAL, memo metadata and references as ordinary
 // text. Exclude that syntax *before* accepting its simple event subset.
-fn simple_cell(source: &str) -> Option<String> {
+pub(crate) fn simple_cell(source: &str) -> Option<String> {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     fn unsupported(text: &str) -> bool {
         text.contains(['<', '>', '{', '}', '[', ']', '=', '`', '$', '~', '#'])

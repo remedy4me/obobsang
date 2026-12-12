@@ -809,11 +809,15 @@ $("files").onchange = () => {
         notify("已导入 " + ids.length + (native ? " 份思源文档，原文可单独导出" : " 份文档，原文保留在首版历史中"));
     });
 };
-for (const key of ["original", "export"]) {
-    $(key).onclick = () => transition(async () => {
-        notify("已导出至 " + await api("export", {id: note.id, original: key === "original"}));
-    });
-}
+import {exportDocument} from "./web-export.js";
+$("original").onclick = () => transition(async () => {
+    notify("已导出至 " + await api("export", {id:note.id,original:true}));
+});
+$("export").onclick = () => transition(async () => {
+    if (!note) return;
+    const saved = await exportDocument(api, identity(), note.trash);
+    if (saved) notify("已导出至 " + saved);
+});
 installCommands({workspace:space.current.id,notify,composing:()=>live.composing,
     context:()=>JSON.stringify([note?.id,note?.book,note?.trash,$("book").value,trash])});
 

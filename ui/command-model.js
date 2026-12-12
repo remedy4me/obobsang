@@ -27,7 +27,7 @@ export const commands = [
     ["cards","闪卡复习","Flashcard review","记忆 学习 制卡"],
     ["workspace","导入工作空间","Import workspace","导入笔记本 思源 压缩包 sy.zip"],
     ["import","导入文件","Import file","Markdown 文本 思源"],
-    ["export","导出 Markdown","Export markdown","md"],
+    ["export","导出 HTML 或 Markdown","Export HTML or Markdown","网页 md"],
     ["original","导出原文","Export original","快照 文件"],
     ["sy","导出当前 .sy","Export current SiYuan document","思源 文件"],
     ["resources","资源与导出","Resources and export","数据库 附件 检查"],
