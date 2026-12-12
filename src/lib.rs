@@ -3,6 +3,7 @@ pub mod av;
 pub mod backup;
 pub mod blocks;
 mod export;
+mod format;
 pub mod organize;
 mod siyuan;
 pub mod workspace;

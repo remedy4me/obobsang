@@ -107,3 +107,53 @@ fn imported_metadata_and_reference_index() {
     assert!(s.links(other).unwrap().is_empty());
     assert_eq!(s.document(id, 3).unwrap(), raw);
 }
+
+#[test]
+fn selection_formatting_tracks_utf16_and_preserves_block_identity() {
+    let (s, id) = note();
+    let before = s.document(id, 1).unwrap();
+    let fmt = |index, start, end, kind: &str| Edit::Format {
+        path: vec![0, index],
+        start,
+        end,
+        style: kind.into(),
+    };
+    let text = || Edit::Text {
+        path: vec![0, 0],
+        text: "甲🌱乙丙".into(),
+    };
+    assert!(s.edit(id, 1, vec![text(), fmt(0, 2, 3, "strong")]).is_err());
+    assert_eq!(before, s.document(id, 1).unwrap());
+    s.edit(
+        id,
+        1,
+        vec![text(), fmt(0, 1, 4, "strong"), fmt(1, 0, 2, "em")],
+    )
+    .unwrap();
+    let doc = s.document(id, 2).unwrap();
+    assert_eq!(doc["Children"][0]["ID"], before["Children"][0]["ID"]);
+    let pieces = &doc["Children"][0]["Children"];
+    assert_eq!(pieces[1]["TextMarkType"], "strong em");
+    assert_eq!(pieces[1]["TextMarkTextContent"], "🌱");
+    assert_eq!(pieces[2]["TextMarkTextContent"], "乙");
+    assert_eq!(pieces[3]["Data"], "丙");
+    s.edit(
+        id,
+        2,
+        vec![
+            fmt(1, 0, 2, "clear"),
+            fmt(2, 0, 1, "strong"),
+            Edit::Tag {
+                index: 0,
+                label: "保留".into(),
+            },
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        s.document(id, 3).unwrap()["Children"][0]["Children"][1]["Data"],
+        "🌱"
+    );
+    assert!(s.edit(id, 3, vec![fmt(4, 0, 1, "em")]).is_err());
+    assert_eq!(s.markers(None, true).unwrap()[0].label, "保留");
+}

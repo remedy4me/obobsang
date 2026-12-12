@@ -6,6 +6,12 @@ use serde_json::{Value, json};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    Format {
+        path: Vec<usize>,
+        start: usize,
+        end: usize,
+        style: String,
+    },
     Bookmark {
         index: Option<usize>,
         label: String,
@@ -182,6 +188,12 @@ impl Store {
         for edit in edits {
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::Format {
+                    path,
+                    start,
+                    end,
+                    style,
+                } => crate::format::format(&mut root, &path, start, end, &style, &now)?,
                 Edit::Bookmark { index, label } => {
                     if label.len() > 1024 || label.contains('\0') {
                         return Err(invalid());

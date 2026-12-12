@@ -24,6 +24,7 @@ function leaves(node, path, result) {
 export function blockEditor(api, onSaved) {
     const panel = $("blockEditor");
     let key, doc, index, pending = false;
+    let activeField;
     const fields = new Map();
 
     function select(position) {
@@ -49,6 +50,7 @@ export function blockEditor(api, onSaved) {
         const pane = $("fields");
         pane.replaceChildren();
         fields.clear();
+        activeField = null;
         const fragments = [];
         if (block) leaves(block, [index], fragments);
         for (const leaf of fragments) {
@@ -58,6 +60,7 @@ export function blockEditor(api, onSaved) {
             area.value = leaf.value;
             area.rows = Math.min(14, Math.max(2, leaf.value.split("\n").length));
             label.append(area);
+            area.onfocus = () => { activeField = area; };
             fields.set(area, leaf);
             pane.append(label);
         }
@@ -120,6 +123,20 @@ export function blockEditor(api, onSaved) {
         }
     }
 
+    for (const button of $("formats").querySelectorAll("button")) {
+        button.onmousedown = event => event.preventDefault();
+        button.onclick = () => {
+            const leaf = fields.get(activeField);
+            if (!leaf || activeField.selectionStart === activeField.selectionEnd) {
+                $("blockError").textContent = "请先在一个文本框中选中要设置格式的文字";
+                return;
+            }
+            // Empty paragraphs gain a text child when the first edit is applied.
+            const path = leaf.path.length === 1 ? [...leaf.path, 0] : leaf.path;
+            apply([{kind:"format", path, start:activeField.selectionStart,
+                end:activeField.selectionEnd, style:button.dataset.style}], index);
+        };
+    }
     $("up").onclick = () => apply([{kind: "move", index, to: index - 1}], index - 1);
     $("down").onclick = () => apply([{kind: "move", index, to: index + 1}], index + 1);
     $("insert").onclick = () => {

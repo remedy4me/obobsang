@@ -70,6 +70,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         daily,
         db.get(daily)?.revision,
         vec![
+            Edit::Text {
+                path: vec![0, 0],
+                text: "bold text ".into(),
+            },
+            Edit::Format {
+                path: vec![0, 0],
+                start: 0,
+                end: 4,
+                style: "strong".into(),
+            },
             Edit::Tag {
                 index: 0,
                 label: "obobsang-tag".into(),

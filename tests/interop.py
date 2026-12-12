@@ -63,7 +63,7 @@ def check(folder, guide):
             assert attrs["custom-dailynote-20240229"] == "20240229", attrs
             assert attrs["bookmark"] == "obobsang-mark", attrs
             diary = post("block/getBlockKramdown", id=ids["daily"])["kramdown"]
-            assert "#obobsang-tag#" in diary, diary
+            assert "#obobsang-tag#" in diary and "**bold**" in diary, diary
             if guide:
                 files = sorted((workspace / "data/storage/av").glob("*.json"))
                 assert len(files) >= 20

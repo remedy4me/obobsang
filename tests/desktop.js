@@ -130,7 +130,12 @@
             input("docBookmark","二月");
             input("blockBookmark","重点");
             input("tag","日记/闰年");
-            el("fields").querySelector("textarea").value = "额外的一天";
+            const fragment = el("fields").querySelector("textarea");
+            fragment.value = "额外的一天";
+            fragment.focus();
+            fragment.setSelectionRange(0,2);
+            el("formats").querySelector("button").click();
+            await wait("bold", () => el("reader").querySelector("strong")?.textContent === "额外" && !el("blockEditor").inert);
             el("blockSave").click();
             await wait("diary saved", () => !el("blockEditor").open && el("reader").innerText.includes("额外的一天"));
             el("bookmarks").click();

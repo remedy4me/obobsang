@@ -93,3 +93,7 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 ```
 
 未设置 OBOBSANG_PROFILE 时仍使用默认目录。设置了 CARGO_TARGET_DIR 时请使用该目录下的 debug/obobsang-cli。
+
+### 选区格式
+
+在块编辑器的单个文本框里选中文字，可设置粗体、斜体、下划线、删除线、高亮和行内代码，重复点击可切换。应用格式会同时保存当前块的修改。引用、标签等有独立语义的片段暂不能拆分。
