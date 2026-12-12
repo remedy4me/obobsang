@@ -1,3 +1,6 @@
+#[path = "av_field_change.rs"]
+mod field_change;
+pub use field_change::{FieldChange, FieldPlan};
 #[path = "av_manage.rs"]
 mod manage;
 pub use manage::{ViewAction, ViewChange, ViewContext, ViewImpact, ViewPlan};

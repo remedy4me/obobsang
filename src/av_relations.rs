@@ -99,6 +99,41 @@ fn primary_rows(doc: &Value) -> Result<HashSet<&str>> {
     Ok(rows)
 }
 
+// An option merge may rewrite relation and rollup filters. Check the
+// complete edge set once, without turning a schema edit into N row lookups.
+pub(super) fn check_filter_pair(source: &Value, key: &Value, target: &Value) -> Result<()> {
+    check_pair(source, key, target)?;
+    let src = primary_rows(source)?;
+    let dest = primary_rows(target)?;
+    let forward = cells::read(column(source, text(&key["id"]))?)?;
+    let rel = &key["relation"];
+    let mut edges = HashSet::new();
+    for (row, values) in forward {
+        if !src.contains(row) || values.len() > LIMIT {
+            return Err(INCONSISTENT);
+        }
+        for id in values.iter().map(text) {
+            if !dest.contains(id) || rel["isTwoWay"] == true && !edges.insert((row, id)) {
+                return Err(INCONSISTENT);
+            }
+        }
+    }
+    if rel["isTwoWay"] == true {
+        for (row, values) in cells::read(column(target, text(&rel["backKeyID"]))?)? {
+            if !dest.contains(row)
+                || values.len() > LIMIT
+                || values.iter().any(|id| !edges.remove(&(text(id), row)))
+            {
+                return Err(INCONSISTENT);
+            }
+        }
+        if !edges.is_empty() {
+            return Err(INCONSISTENT);
+        }
+    }
+    Ok(())
+}
+
 struct Relation {
     source: Value,
     // For a self-relation there is only one in-memory document and one write.

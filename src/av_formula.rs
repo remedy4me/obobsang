@@ -410,6 +410,28 @@ impl Store {
     }
 }
 
+// Never guess whether a formula using an unsupported expression depends
+// on a removed key. A reference by name is as significant as an explicit ID.
+pub(super) fn removal_dependencies(doc: &Value, field: &str) -> Vec<String> {
+    let fields = array(&doc["keyValues"]);
+    let mut issues = Vec::new();
+    for (index, f) in fields.iter().enumerate() {
+        let key = &f["key"];
+        if !active(key) || key["id"] == field || key[slot(key)] == "" {
+            continue;
+        }
+        let name = text(&key["name"]);
+        match Job::prepare(fields, key, index) {
+            Ok(job) if job.inputs.iter().any(|v| v.id == field) => {
+                issues.push(format!("公式「{name}」引用此字段"))
+            }
+            Err(_) => issues.push(format!("无法排除公式「{name}」的依赖")),
+            _ => (),
+        }
+    }
+    issues
+}
+
 // A name-based template must not silently follow a different column after a
 // rename or name swap. ID-based references remain valid.
 pub(super) fn check_renames(doc: &Value, requested: &[super::Placement]) -> Result<()> {

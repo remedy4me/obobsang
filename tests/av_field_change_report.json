@@ -1,0 +1,1186 @@
+{
+  "version": "3.9.0-beta.11",
+  "results": {
+    "blocked": [
+      "视图「卡片」正按此字段分组，请先切换或取消分组",
+      "数据库「作者」仍有关联、汇总或其他配置引用此字段"
+    ],
+    "plans": [
+      {
+        "blockers": [],
+        "cells": 2,
+        "duplicates": 0,
+        "impacts": [
+          "视图「表格」更新筛选或条件颜色",
+          "新增条目模板「新书」更新默认选项",
+          "视图「表格」更新分组成员",
+          "数据库「作者」更新「作品」的关联或汇总筛选",
+          "数据库「作者」更新「作品数」的关联或汇总筛选"
+        ],
+        "name": "状态",
+        "options": 0,
+        "rows": 3,
+        "token": null
+      },
+      {
+        "blockers": [],
+        "cells": 1,
+        "duplicates": 1,
+        "impacts": [
+          "视图「表格」更新筛选或条件颜色",
+          "视图「卡片」更新筛选或条件颜色",
+          "新增条目模板「新书」更新默认选项",
+          "视图「卡片」更新分组成员",
+          "数据库「作者」更新「作品」的关联或汇总筛选",
+          "数据库「作者」更新「作品数」的关联或汇总筛选"
+        ],
+        "name": "类型",
+        "options": 1,
+        "rows": 3,
+        "token": null
+      },
+      {
+        "blockers": [],
+        "cells": 1,
+        "duplicates": 0,
+        "impacts": [
+          "视图「表格」移除 1 处布局、1 个筛选条件、1 个排序条件",
+          "视图「卡片」移除 1 处布局、0 个筛选条件、0 个排序条件",
+          "新增条目模板「新书」移除此字段默认值"
+        ],
+        "name": "临时字段",
+        "options": 0,
+        "rows": 3,
+        "token": null
+      },
+      {
+        "blockers": [],
+        "cells": 0,
+        "duplicates": 0,
+        "impacts": [
+          "视图「表格」保留列顺序与显示设置",
+          "视图「卡片」保留列顺序与显示设置"
+        ],
+        "name": "空字段",
+        "options": 0,
+        "rows": 3,
+        "token": null
+      },
+      {
+        "blockers": [],
+        "cells": 1,
+        "duplicates": 0,
+        "impacts": [
+          "视图「表格」保留列顺序与显示设置",
+          "视图「卡片」保留列顺序与显示设置"
+        ],
+        "name": "选项",
+        "options": 1,
+        "rows": 3,
+        "token": null
+      },
+      {
+        "blockers": [],
+        "cells": 1,
+        "duplicates": 0,
+        "impacts": [
+          "视图「表格」保留列顺序与显示设置",
+          "视图「卡片」保留列顺序与显示设置"
+        ],
+        "name": "选项",
+        "options": 1,
+        "rows": 3,
+        "token": null
+      }
+    ]
+  },
+  "rendered": {
+    "single": {
+      "groups": {
+        "table": {
+          "field": "20261025000000-status1",
+          "name": "状态",
+          "hide_empty": false,
+          "groups": [
+            {
+              "id": "20261212090018-4xo1w2v",
+              "label": "待审核",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            },
+            {
+              "id": "20261212090018-opcm8ia",
+              "label": "已完成",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-056sf5h",
+              "label": "",
+              "empty": true,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        },
+        "gallery": {
+          "field": "20240208160021-bpcl3hm",
+          "name": "类型",
+          "hide_empty": true,
+          "groups": [
+            {
+              "id": "20261212090018-2hbj6r1",
+              "label": "获奖",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-mr3gnmd",
+              "label": "改编",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-6fv1kab",
+              "label": "科幻",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208160855-iv1fsnu",
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-xm1ziz5",
+              "label": "",
+              "empty": true,
+              "hidden": true,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        }
+      },
+      "peers": {
+        "conditions": {
+          "candidateFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "or",
+                  "filters": [
+                    {
+                      "column": "20240208160021-bpcl3hm",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "mSelect",
+                        "mSelect": [
+                          {
+                            "content": "获奖",
+                            "color": "4"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rollupFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "获奖",
+                        "color": "4"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "candidates": [
+          "20240208155931-cr0e00b"
+        ],
+        "counts": {
+          "20240208160902-bv0t5ug": "1",
+          "20240208155900-dsz2mbr": "1"
+        }
+      }
+    },
+    "multi": {
+      "groups": {
+        "table": {
+          "field": "20261025000000-status1",
+          "name": "状态",
+          "hide_empty": false,
+          "groups": [
+            {
+              "id": "20261212090018-4xo1w2v",
+              "label": "待审核",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            },
+            {
+              "id": "20261212090018-opcm8ia",
+              "label": "已完成",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-056sf5h",
+              "label": "",
+              "empty": true,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        },
+        "gallery": {
+          "field": "20240208160021-bpcl3hm",
+          "name": "类型",
+          "hide_empty": true,
+          "groups": [
+            {
+              "id": "20261212090018-mr3gnmd",
+              "label": "改编",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-6fv1kab",
+              "label": "科幻",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208160855-iv1fsnu",
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-xm1ziz5",
+              "label": "",
+              "empty": true,
+              "hidden": true,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        }
+      },
+      "peers": {
+        "conditions": {
+          "candidateFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "or",
+                  "filters": [
+                    {
+                      "column": "20240208160021-bpcl3hm",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "mSelect",
+                        "mSelect": [
+                          {
+                            "content": "改编",
+                            "color": "8"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rollupFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "改编",
+                        "color": "8"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "candidates": [
+          "20240208155931-cr0e00b"
+        ],
+        "counts": {
+          "20240208160902-bv0t5ug": "1",
+          "20240208155900-dsz2mbr": "1"
+        }
+      }
+    },
+    "delete": {
+      "groups": {
+        "table": {
+          "field": "20261025000000-status1",
+          "name": "状态",
+          "hide_empty": false,
+          "groups": [
+            {
+              "id": "20261212090018-4xo1w2v",
+              "label": "待审核",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            },
+            {
+              "id": "20261212090018-opcm8ia",
+              "label": "已完成",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-056sf5h",
+              "label": "",
+              "empty": true,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        },
+        "gallery": {
+          "field": "20240208160021-bpcl3hm",
+          "name": "类型",
+          "hide_empty": true,
+          "groups": [
+            {
+              "id": "20261212090018-mr3gnmd",
+              "label": "改编",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-6fv1kab",
+              "label": "科幻",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208160855-iv1fsnu",
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-xm1ziz5",
+              "label": "",
+              "empty": true,
+              "hidden": true,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        }
+      },
+      "peers": {
+        "conditions": {
+          "candidateFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "or",
+                  "filters": [
+                    {
+                      "column": "20240208160021-bpcl3hm",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "mSelect",
+                        "mSelect": [
+                          {
+                            "content": "改编",
+                            "color": "8"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rollupFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "改编",
+                        "color": "8"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "candidates": [
+          "20240208155931-cr0e00b"
+        ],
+        "counts": {
+          "20240208160902-bv0t5ug": "1",
+          "20240208155900-dsz2mbr": "1"
+        }
+      }
+    },
+    "empty": {
+      "groups": {
+        "table": {
+          "field": "20261025000000-status1",
+          "name": "状态",
+          "hide_empty": false,
+          "groups": [
+            {
+              "id": "20261212090018-4xo1w2v",
+              "label": "待审核",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            },
+            {
+              "id": "20261212090018-opcm8ia",
+              "label": "已完成",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-056sf5h",
+              "label": "",
+              "empty": true,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        },
+        "gallery": {
+          "field": "20240208160021-bpcl3hm",
+          "name": "类型",
+          "hide_empty": true,
+          "groups": [
+            {
+              "id": "20261212090018-mr3gnmd",
+              "label": "改编",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-6fv1kab",
+              "label": "科幻",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208160855-iv1fsnu",
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-xm1ziz5",
+              "label": "",
+              "empty": true,
+              "hidden": true,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        }
+      },
+      "peers": {
+        "conditions": {
+          "candidateFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "or",
+                  "filters": [
+                    {
+                      "column": "20240208160021-bpcl3hm",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "mSelect",
+                        "mSelect": [
+                          {
+                            "content": "改编",
+                            "color": "8"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rollupFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "改编",
+                        "color": "8"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "candidates": [
+          "20240208155931-cr0e00b"
+        ],
+        "counts": {
+          "20240208160902-bv0t5ug": "1",
+          "20240208155900-dsz2mbr": "1"
+        }
+      }
+    },
+    "narrow": {
+      "groups": {
+        "table": {
+          "field": "20261025000000-status1",
+          "name": "状态",
+          "hide_empty": false,
+          "groups": [
+            {
+              "id": "20261212090018-4xo1w2v",
+              "label": "待审核",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            },
+            {
+              "id": "20261212090018-opcm8ia",
+              "label": "已完成",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-056sf5h",
+              "label": "",
+              "empty": true,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        },
+        "gallery": {
+          "field": "20240208160021-bpcl3hm",
+          "name": "类型",
+          "hide_empty": true,
+          "groups": [
+            {
+              "id": "20261212090018-mr3gnmd",
+              "label": "改编",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-6fv1kab",
+              "label": "科幻",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208160855-iv1fsnu",
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-xm1ziz5",
+              "label": "",
+              "empty": true,
+              "hidden": true,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        }
+      },
+      "peers": {
+        "conditions": {
+          "candidateFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "or",
+                  "filters": [
+                    {
+                      "column": "20240208160021-bpcl3hm",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "mSelect",
+                        "mSelect": [
+                          {
+                            "content": "改编",
+                            "color": "8"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rollupFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "改编",
+                        "color": "8"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "candidates": [
+          "20240208155931-cr0e00b"
+        ],
+        "counts": {
+          "20240208160902-bv0t5ug": "1",
+          "20240208155900-dsz2mbr": "1"
+        }
+      }
+    },
+    "widen": {
+      "groups": {
+        "table": {
+          "field": "20261025000000-status1",
+          "name": "状态",
+          "hide_empty": false,
+          "groups": [
+            {
+              "id": "20261212090018-4xo1w2v",
+              "label": "待审核",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            },
+            {
+              "id": "20261212090018-opcm8ia",
+              "label": "已完成",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-056sf5h",
+              "label": "",
+              "empty": true,
+              "hidden": false,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        },
+        "gallery": {
+          "field": "20240208160021-bpcl3hm",
+          "name": "类型",
+          "hide_empty": true,
+          "groups": [
+            {
+              "id": "20261212090018-mr3gnmd",
+              "label": "改编",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-6fv1kab",
+              "label": "科幻",
+              "empty": false,
+              "hidden": false,
+              "folded": false,
+              "rows": [
+                "20240208160855-iv1fsnu",
+                "20240208155931-cr0e00b"
+              ]
+            },
+            {
+              "id": "20261212090018-xm1ziz5",
+              "label": "",
+              "empty": true,
+              "hidden": true,
+              "folded": false,
+              "rows": []
+            }
+          ]
+        }
+      },
+      "peers": {
+        "conditions": {
+          "candidateFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "or",
+                  "filters": [
+                    {
+                      "column": "20240208160021-bpcl3hm",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "mSelect",
+                        "mSelect": [
+                          {
+                            "content": "改编",
+                            "color": "8"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ],
+          "rollupFilters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "已完成",
+                        "color": "6"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "改编",
+                        "color": "8"
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "candidates": [
+          "20240208155931-cr0e00b"
+        ],
+        "counts": {
+          "20240208160902-bv0t5ug": "1",
+          "20240208155900-dsz2mbr": "1"
+        }
+      }
+    }
+  },
+  "reread": {
+    "fields": [
+      {
+        "hidden": false,
+        "id": "20240208155918-gex3vhc",
+        "kind": "block",
+        "name": "书名"
+      },
+      {
+        "hidden": false,
+        "id": "20240208160021-bpcl3hm",
+        "kind": "mSelect",
+        "name": "类型"
+      },
+      {
+        "hidden": false,
+        "id": "20240208160313-c1j9gn3",
+        "kind": "relation",
+        "name": "作者"
+      },
+      {
+        "hidden": false,
+        "id": "20250615173428-ju0itho",
+        "kind": "mAsset",
+        "name": "封面"
+      },
+      {
+        "hidden": false,
+        "id": "20261025000000-status1",
+        "kind": "select",
+        "name": "状态"
+      },
+      {
+        "hidden": false,
+        "id": "20261212080000-column2",
+        "kind": "number",
+        "name": "空字段"
+      },
+      {
+        "hidden": false,
+        "id": "20261212080000-column3",
+        "kind": "mSelect",
+        "name": "选项"
+      }
+    ],
+    "options": [
+      {
+        "id": "20240208160021-bpcl3hm",
+        "kind": "mSelect",
+        "name": "类型",
+        "options": [
+          {
+            "color": "8",
+            "desc": "保留目标说明",
+            "name": "改编",
+            "uses": 2
+          }
+        ]
+      },
+      {
+        "id": "20261025000000-status1",
+        "kind": "select",
+        "name": "状态",
+        "options": [
+          {
+            "color": "3",
+            "desc": "",
+            "name": "待审核",
+            "uses": 0
+          },
+          {
+            "color": "6",
+            "desc": "保留目标说明",
+            "name": "已完成",
+            "uses": 2
+          }
+        ]
+      },
+      {
+        "id": "20261212080000-column3",
+        "kind": "mSelect",
+        "name": "选项",
+        "options": [
+          {
+            "color": "3",
+            "desc": "",
+            "name": "有效",
+            "uses": 1
+          }
+        ]
+      }
+    ]
+  }
+}

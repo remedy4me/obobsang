@@ -12,10 +12,10 @@ use std::collections::{HashMap, HashSet};
 const BAD: Error = Error::Invalid("数据库字段配置缺失、重复或不支持修改");
 const TARGET: Error = Error::Invalid("关联目标不存在、重复或不在同一工作空间的共享存储中");
 const MAX_FIELDS: usize = 1024;
-const TYPES: &[&str] = &[
+pub(super) const TYPES: &[&str] = &[
     "text", "number", "checkbox", "url", "email", "phone", "date", "select", "mSelect",
 ];
-const LAYOUTS: [(&str, &str); 5] = [
+pub(super) const LAYOUTS: [(&str, &str); 5] = [
     ("table", "columns"),
     ("gallery", "fields"),
     ("calendar", "columns"),
@@ -190,6 +190,10 @@ fn layout(view: &Value) -> (&'static str, &'static str) {
 
 pub(super) fn settings(doc: &Value, view: &Value) -> Result<Vec<FieldSettings>> {
     check(doc)?;
+    checked_settings(doc, view)
+}
+
+pub(super) fn checked_settings(doc: &Value, view: &Value) -> Result<Vec<FieldSettings>> {
     let (kind, prop) = layout(view);
     let cols = array(&view[kind][prop]);
     let fields = array(&doc["keyValues"]);

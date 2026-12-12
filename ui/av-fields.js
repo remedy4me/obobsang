@@ -9,18 +9,18 @@ const types = new Map([...labels,["block","主键"],["mAsset","资源"],["templa
     ["created","创建时间"],["updated","更新时间"]]);
 const fieldName = f => f.name || f.id;
 
-export function fieldControls(table, ready, load, save) {
+export function fieldControls(table, ready, load, save, review) {
     const open = document.getElementById("tableFieldsOpen");
     open.hidden = !table.fields?.length;
     open.disabled = false;
     open.onclick = () => {
         if (!open.hidden && ready() && !document.getElementById("avFieldsDialog")) {
-            manage(table.fields, load, save);
+            manage(table.fields, load, save, review);
         }
     };
 }
 
-function manage(fields, load, save) {
+function manage(fields, load, save, review) {
     const dialog = document.createElement("dialog");
     dialog.id = "avFieldsDialog";
     dialog.setAttribute("aria-labelledby","avFieldsTitle");
@@ -76,6 +76,7 @@ function manage(fields, load, save) {
             kind.value === "rollup" && (!relation.value || !column.value || operator.selectedIndex < 0);
     }
     const rows = new Map();
+    const ordinary=new Map([...labels].filter(([kind])=>!["relation","rollup"].includes(kind)));
     function redraw() {
         draft.forEach((f,i) => {
             const row = rows.get(f.id);
@@ -90,14 +91,18 @@ function manage(fields, load, save) {
         row.className = "av-field-row";
         row.dataset.id = field.id;
         row.innerHTML = `<label><input type="checkbox">显示</label><input type="text" maxlength="256">
-            <small></small><button class="av-field-up" aria-label="上移">↑</button>
-            <button class="av-field-down" aria-label="下移">↓</button>`;
+            <button class="av-field-kind"></button><button class="av-field-up" aria-label="上移">↑</button>
+            <button class="av-field-down" aria-label="下移">↓</button><button class="av-field-drop">删除</button>`;
         const visible = row.querySelector('input[type="checkbox"]'), input = row.querySelector('input[type="text"]');
         input.value = field.name;
         input.setAttribute("aria-label", "字段名称 · " + fieldName(field));
         visible.checked = !field.hidden;
         visible.setAttribute("aria-label", "显示 · " + fieldName(field));
-        row.querySelector("small").textContent = types.get(fields[i].kind) || fields[i].kind;
+        const typeButton=row.querySelector(".av-field-kind"), type=fields[i].kind;
+        typeButton.disabled=!review || !ordinary.has(type);
+        typeButton.title=typeButton.disabled?"此字段不支持类型转换":"预览影响并转换字段类型";
+        typeButton.textContent=(types.get(type)||type)+(typeButton.disabled?"":" ▾");
+        typeButton.setAttribute("aria-label","转换字段类型 · "+fieldName(field));
         visible.onchange = () => {field.hidden = !visible.checked; update();};
         input.oninput = () => {field.name = input.value; update();};
         function move(by, button) {
@@ -110,6 +115,18 @@ function manage(fields, load, save) {
         }
         row.querySelector(".av-field-up").onclick = e => move(-1,e.currentTarget);
         row.querySelector(".av-field-down").onclick = e => move(1,e.currentTarget);
+        const drop=row.querySelector(".av-field-drop");
+        drop.disabled=!review || !ordinary.has(type)&&type!=="template";
+        drop.title=drop.disabled?"该类型暂不支持删除":"预览影响并删除字段";
+        drop.setAttribute("aria-label","删除字段 · "+fieldName(field));
+        drop.onclick=typeButton.onclick=event=>{
+            if(event.currentTarget.disabled || dialog.inert)return;
+            if(layoutDirty()){
+                error.textContent="请先保存字段名、顺序和显示状态的修改。";
+                return;
+            }
+            review(fields[i],undefined,()=>dialog.close(),event.currentTarget===typeButton?ordinary:null);
+        };
         rows.set(field.id,row);
     });
     redraw();

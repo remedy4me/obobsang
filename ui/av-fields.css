@@ -6,7 +6,7 @@
 #avFieldsDialog h3 {margin:0}
 #avFieldsDialog p,#avFieldsDialog small {font-size:13px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
 #avFieldsRows {max-height:53vh;overflow:auto;border-block:1px solid var(--line)}
-.av-field-row {display:grid;grid-template-columns:auto 1fr 64px auto auto;align-items:center;gap:6px;padding:7px 2px}
+.av-field-row {display:grid;grid-template-columns:auto minmax(70px,1fr) auto auto auto auto;align-items:center;gap:6px;padding:7px 2px}
 .av-field-row+.av-field-row {border-top:1px solid var(--line)}
 .av-field-row label,#avFieldsDialog .av-field-back {display:flex;align-items:center;gap:4px}
 #avFieldsDialog input:not([type=checkbox]),#avFieldsDialog select {width:100%;min-width:0;background:var(--side);text-overflow:ellipsis}
@@ -16,6 +16,27 @@
 #avFieldsError {color:#bc5541;overflow-wrap:anywhere;margin-top:8px}
 #avFieldsSave {background:var(--active);font-weight:600}
 @media(max-width:500px) {
-    .av-field-row {grid-template-columns:auto 1fr auto auto}
-    .av-field-row small {display:none}
+    .av-field-row {grid-template-columns:auto minmax(70px,1fr) auto auto auto}
+    .av-field-row label {grid-column:1}
+    .av-field-row input[type=text] {grid-column:2 / -1}
 }
+.av-field-drop:not(:disabled),.field-review-block,#fieldReviewError {color:#c54e3d}
+#fieldReview {width:min(510px,94vw);max-height:92vh;padding:20px 24px}
+#fieldReview form {display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#fieldReview :is(h3,p) {margin:0;line-height:1.6;overflow-wrap:anywhere}
+#fieldReviewName {font-weight:600;overflow-wrap:anywhere}
+#fieldReview label {display:flex;align-items:center;gap:10px}
+#fieldReviewTarget {flex:1;min-width:0;background:var(--side);padding:10px}
+#fieldReviewMerge {display:grid;gap:12px}
+#fieldReviewDetails {max-height:30vh;overflow:auto;background:var(--side);padding:12px;border-radius:8px;font-size:13px}
+#fieldReviewHint {font-size:13px;color:var(--muted)}
+#fieldReviewError:empty {display:none}
+#fieldReview .row {justify-content:flex-end}
+#fieldReviewPreview,#fieldReviewApply {padding:9px 16px;color:white;background:var(--accent)}
+#fieldReviewApply {background:#ac3c2e}
+#fieldReviewApply:disabled {opacity:.45}
+#fieldReviewCheck {accent-color:#ac3c2e}
+
+#avFieldsRows .av-field-kind {font-size:13px;padding-inline:7px}
+#avFieldsRows .av-field-kind:not(:disabled) {background:var(--side)}
+#avFieldsRows .av-field-kind:not(:disabled):hover {background:var(--active)}

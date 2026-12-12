@@ -102,6 +102,17 @@ enum Action {
         id: i64,
         revision: i64,
     },
+    PreviewFieldChange {
+        id: i64,
+        revision: i64,
+        request: obobsang::av::FieldChange,
+    },
+    ApplyFieldChange {
+        id: i64,
+        revision: i64,
+        request: obobsang::av::FieldChange,
+        token: [u8; 32],
+    },
     PreviewViewChange {
         id: i64,
         revision: i64,
@@ -1138,6 +1149,17 @@ fn run(
             note,
         } => json!(store.render_template_for(book, resource, note)?),
         Action::DynamicAnchors { id, revision } => json!(store.dynamic_anchors(id, revision)?),
+        Action::PreviewFieldChange {
+            id,
+            revision,
+            request,
+        } => json!(store.preview_field_change(id, revision, request)?),
+        Action::ApplyFieldChange {
+            id,
+            revision,
+            request,
+            token,
+        } => json!(store.apply_field_change(id, revision, request, token)?),
         Action::PreviewViewChange {
             id,
             revision,
@@ -2003,6 +2025,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_manage_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_field_change_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_formula_desktop.js"))

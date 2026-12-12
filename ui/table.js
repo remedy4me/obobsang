@@ -1,3 +1,4 @@
+import {reviewField} from "./av-field-change.js";
 import {orderedViews,manageViews} from "./av-manage.js";
 import {renameDatabase} from "./av-create.js";
 import {drawVisual, visualControls} from "./av-visual.js";
@@ -409,10 +410,14 @@ function renderTable(api, file, table, state = {}) {
     formulaControls(table, ready,
         edit => api("preview_table_formula",{...identity,view:active,edit}),
         edit => saveSettings("set_table_formula",{view:active,edit},"公式"));
+    function review(field,old,done,types) {
+        reviewField(field,old,request=>api("preview_field_change",{...identity,request}),
+            (request,token)=>saveSettings("apply_field_change",{request,token},old===undefined?"字段":"选项"),done,types);
+    }
     fieldControls(table, ready, relation => api("field_targets",{...identity, relation}),
-        edit => saveSettings("edit_table_fields", {view:active, edit}, "字段"));
+        edit => saveSettings("edit_table_fields", {view:active, edit}, "字段"),review);
     rollupControls(table, ready, payload => saveSettings("set_table_rollup", payload, "汇总方式"));
-    optionControls(table, ready, (field,edit) => saveSettings("edit_table_option", {field,edit}, "选项"));
+    optionControls(table, ready, (field,edit) => saveSettings("edit_table_option", {field,edit}, "选项"),review);
     function updateGroup(operation, args) {
         if (!ready()) return;
         if (!operation) {

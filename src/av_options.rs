@@ -47,7 +47,7 @@ pub enum OptionEdit {
     },
 }
 
-fn describe(field: &Value) -> Option<OptionField> {
+pub(super) fn describe(field: &Value) -> Option<OptionField> {
     let key = &field["key"];
     if !matches!(text(&key["type"]), "select" | "mSelect") {
         return None;
@@ -285,7 +285,7 @@ impl Store {
     // Restrict the search to the current workspace. A literal reference to the
     // AV ID is cheap to find in the blob. Escaped JSON strings must also be
     // parsed so a \u0032 in an ID cannot cause a missed dependency.
-    fn option_sources(
+    pub(super) fn option_sources(
         &self,
         workspace: i64,
         id: i64,
@@ -302,7 +302,7 @@ impl Store {
         let mut query = self.0.prepare(
             "SELECT id, path, CASE WHEN ?3 AND id != ?4 THEN
                 (instr(coalesce(edited,data),cast(?2 AS blob)) > 0
-                 AND instr(coalesce(edited,data),cast('avID' AS blob)) > 0)
+                 AND instr(lower(CAST(coalesce(edited,data) AS TEXT)),'avid') > 0)
                 OR instr(coalesce(edited,data),x'5c75') > 0
                 ELSE 0 END
              FROM resources WHERE workspace=?1 AND ('/'||path) LIKE '%/storage/av/%.json' ORDER BY id"

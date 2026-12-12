@@ -8,7 +8,7 @@ function swatch(node, color) {
     node.style.backgroundColor = palette.find((_,i) => String(i+1) === color) || "transparent";
 }
 
-export function optionControls(table, ready, save) {
+export function optionControls(table, ready, save, review) {
     const open = document.getElementById("tableOptionsOpen");
     const fields = Array.isArray(table.option_fields) ? table.option_fields : [];
     open.hidden = !fields.length;
@@ -17,11 +17,11 @@ export function optionControls(table, ready, save) {
         || new Set(fields.map(field => field.id)).size !== fields.length;
     open.title = open.disabled ? "选项字段数据异常，请重新打开数据库。" : "";
     open.onclick = () => {
-        if (!open.disabled && fields.length && ready() && !document.getElementById("avOptionsDialog")) edit(fields,save);
+        if (!open.disabled && fields.length && ready() && !document.getElementById("avOptionsDialog")) edit(fields,save,review);
     };
 }
 
-function edit(fields, save) {
+function edit(fields, save, review) {
     const panel = document.createElement("dialog");
     panel.id = "avOptionsDialog";
     panel.setAttribute("aria-labelledby","avOptionsTitle");
@@ -44,7 +44,7 @@ function edit(fields, save) {
         <label>颜色<span class="row"><i id="avOptionSwatch" aria-hidden="true"></i>
         <select id="avOptionColor"></select></span></label>
         <label>说明<textarea id="avOptionDesc" rows="3" placeholder="选填"></textarea></label>
-        <div class="row"><button id="avOptionDelete">删除</button>
+        <div class="row"><button id="avOptionMerge">合并到…</button><button id="avOptionDelete">删除</button>
         <button id="avOptionReset">重置</button><button id="avOptionSave">保存选项</button></div>
         </div></div></div>
         <div id="avOptionImpact" hidden><h4 id="avOptionWarning"></h4>
@@ -95,6 +95,7 @@ function edit(fields, save) {
         color.value = original;
         paint();
         updateActions();
+        $("OptionMerge").hidden = !option || !review || current.options.length<2;
         $("OptionDelete").hidden = !option;
         for (const item of list.children)
             item.setAttribute("aria-pressed",String(item.dataset.name === option?.name));
@@ -173,6 +174,7 @@ function edit(fields, save) {
         else if (ready()) close();
     };
     $("OptionBack").onclick = () => { if (!panel.inert) confirmDelete(false); };
+    $("OptionMerge").onclick=()=>{if(selected&&ready()&&review)review(current,selected.name,close);};
     $("OptionDelete").onclick = () => { if (selected && ready()) confirmDelete(true); };
 
     async function submit(edit) {

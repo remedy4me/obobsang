@@ -1,5 +1,6 @@
 //! Update only references to the selected field. The caller owns the staged
 //! documents and discards the entire transaction on any validation failure.
+use super::fields::canonical;
 use crate::{Error, Result};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
@@ -31,10 +32,21 @@ fn items<'a>(owner: &'a mut Value, key: &str) -> Result<&'a mut [Value]> {
     }
 }
 
+pub(super) fn simple_selection(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object
+            .keys()
+            .all(|key| matches!(key.as_str(), "content" | "color" | "resolvedColor"))
+    })
+}
+
 impl Edit<'_> {
-    fn selections(&self, value: &mut Value) -> Result<Change> {
+    fn selections(&self, value: &mut Value, template: bool) -> Result<Change> {
         if value.is_null() {
             return Ok(Change::Same);
+        }
+        if !canonical(value, &["type", "mSelect"]) {
+            return Err(INVALID);
         }
         if !matches!(required(&value["type"])?, "select" | "mSelect") {
             return if value["mSelect"].is_null() {
@@ -51,7 +63,10 @@ impl Edit<'_> {
         let mut index = None;
         for (i, item) in choices.iter().enumerate() {
             let name = required(&item["content"])?;
-            if !names.insert(name) || item.get("color").is_some_and(|v| !v.is_string()) {
+            if !canonical(item, &["content", "color", "resolvedColor"])
+                || !names.insert(name)
+                || item.get("color").is_some_and(|v| !v.is_string())
+            {
                 return Err(INVALID);
             }
             if name == self.old {
@@ -63,7 +78,26 @@ impl Edit<'_> {
         };
         if let Some((name, color)) = self.replacement {
             if name != self.old && names.contains(name) {
-                return Err(INVALID);
+                // SiYuan keeps the first item after replacing the name in
+                // static defaults. A filter containing both operands would
+                // yield duplicate values that subsequent edits cannot read.
+                if !template {
+                    return Err(Error::Invalid(
+                        "同一筛选条件同时选择了两个选项，请先移除其中一个",
+                    ));
+                }
+                let dest = choices
+                    .iter()
+                    .position(|v| v["content"] == name)
+                    .ok_or(INVALID)?;
+                let discard = dest.max(index);
+                if !simple_selection(&choices[discard]) {
+                    return Err(INVALID);
+                }
+                choices.remove(discard);
+                if index > dest {
+                    return Ok(Change::Updated);
+                }
             }
             let item = &mut choices[index];
             if item["content"] == name && item["color"] == color {
@@ -86,7 +120,11 @@ impl Edit<'_> {
     }
 
     fn node(&self, node: &mut Value, depth: usize) -> Result<Change> {
-        if !node.is_object() || depth > 16 {
+        if !canonical(
+            node,
+            &["filters", "column", "operator", "combination", "value"],
+        ) || depth > 16
+        {
             return Err(INVALID);
         }
         let string = |key: &str| node.get(key).map_or(Ok(""), |v| v.as_str().ok_or(INVALID));
@@ -114,7 +152,7 @@ impl Edit<'_> {
         {
             return Ok(Change::Same);
         }
-        self.selections(&mut node["value"])
+        self.selections(&mut node["value"], false)
     }
 
     // Keep an emptied subtree intact until its parent decides whether to
@@ -154,7 +192,7 @@ impl Edit<'_> {
     }
 
     fn view(&self, view: &mut Value) -> Result<bool> {
-        if !view.is_object() {
+        if !canonical(view, &["filters", "conditionalColors"]) {
             return Err(INVALID);
         }
         let state = self.tree(view, "filters", 0)?;
@@ -163,7 +201,7 @@ impl Edit<'_> {
         }
         let mut changed = state != Change::Same;
         for rule in items(view, "conditionalColors")? {
-            if !rule["filter"].is_object() {
+            if !canonical(rule, &["filter"]) || !rule["filter"].is_object() {
                 return Err(INVALID);
             }
             changed |= self.node(&mut rule["filter"], 0)? != Change::Same;
@@ -171,10 +209,10 @@ impl Edit<'_> {
         Ok(changed)
     }
 
-    fn templates(&self, doc: &mut Value) -> Result<bool> {
+    fn templates(&self, doc: &mut Value, merge: bool) -> Result<bool> {
         let mut changed = false;
         for template in items(doc, "newItemTemplates")? {
-            if !template.is_object() {
+            if !canonical(template, &["fieldValues"]) {
                 return Err(INVALID);
             }
             if template["fieldValues"].is_null() {
@@ -184,13 +222,16 @@ impl Edit<'_> {
             let Some(field) = fields.get_mut(self.field) else {
                 continue;
             };
+            if !canonical(field, &["mode", "value"]) {
+                return Err(INVALID);
+            }
             if required(&field["mode"])? != "static" {
                 continue;
             }
             if !matches!(field["value"]["type"].as_str(), Some("select" | "mSelect")) {
                 return Err(INVALID);
             }
-            let state = self.selections(&mut field["value"])?;
+            let state = self.selections(&mut field["value"], merge)?;
             changed |= state != Change::Same;
             if state == Change::Empty {
                 fields.remove(self.field);
@@ -261,14 +302,50 @@ pub(super) fn rewrite(
     old: &str,
     replacement: Option<(&str, &str)>,
 ) -> Result<bool> {
-    let edit = Edit {
-        field,
-        old,
-        replacement,
-    };
+    update(
+        doc,
+        source,
+        target,
+        Edit {
+            field,
+            old,
+            replacement,
+        },
+        false,
+    )
+}
+
+pub(super) fn merge(
+    doc: &mut Value,
+    source: bool,
+    target: &str,
+    field: &str,
+    old: &str,
+    replacement: (&str, &str),
+) -> Result<bool> {
+    update(
+        doc,
+        source,
+        target,
+        Edit {
+            field,
+            old,
+            replacement: Some(replacement),
+        },
+        true,
+    )
+}
+
+fn update(
+    doc: &mut Value,
+    source: bool,
+    target: &str,
+    edit: Edit<'_>,
+    merge: bool,
+) -> Result<bool> {
     let mut changed = edit.fields(doc, target)?;
     if source {
-        changed |= edit.templates(doc)?;
+        changed |= edit.templates(doc, merge)?;
         for view in items(doc, "views")? {
             changed |= edit.view(view)?;
             // Older specs kept filters on the layout itself.
