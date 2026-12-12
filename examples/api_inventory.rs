@@ -48,7 +48,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {"ID":block,"Type":"NodeParagraph",
             "Children":[{"Type":"NodeText","Data":"测试段落"}]}]
     });
-    store.import(1, vec![doc.to_string()])?;
+    let child = json!({
+        "ID":"20261212000000-test004","Type":"NodeDocument","Spec":"2",
+        "Properties":{"title":"子项","bookmark":"书签"},"Children":[]
+    });
+    let ids = store.import(1, vec![doc.to_string(), child.to_string()])?;
+    store.move_note(ids[1], 1, Some(ids[0]), 1)?;
     let book =
         store.api("/api/notebook/lsNotebooks", &json!({}))["data"]["notebooks"][0]["id"].clone();
     let doc_path = format!("/{root}.sy");
@@ -71,7 +76,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect::<Vec<_>>()
             .join(" / ");
         let body = match *path {
-            "/api/notebook/lsNotebooks" | "/api/tag/getTag" => json!({}),
+            "/api/notebook/lsNotebooks"
+            | "/api/tag/getTag"
+            | "/api/bookmark/getBookmark"
+            | "/api/attr/getBookmarkLabels" => json!({}),
+            "/api/notebook/getNotebookInfo" | "/api/notebook/getNotebookConf" => {
+                json!({"notebook":book})
+            }
+            "/api/filetree/getDailyNoteInfo" => json!({"notebook":book,"date":"2026-12-12"}),
+            "/api/filetree/resolveDocPath" => {
+                json!({"notebook":book,"start":{"kind":"root"},"segments":["样本","子项"]})
+            }
+            "/api/filetree/listDocTree" => json!({"notebook":book,"path":doc_path}),
+            "/api/outline/getDocHeadingNumbers" | "/api/outline/getDocOutline" => {
+                json!({"id":root})
+            }
             "/api/filetree/getDocPaths" => json!({"notebook":book,"ids":[root]}),
             "/api/filetree/getHPathByPath" => json!({"notebook":book,"path":doc_path}),
             "/api/filetree/getHPathsByPaths" => json!({"paths":[doc_path]}),

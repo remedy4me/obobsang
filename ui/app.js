@@ -226,12 +226,12 @@ async function show(id) {
     $("title").hidden = false;
     if (note.structured) {
         try {
-            const [doc, assets] = await Promise.all([api("document", identity()), api("assets", {id})]);
+            const [{doc, numbers}, assets] = await Promise.all([api("reader_document", identity()), api("assets", {id})]);
             const titleNodes = doc.DocumentTitle ? JSON.parse(doc.DocumentTitle.content) : null;
             richTitle = Array.isArray(titleNodes);
             richTable = hasRichTable(doc);
             if (!note.trash) await resolveAnchors(doc,titleNodes);
-            pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes);
+            pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes, numbers);
             $("richTitle").hidden = !richTitle;
             $("title").hidden = richTitle;
             $("body").hidden = true;

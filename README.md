@@ -225,14 +225,17 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 33 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 42 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
-| `/api/notebook/` | `lsNotebooks` |
-| `/api/attr/` | `getBlockAttrs` |
+| `/api/notebook/` | `lsNotebooks`、`getNotebookInfo`、`getNotebookConf` |
+| `/api/attr/` | `getBlockAttrs`、`getBookmarkLabels` |
+| `/api/bookmark/` | `getBookmark` |
+| `/api/outline/` | `getDocOutline`、`getDocHeadingNumbers` |
 | `/api/tag/` | `getTag` |
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
+| `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo` |
 | `/api/block/` | `checkBlockExist`、`checkBlocksExist`、`getBlockInfo`、`getBlockKramdown`、`getBlockKramdowns` |
 | `/api/block/` | `getDocInfo`、`getDocsInfo`、`getDocTitle`、`getBlockIndex`、`getBlocksIndexes`、`getDocBlocksOrders`、`getBlockSiblingID` |
 | `/api/block/` | `getHeadingChildrenIDs`、`getChildBlocks`、`getTailChildBlocks`、`getUnfoldedParentID`、`checkBlockFold` |
@@ -241,6 +244,12 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。支持未加密的普通笔记本，不能模拟发布权限、加密租约或笔记本本身作为文档。查询仅访问已保存的本地副本。
 
 - 单个块或文档通常传 `id`，批量传 `ids`。`getDocsInfo` 还需要布尔值 `refCount` 和 `av`。`getDocPaths` 需要 `notebook` 和 1 到 128 个文档 ID。常规批量查询最多 500 个 ID，Kramdown 批量最多 50 个，支持常见块的 md 模式。
+- `getNotebookInfo` 和 `getNotebookConf` 传 `notebook`。文档数、字节和修改时间根据本地活动笔记统计，普通草稿取正文的 UTF-8 字节数。配置按非管理员可见的字段返回，隐藏加密设置、创建目标与模板路径。该策略不等于完整的思源角色权限控制。本地令牌可以读取笔记内容、日记目标路径和书签，仅交给受信任的本机程序。
+- `listDocTree` 传 `notebook` 和父文档的 `path`，例如 `/20261027110100-doc0001.sy`。按 ID 返回当前子树，最多 10 万项。与对照版本一致，单独的 `/` 不是可列举的文档目录。没有子文档的空目录在本地副本中无法与不存在的目录区分。
+- `resolveDocPath` 传 `notebook`、起点 `start` 和标题数组 `segments`。起点用 `{"kind":"root"}` 或 `{"kind":"document","id":"文档ID"}`。例如 `["项目","甲/乙"]` 依次查找两层，第二层标题包含字面斜杠。同名时返回至多 128 项候选。路径版本对包含斜杠的旧标题按 Spec 6 计算，保留存档原文。
+- `getDailyNoteInfo` 传 `notebook` 和可选的 `date`（如 `2024-02-29`），默认取本地当天。返回已有日记或目标建议，不创建文件。支持固定路径、`{{now | date "2006-01-02"}}` 等日期模板，以及从当前笔记本根目录开始的部分版本 2 结构化目标。
+- `getDocOutline` 和 `getDocHeadingNumbers` 传文档或正文块的 `id`。前者用 `preview: true` 可在大纲开头插入文档标题。文档属性 `custom-sy-heading-number` 为字符串 `true` 时，阅读器和大纲下拉框也会显示十进制层级编号。编号按当前版本计算，正文和复制内容保持原样。独立的大纲折叠状态、个人编号预设和导出偏好尚未导入。
+- `getBookmark` 和 `getBookmarkLabels` 均可传 `{}`。支持已索引的文档、段落、标题、分隔线和部分简单列表、引用块。复杂容器、图片和数据库书签的完整内容暂不支持，遇到这些类型可单独读取标签列表。
 - `getBlockDefIDsByRefText` 传 `anchor`，按已保存的锚文本、名称、别名和文档标题精确匹配。默认忽略 ASCII 大小写，空值不返回匹配。名称和别名没有专用索引，大库查询可能耗时。多重归属、复杂容器和跨层标题的引用合并可能与原版有差异。
 - `getTag` 查询全部活动笔记的标签树。支持传入 `sort` 选择名称、自然顺序、出现次数或创建时间排序，`ignoreMaxListHint` 设为 true 可取消默认 512 项的提示限制。默认保留越界时的整个顶层分支。父级次数只计直接标记。使用 `sort: 6` 读取自定义顺序。已排序项排在前面，未排序项按自然顺序补齐。若多个工作空间均有标签，则按自然顺序合并显示。接口不保存调用方的排序偏好。
 - `getContentWordCount` 传 `content`，接受文本或 BlockDOM。只读统计不执行嵌入查询。`getTreeStat` 只返回正文统计，即使传入 `includeEmbed: true`。复杂 HTML、图片文字识别内容和部分货币格式尚未完全对齐。

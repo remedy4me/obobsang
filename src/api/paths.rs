@@ -12,7 +12,7 @@ use std::{
 
 const LIMIT: usize = 32 * 1024 * 1024;
 const LARGE: Error = Error::Invalid("返回路径过多或过长");
-fn unavailable() -> Error {
+pub(super) fn unavailable() -> Error {
     Error::Api {
         code: -1,
         msg: "document metadata is not ready".into(),
@@ -20,13 +20,13 @@ fn unavailable() -> Error {
     }
 }
 
-struct Book {
-    row: i64,
-    id: String,
+pub(super) struct Book {
+    pub(super) row: i64,
+    pub(super) id: String,
     name: String,
 }
 
-fn notebook(db: &Connection, id: &str) -> Result<Book> {
+pub(super) fn notebook(db: &Connection, id: &str) -> Result<Book> {
     if !valid(id) {
         return Err(INVALID_ID);
     }
@@ -60,23 +60,23 @@ struct Title {
     text: String,
     empty: bool,
 }
-struct Meta {
-    id: String,
+pub(super) struct Meta {
+    pub(super) id: String,
     parent: Option<i64>,
     title: Title,
     spec: String,
     icon: String,
     rich: Value,
 }
-type Chain = Vec<Rc<Meta>>;
+pub(super) type Chain = Vec<Rc<Meta>>;
 #[derive(Default)]
-struct Cache {
+pub(super) struct Cache {
     items: HashMap<(i64, i64), Rc<Meta>>,
     size: usize,
 }
 
 impl Cache {
-    fn chain(&mut self, db: &Connection, book: &Book, leaf: i64) -> Result<Chain> {
+    pub(super) fn chain(&mut self, db: &Connection, book: &Book, leaf: i64) -> Result<Chain> {
         let mut chain = Vec::new();
         let mut cursor = Some(leaf);
         let mut stmt = db.prepare_cached(
@@ -113,7 +113,9 @@ impl Cache {
                 .filter(|s| valid(s))
                 .ok_or_else(unavailable)?
                 .to_owned();
-            let spec = fields[1].as_str().ok_or_else(unavailable)?.to_owned();
+            let spec =
+                crate::siyuan::title_spec(fields[1].as_str().ok_or_else(unavailable)?, &title)
+                    .to_owned();
             let rich = fields[4].take();
             let (format, empty) = if rich.is_null() {
                 ("plain", fields[2] == "true")
@@ -149,7 +151,7 @@ impl Cache {
 
 // Restrict by notebook before deciding that an ID is ambiguous. A block
 // lookup (batch HPaths) may match a descendant, a document lookup may not.
-fn find(db: &Connection, id: &str, book: Option<i64>) -> Result<Option<(i64, String)>> {
+pub(super) fn find(db: &Connection, id: &str, book: Option<i64>) -> Result<Option<(i64, String)>> {
     let mut stmt = db.prepare_cached(
         "SELECT n.id,b.source_path FROM source_blocks s
          CROSS JOIN notes n ON n.id=s.note
@@ -296,7 +298,7 @@ fn legacy(db: &Connection, book: &Book, path: &str) -> Result<Value> {
     })
 }
 
-fn document(book: &Book, chain: &Chain) -> Result<Value> {
+pub(super) fn document(book: &Book, chain: &Chain) -> Result<Value> {
     let leaf = chain.last().ok_or_else(unavailable)?;
     let mut path = String::new();
     let mut hashes = Vec::new();

@@ -1,4 +1,5 @@
 #reader .internal-link{text-decoration-style:dotted}
+#reader [data-heading-number]::before{content:attr(data-heading-number);margin-inline-end:.45em;color:var(--muted);font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none}
 #reader :is(ul,ol){padding-inline-start:1.7em;margin:.45em 0}
 #reader li::marker{color:var(--muted)}
 #reader li.task-item{position:relative;padding-inline-start:1.6em}

@@ -1,4 +1,4 @@
-mod date;
+pub(crate) mod date;
 use crate::{Error, Result, Store, attributes, workspace::Resource};
 use rusqlite::Connection;
 use std::collections::BTreeMap;

@@ -1,4 +1,5 @@
 //! Read-only /api/tag/getTag. Do not persist a caller's sorting preference.
+use super::{bad_type, escape};
 use crate::{Error, Result};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -27,24 +28,6 @@ fn collect_dates(node: &Value, dates: &mut Dates) {
             collect_dates(child, dates);
         }
     }
-}
-
-// Lute's html.EscapeString uses numeric quote entities. Only the path
-// label remains escaped on the wire; name is plain text.
-fn escape(name: &str) -> String {
-    let mut out = String::with_capacity(name.len());
-    for c in name.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&#34;"),
-            '\'' => out.push_str("&#39;"),
-            '\r' => out.push_str("&#13;"),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 
 fn key(escaped: &str, mode: i64) -> Vec<u8> {
@@ -218,37 +201,19 @@ impl Tree {
     }
 }
 
-fn invalid(field: &str, value: &Value, expected: &str) -> Error {
-    let kind = match value {
-        Value::Bool(_) => "bool",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-        Value::Null => "null",
-    };
-    Error::Api {
-        code: -1,
-        msg: format!(
-            "Field [{field}] has an invalid type: json: cannot unmarshal {kind} into Go value of type {expected}"
-        ),
-        data: Value::Null,
-    }
-}
-
 pub(super) fn get(db: &Connection, body: &Value) -> Result<Value> {
     if !body["ignoreMaxListHint"].is_null() && !body["ignoreMaxListHint"].is_boolean() {
-        return Err(invalid(
+        return Err(bad_type(
             "ignoreMaxListHint",
             &body["ignoreMaxListHint"],
             "bool",
         ));
     }
     if !body["app"].is_null() && !body["app"].is_string() {
-        return Err(invalid("app", &body["app"], "string"));
+        return Err(bad_type("app", &body["app"], "string"));
     }
     if !body["sort"].is_null() && !body["sort"].is_number() {
-        return Err(invalid("sort", &body["sort"], "float64"));
+        return Err(bad_type("sort", &body["sort"], "float64"));
     }
     let mode = body["sort"].as_f64().unwrap_or_default() as i64;
     let limit = body["ignoreMaxListHint"] != true;

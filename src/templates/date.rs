@@ -106,7 +106,7 @@ pub(super) fn iso_date(db: &Connection, stamp: i64, day: &str) -> Result<i64> {
     .ok_or(INVALID)
 }
 
-pub(super) struct Calendar {
+pub(crate) struct Calendar {
     digits: String,
     offset: i64,
 }

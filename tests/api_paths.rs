@@ -366,3 +366,137 @@ fn path_revision_tracks_ancestor_titles_but_not_body_edits() {
     assert_ne!(renamed["revision"], original["revision"]);
     assert_eq!(renamed["path"], original["path"]);
 }
+
+#[test]
+fn list_doc_tree_matches_native_directory_order_and_nested_shape() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("source");
+    fixture(&root);
+    let dir = root.join(BOOK).join(PARENT);
+    // Native directory order is by ID, independent of titles or local sort.
+    add_doc(&dir, EMPTY, "AA", "");
+    add_doc(&dir, SLASH, "BB/CC", "");
+    add_doc(&dir.join(CHILD), MISSING, "Nested", "");
+    let sqlite = tmp.path().join("tree.sqlite");
+    Store::open(&sqlite)
+        .unwrap()
+        .import_workspace(&root)
+        .unwrap();
+    let db = Store::read_only(&sqlite).unwrap();
+    let expected = json!({"tree":[
+        {"id":CHILD,"children":[{"id":MISSING}]},
+        {"id":SLASH},{"id":EMPTY}
+    ]});
+    for path in [
+        PARENT.to_owned(),
+        format!("/{PARENT}.sy"),
+        format!("/{PARENT}/"),
+    ] {
+        assert_eq!(request(&db, "listDocTree", &path), expected);
+    }
+    assert_eq!(
+        request(&db, "listDocTree", &format!("/{PARENT}/{CHILD}.sy")),
+        json!({"tree":[{"id":MISSING}]})
+    );
+}
+
+#[test]
+fn list_doc_tree_uses_current_ancestry_not_import_files_or_hidden_notes() {
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path());
+    let mut db = Store::open(":memory:").unwrap();
+    let books = db.import_workspace(tmp.path()).unwrap().books;
+    let child = db
+        .tree(books[0])
+        .unwrap()
+        .into_iter()
+        .find(|n| n.parent.is_some())
+        .unwrap()
+        .id;
+    let parent = db.tree(books[1]).unwrap()[0].id;
+    let read = |db: &Store, book: &str, parent: &str| {
+        response(
+            db,
+            "listDocTree",
+            json!({"notebook":book,"path":format!("/{parent}.sy")}),
+        )
+    };
+    let expected = json!({"tree":[{"id":CHILD}]});
+    assert_eq!(read(&db, BOOK, PARENT)["data"], expected);
+    db.move_note(child, 1, Some(parent), books[1]).unwrap();
+    assert_eq!(read(&db, BOOK, PARENT)["code"], -1);
+    assert_eq!(read(&db, BOOK, OTHER_DOC)["code"], -1);
+    assert_eq!(read(&db, OTHER, OTHER_DOC)["data"], expected);
+    db.trash(child, db.get(child).unwrap().revision, true)
+        .unwrap();
+    assert_eq!(read(&db, OTHER, OTHER_DOC)["code"], -1);
+    db.trash(child, db.get(child).unwrap().revision, false)
+        .unwrap();
+    assert_eq!(read(&db, OTHER, OTHER_DOC)["data"], expected);
+}
+
+#[test]
+fn list_doc_tree_rejects_ambiguous_paths_and_unindexed_children_without_mutating() {
+    let tmp = tempfile::tempdir().unwrap();
+    fixture(tmp.path());
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(tmp.path()).unwrap().books[0];
+    let route = "listDocTree";
+    for (args, msg) in [
+        (json!({}), "Field [notebook] is required"),
+        (json!({"notebook":"invalid"}), "invalid ID argument"),
+        (json!({"notebook":BOOK}), "Field [path] is required"),
+        (
+            json!({"notebook":BOOK,"path":null}),
+            "Field [path] must not be null",
+        ),
+        (
+            json!({"notebook":BOOK,"path":"/"}),
+            "path escapes notebook directory",
+        ),
+        (
+            json!({"notebook":BOOK,"path":"../"}),
+            "path must not contain '..'",
+        ),
+    ] {
+        assert_eq!(
+            response(&db, route, args),
+            json!({"code":-1,"msg":msg,"data":null})
+        );
+    }
+    for path in [
+        format!("/{CHILD}"),
+        format!("/{PARENT}/{BLOCK}"),
+        format!("/{CHILD}/{PARENT}"),
+        "/tmp/directory".into(),
+    ] {
+        assert_eq!(
+            response(&db, route, json!({"notebook":BOOK,"path":path}))["code"],
+            -1
+        );
+    }
+    let parent = db
+        .tree(book)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.parent.is_none())
+        .unwrap()
+        .id;
+    let draft = db
+        .create(
+            book,
+            obobsang::Draft {
+                title: "plain".into(),
+                body: "".into(),
+            },
+        )
+        .unwrap();
+    db.move_note(draft, 1, Some(parent), book).unwrap();
+    let before = db.get(draft).unwrap();
+    let answer = response(&db, route, json!({"notebook":BOOK,"path":PARENT}));
+    assert_eq!(answer["code"], -1);
+    assert_eq!(answer["msg"], "文档尚未生成原生 ID");
+    let after = db.get(draft).unwrap();
+    assert_eq!(before.revision, after.revision);
+    assert!(!after.structured);
+}

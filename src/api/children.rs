@@ -1,8 +1,8 @@
 //! SiYuan block children and visibility, computed from one stored tree.
 use super::{
-    INVALID_ID, NOT_FOUND, load,
+    INVALID_ID, NOT_FOUND, bad_type, load,
     order::{Position, children, heading_range, id, is_block, locate},
-    valid,
+    required_string, valid,
 };
 use crate::{Error, Result, markdown, siyuan};
 use rusqlite::Connection;
@@ -12,31 +12,8 @@ const TAIL: &str = "/api/block/getTailChildBlocks";
 const FOLD: &str = "/api/block/checkBlockFold";
 const PARENT: &str = "/api/block/getUnfoldedParentID";
 
-fn bad_type(field: &str, v: &Value, expected: &str) -> Error {
-    let actual = match v {
-        Value::Bool(_) => "bool",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-        Value::Null => "null",
-    };
-    Error::Api {
-        code: -1,
-        msg: format!(
-            "Field [{field}] has an invalid type: json: cannot unmarshal {actual} into Go value of type {expected}"
-        ),
-        data: Value::Null,
-    }
-}
-
 pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> {
-    let key = match body.get("id") {
-        None => return Err(Error::Invalid("Field [id] is required")),
-        Some(Value::Null) => return Err(Error::Invalid("Field [id] must not be null")),
-        Some(Value::String(s)) => s,
-        Some(v) => return Err(bad_type("id", v, "string")),
-    };
+    let key = required_string(body, "id")?;
     let limit = if path == TAIL && !body["n"].is_null() {
         body["n"]
             .as_f64()

@@ -121,7 +121,7 @@ export function reader(container, outline, jump, view, download, recognize) {
         outline.hidden = true;
         container.hidden = true;
     }
-    function render(doc, resources, toggle, titleNodes) {
+    function render(doc, resources, toggle, titleNodes, headingNumbers = {}) {
         reset();
         renderTitle(title,titleNodes,node => mark(node,jump));
         const session = generation;
@@ -253,7 +253,14 @@ export function reader(container, outline, jump, view, download, recognize) {
             if (node.Children?.length) {
                 for (const child of node.Children) el.append(build(child));
             } else if (node.Data && !["td","th","br","hr"].includes(tag)) el.textContent = node.Data;
-            if (kind === "NodeHeading") headings.push(el);
+            if (kind === "NodeHeading") {
+                // Generated numbers stay outside the text copied or searched.
+                const number = node.ID && headingNumbers?.[node.ID];
+                if (typeof number === "string" && /^[1-9]\d{0,9}(?:\.[1-9]\d{0,9}){0,5}$/.test(number)) {
+                    el.dataset.headingNumber = number;
+                }
+                headings.push(el);
+            }
             return el;
         }
         container.append(build(doc));
@@ -262,7 +269,10 @@ export function reader(container, outline, jump, view, download, recognize) {
         if (headings.length) {
             outline.hidden = false;
             outline.append(new Option("大纲 · " + headings.length, ""));
-            headings.forEach((el,i) => outline.append(new Option(el.textContent.slice(0,80), i)));
+            headings.forEach((el,i) => {
+                const prefix = el.dataset.headingNumber ? el.dataset.headingNumber + " " : "";
+                outline.append(new Option(prefix + el.textContent.slice(0,80), i));
+            });
             outline.onchange = () => {
                 if (outline.value !== "") headings[Number(outline.value)].scrollIntoView({block:"start"});
                 outline.value = "";

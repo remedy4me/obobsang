@@ -148,6 +148,16 @@ fn validate(node: &Value, root: bool) -> Result<()> {
     Ok(())
 }
 
+// The native kernel upgrades these titles on load. Project the same spec
+// during path queries, but keep the immutable source unchanged.
+pub(crate) fn title_spec<'a>(spec: &'a str, title: &str) -> &'a str {
+    if matches!(spec, "2" | "3" | "4" | "5") && title.contains('/') {
+        "6"
+    } else {
+        spec
+    }
+}
+
 pub(crate) fn write_title(root: &mut Value, title: &str) -> Result<()> {
     validate(root, true)?;
     if has_rich_table(root) {
@@ -188,8 +198,12 @@ pub(crate) fn write_title(root: &mut Value, title: &str) -> Result<()> {
     }
     // Older documents containing a slash remain readable; only the current
     // export or a new revision needs the upgraded spec. Never downgrade.
-    if title.contains('/') && !matches!(root["Spec"].as_str(), Some("6" | "7")) {
-        root["Spec"] = json!("6");
+    let spec = root["Spec"]
+        .as_str()
+        .ok_or(Error::Invalid("无效文档版本"))?;
+    let updated = title_spec(spec, title);
+    if updated != spec {
+        root["Spec"] = json!(updated);
     }
     Ok(())
 }

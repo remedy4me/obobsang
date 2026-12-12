@@ -654,6 +654,32 @@
             }
             await window.runParagraphSmoke(el,input,wait);
             await window.runTagSmoke(el,input,wait);
+
+            const headingFixture = {
+                ID:"20261213000000-outline", Type:"NodeDocument", Spec:"2",
+                Properties:{title:"标题编号展示","custom-sy-heading-number":"true"},
+                Children:[1,3,2,1].map((HeadingLevel,i) => ({
+                    ID:"2026121300000" + (i + 1) + "-number" + i, Type:"NodeHeading", HeadingLevel,
+                    Children:[{Type:"NodeText",Data:"小节" + i}]
+                }))
+            };
+            const outlineFiles = new DataTransfer();
+            outlineFiles.items.add(new File([JSON.stringify(headingFixture)],headingFixture.ID + ".sy"));
+            el("files").files = outlineFiles.files;
+            el("files").dispatchEvent(new Event("change"));
+            await wait("numbered headings", () => !el("editor").inert &&
+                el("title").value === headingFixture.Properties.title && el("headings").options.length === 5);
+            for (const [i,num] of ["1","1.1","1.2","2"].entries()) {
+                const node = el("reader").querySelector('[data-block="' + headingFixture.Children[i].ID + '"]');
+                const label = el("headings").options[i+1].text;
+                if (node?.dataset.headingNumber !== num || node.textContent !== "小节" + i ||
+                    label !== num + " 小节" + i || ["", "none","normal"].includes(getComputedStyle(node,"::before").content)) {
+                    throw Error("outline numbering " + i + " " + label + " / " + node?.outerHTML);
+                }
+            }
+            el("headings").value = "2";
+            el("headings").dispatchEvent(new Event("change"));
+            if (el("headings").value !== "") throw Error("outline jump failed");
         }
         await finish("");
     } catch (e) {

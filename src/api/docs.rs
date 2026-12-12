@@ -1,5 +1,5 @@
 //! Read-only SiYuan document metadata, title and backlink projections.
-use super::{Document, INVALID_ID, NOT_FOUND, load, properties, valid};
+use super::{Document, INVALID_ID, NOT_FOUND, load, properties, required, valid};
 use crate::{Error, Result, rich_title, siyuan};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rusqlite::{Connection, OptionalExtension};
@@ -352,24 +352,6 @@ fn info(db: &Connection, id: &str, doc: &Document, refs: bool, av: bool) -> Resu
         json!({"id":id,"rootID":root_id,"name":doc.title,"refCount":ids.as_ref().map_or(0,BTreeSet::len),
         "subFileCount":count,"refIDs":ids,"ial":ial,"icon":icon(attr(&ial,"icon")),"attrViews":attr_views}),
     )
-}
-
-fn required<'a>(body: &'a Value, key: &str) -> Result<&'a Value> {
-    match body.get(key) {
-        Some(v) if !v.is_null() => Ok(v),
-        other => Err(Error::Api {
-            code: -1,
-            msg: format!(
-                "Field [{key}] {}",
-                if other.is_some() {
-                    "must not be null"
-                } else {
-                    "is required"
-                }
-            ),
-            data: Value::Null,
-        }),
-    }
 }
 
 pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> {

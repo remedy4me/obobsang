@@ -3,15 +3,23 @@
 use crate::{Error, Result, Store, markdown};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 
+mod address;
+mod bookmarks;
 mod children;
 mod counts;
+mod daily;
 mod docs;
 mod labels;
+mod notebook;
 mod order;
+mod outline;
 mod paths;
 pub mod refs;
 mod tags;
+mod tree;
+pub use outline::heading_numbers;
 pub(crate) use tags::natural_labels;
 
 const BOOKS: &str = "/api/notebook/lsNotebooks";
@@ -60,12 +68,109 @@ pub(crate) fn valid(id: &str) -> bool {
             .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase())
 }
 
+fn required<'a>(body: &'a Value, key: &str) -> Result<&'a Value> {
+    match body.get(key) {
+        Some(v) if !v.is_null() => Ok(v),
+        other => Err(Error::Api {
+            code: -1,
+            msg: format!(
+                "Field [{key}] {}",
+                if other.is_some() {
+                    "must not be null"
+                } else {
+                    "is required"
+                }
+            ),
+            data: Value::Null,
+        }),
+    }
+}
+
+fn bad_type(field: &str, v: &Value, expected: &str) -> Error {
+    let actual = match v {
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+        Value::Null => "null",
+    };
+    Error::Api {
+        code: -1,
+        msg: format!(
+            "Field [{field}] has an invalid type: json: cannot unmarshal {actual} into Go value of type {expected}"
+        ),
+        data: Value::Null,
+    }
+}
+
+fn required_string<'a>(body: &'a Value, key: &str) -> Result<&'a str> {
+    let value = required(body, key)?;
+    value.as_str().ok_or_else(|| bad_type(key, value, "string"))
+}
+
+// Match Lute's numeric quote entities for HTML-escaped output fields.
+fn escape(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for c in name.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&#34;"),
+            '\'' => out.push_str("&#39;"),
+            '\r' => out.push_str("&#13;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn snippet_style(node: &Value) -> Option<String> {
+    static SIZE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new("font-size:.*?;").unwrap());
+    let css = crate::attributes::decode(node["Properties"]["style"].as_str()?);
+    let lower = css.to_ascii_lowercase();
+    // HTML snippets must not initiate requests from untrusted documents.
+    if css.is_empty()
+        || ["url", "image(", "image-set", "expression", "@", "/*", "\\"]
+            .iter()
+            .any(|k| lower.contains(k))
+    {
+        return None;
+    }
+    Some(SIZE.replace_all(&css, "font-size: inherit;").into_owned())
+}
+
+fn safe_link(decoded: &str) -> bool {
+    if decoded.chars().any(char::is_control) {
+        return false;
+    }
+    decoded.split_once(':').is_none_or(|(scheme, _)| {
+        matches!(
+            scheme.trim().to_ascii_lowercase().as_str(),
+            "http" | "https" | "siyuan" | "mailto"
+        )
+    })
+}
+
 fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     if !body.is_object() {
         return Err(Error::Invalid("请求必须为 JSON 对象"));
     }
     match path {
         BOOKS => return notebooks(db, body),
+        "/api/notebook/getNotebookConf" | "/api/notebook/getNotebookInfo" => {
+            return notebook::query(db, path, body);
+        }
+        "/api/filetree/resolveDocPath" => return address::resolve(db, body),
+        "/api/filetree/getDailyNoteInfo" => return daily::info(db, body),
+        "/api/filetree/listDocTree" => return tree::list(db, body),
+        "/api/bookmark/getBookmark" => return bookmarks::get(db, body),
+        "/api/attr/getBookmarkLabels" => return bookmarks::labels(db, body),
+        "/api/outline/getDocOutline" | "/api/outline/getDocHeadingNumbers" => {
+            return outline::query(db, path, body);
+        }
         "/api/tag/getTag" => return tags::get(db, body),
         "/api/block/getRefIDs" => return refs::ids(db, body),
         "/api/block/getRefText" => return refs::text(db, body),

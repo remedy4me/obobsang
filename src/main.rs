@@ -257,6 +257,10 @@ enum Action {
         revision: i64,
         edits: Vec<obobsang::av::CellEdit>,
     },
+    ReaderDocument {
+        id: i64,
+        revision: i64,
+    },
     Document {
         id: i64,
         revision: i64,
@@ -594,6 +598,16 @@ fn run(
             Value::Null
         }
         Action::Document { id, revision } => store.display_document(id, revision)?,
+        Action::ReaderDocument { id, revision } => {
+            // Derive numbering from this exact revision, including in trash.
+            // An invalid heading level must not prevent reading the body.
+            let doc = store.display_document(id, revision)?;
+            let numbers = obobsang::api::heading_numbers(&doc).unwrap_or_else(|_| json!({}));
+            let mut view = json!({});
+            view["doc"] = doc;
+            view["numbers"] = numbers;
+            view
+        }
         Action::Edit {
             id,
             revision,

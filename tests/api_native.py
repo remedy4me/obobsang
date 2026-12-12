@@ -11,6 +11,9 @@ seeded notebook is compared between engines for notebook/lsNotebooks.
 The loopback kernel has administrator privileges. For the reader-only
 includeEmbed=true contract, see tests/api_counts.rs and the upstream Go test
 TestContractBlockPublishResponses/ContractTreeStatReaderBodyOnly.
+For getNotebookConf, apply the native reader's redaction to the Go result.
+For getNotebookInfo, use the SQLite import timestamps as temporary document
+mtimes so the two backends compare the same file metadata.
 """
 
 import argparse
@@ -24,6 +27,7 @@ import secrets
 import select
 import shutil
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -45,8 +49,12 @@ H1B = "20261027110108-head004"
 P5 = "20261027110109-para005"
 CHILD = "20261027110200-doc0002"
 CP = "20261027110201-para006"
+GRAND = "20261027110300-doc0003"
+GP = "20261027110301-para007"
 MISSING = "20261027110300-missing"
 PATH, CHILD_PATH = f"/{DOC}.sy", f"/{DOC}/{CHILD}.sy"
+GRAND_PATH = f"/{DOC}/{CHILD}/{GRAND}.sy"
+GRAND_TITLE = "周报 / 计划"
 HPATH, CHILD_HPATH = "/父文档", "/父文档/子文档"
 BOOK_NAME = "接口测试"
 ANCHOR = "A &amp; B"
@@ -62,8 +70,36 @@ def by_id(endpoint, *ids):
     return [(endpoint, {"id": i}) for i in ids]
 
 
+def resolve_path(*segments, parent=None):
+    start = {"kind": "root"} if parent is None else {"kind": "document", "id": parent}
+    return "filetree/resolveDocPath", {"notebook": BOX, "start": start, "segments": list(segments)}
+
+
 CASES = [
     ("notebook/lsNotebooks", {}),
+    ("notebook/getNotebookInfo", {"notebook": BOX}),
+    ("notebook/getNotebookConf", {"notebook": BOX}),
+    ("outline/getDocOutline", {}),
+    *by_id("outline/getDocOutline", DOC, CHILD, H2, P3),
+    ("outline/getDocOutline", {"id": DOC, "notebook": BOX, "preview": True}),
+    ("outline/getDocOutline", {"id": CHILD, "preview": True}),
+    ("outline/getDocHeadingNumbers", {}),
+    *by_id("outline/getDocHeadingNumbers", DOC, CHILD, P3),
+    ("outline/getDocHeadingNumbers", {"id": H2, "notebook": BOX}),
+    ("bookmark/getBookmark", {}),
+    ("attr/getBookmarkLabels", {}),
+    ("filetree/getDailyNoteInfo", {"notebook": BOX, "date": "2024-02-29"}),
+    ("filetree/getDailyNoteInfo", {"notebook": BOX, "date": "2024-03-01"}),
+    resolve_path(),
+    resolve_path("父文档", "子文档"),
+    resolve_path("父文档", "子文档", GRAND_TITLE),
+    resolve_path("父文档", "缺失"),
+    resolve_path("父文档/子文档"),
+    resolve_path("子文档", parent=DOC),
+    resolve_path(parent=CHILD),
+    ("filetree/listDocTree", {"notebook": BOX, "path": PATH}),
+    ("filetree/listDocTree", {"notebook": BOX, "path": PATH.removesuffix(".sy")}),
+    ("filetree/listDocTree", {"notebook": BOX, "path": CHILD_PATH}),
     ("tag/getTag", {"sort": 4, "ignoreMaxListHint": True}),
     ("filetree/getHPathByPath", {"notebook": BOX, "path": PATH}),
     ("filetree/getHPathByPath", {"notebook": BOX, "path": CHILD_PATH}),
@@ -127,15 +163,29 @@ def seed(data):
             node["HeadingLevel"] = level
         if i == H2:
             node["Properties"]["fold"] = "1"
+        if i in (P2, P5, H3):
+            node["Properties"]["bookmark"] = "A &amp; B" if i == H3 else "跟进"
         return node
 
     def document(i, title, children):
-        return {"ID": i, "Type": "NodeDocument", "Spec": "2", "Children": children,
-                "Properties": {"id": i, "type": "doc", "title": title, "updated": i[:14],
-                               "icon": "1f4d8" if i == DOC else "1f4d7"}}
+        properties = {"id": i, "type": "doc", "title": title, "updated": i[:14],
+                      "icon": "1f4d8" if i == DOC else "1f4d7"}
+        if i == DOC:
+            properties["custom-sy-heading-number"] = "true"
+        if i == CHILD:
+            properties["custom-dailynote-20240229"] = "20240229"
+        # A literal slash in a plain title requires Spec 6. Starting the
+        # kernel with a Spec 2 slash title triggers an on-disk migration.
+        spec = "6" if "/" in title else "2"
+        return {"ID": i, "Type": "NodeDocument", "Spec": spec, "Children": children,
+                "Properties": properties}
 
     box = data / BOX
-    write(box / ".siyuan/conf.json", {"name": BOOK_NAME, "closed": False, "encrypted": False})
+    write(box / ".siyuan/conf.json", {
+        "name": BOOK_NAME, "closed": False, "encrypted": False, "icon": "1f4da",
+        "dailyNoteSavePath": '/日记/{{now | date "2006/01"}}/{{now | date "2006-01-02"}}',
+        "docCreateTemplatePath": "/templates/笔记.md",
+    })
     write(box / PATH[1:], document(DOC, "父文档", [
         block(P1, "起始 First paragraph"),
         block(H1, "第一节", 1),
@@ -152,6 +202,30 @@ def seed(data):
                               "TextMarkBlockRefID": P2, "TextMarkBlockRefSubtype": "s",
                               "TextMarkTextContent": ANCHOR})
     write(box / CHILD_PATH[1:], document(CHILD, "子文档", [child]))
+    write(box / GRAND_PATH[1:], document(GRAND, GRAND_TITLE, [block(GP, "第三层文档")]))
+
+
+def align_file_times(data, db):
+    # getNotebookInfo uses file mtimes in Go and notes.updated in Rust.
+    # Change only the temporary .sy metadata, never the database or payloads.
+    with closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as connection:
+        stamps = dict(connection.execute("SELECT source_id,updated FROM notes WHERE trash=0"))
+    for i, path in [(DOC, PATH), (CHILD, CHILD_PATH), (GRAND, GRAND_PATH)]:
+        os.utime(data / BOX / path[1:], (stamps[i], stamps[i]))
+
+
+def reader_conf(payload):
+    # kernel/api/notebook.go and kernel/model/conf.go:HideBoxConfSecret.
+    data = payload["data"]
+    data.pop("documentCapabilities")
+    conf = data["conf"]
+    conf["boxCrypt"] = None
+    for key in ("docCreateTarget", "refCreateTarget", "dailyNoteTarget"):
+        conf.pop(key, None)
+    for key in ("refCreateSaveBox", "refCreateSavePath", "docCreateSaveBox",
+                "docCreateSavePath", "docCreateTemplatePath", "dailyNoteSavePath",
+                "dailyNoteTemplatePath"):
+        conf[key] = ""
 
 
 def post(base, endpoint, body):
@@ -267,7 +341,18 @@ def differences(expected, actual, key="SiYuan"):
 def compare(base, cli, db, request=None):
     failed = 0
     for endpoint, body in CASES:
-        native = post(base, endpoint, body)
+        # Human-readable notebook times include seconds. If the clock ticks
+        # between readers, resample in the same second without changing values.
+        for _ in range(3):
+            started = int(time.time())
+            native = post(base, endpoint, body)
+            if cli is None:
+                break
+            result = query(cli, db, endpoint, body)
+            if request is not None:
+                served = request(endpoint, body)
+            if endpoint != "notebook/getNotebookInfo" or int(time.time()) == started:
+                break
         if cli is None:
             print(json.dumps({"endpoint": endpoint, "body": body, "response": native},
                              ensure_ascii=False))
@@ -275,10 +360,10 @@ def compare(base, cli, db, request=None):
         if native.get("code") != 0:
             problems.append(f"native request failed {native!r}")
         if cli is not None:
-            result = query(cli, db, endpoint, body)
             if request is not None:
-                served = request(endpoint, body)
                 problems.extend(differences(served, result, "HTTP"))
+            if endpoint == "notebook/getNotebookConf" and native.get("code") == 0:
+                reader_conf(native)
             if endpoint == "notebook/lsNotebooks":
                 for source, payload in (("SiYuan", native), ("CLI", result)):
                     books = (payload.get("data") or {}).get("notebooks")
@@ -321,11 +406,16 @@ def main():
         folder = Path(tmp)
         data, db = folder / "workspace/data", folder / "test.sqlite"
         seed(data)
+        sources = {path: path.read_bytes() for path in (data / BOX).rglob("*.sy")}
         if not args.go_only:
             subprocess.run(["cargo", "run", "--locked", "--offline", "--no-default-features",
                             "--example", "api_fixture", "--", data, db], cwd=ROOT, check=True)
+            align_file_times(data, db)
         cli = None if args.go_only else args.cli.resolve()
         with kernel_api(folder, args.app, args.kernel.resolve()) as base:
+            for path, original in sources.items():
+                if path.read_bytes() != original:
+                    raise AssertionError(f"fixture changed during kernel startup: {path.name}")
             with rust_api(cli, db) if args.http else nullcontext() as request:
                 return int(compare(base, cli, db, request) != 0)
 
