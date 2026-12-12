@@ -9,6 +9,7 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Backup,
     Daily {
         book: i64,
         date: String,
@@ -120,6 +121,16 @@ fn run(
     app: &tauri::AppHandle,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(match action {
+        Action::Backup => {
+            let dir = profile(app)?.join("backups");
+            fs::create_dir_all(&dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let target = dir.join(format!("obobsang-{stamp}.sqlite"));
+            store.backup(&target)?;
+            json!(target)
+        }
         Action::Links { id } => json!(store.links(id)?),
         Action::Workspace { path } => json!(store.import_workspace(&path)?),
         Action::Snapshot { book, current } => {
@@ -344,6 +355,18 @@ fn finish(app: tauri::AppHandle, error: String) {
     }
 }
 
+fn profile(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
+    let default = app.path().app_local_data_dir()?;
+    #[cfg(feature = "smoke")]
+    let path = default.join("isolated-smoke");
+    #[cfg(not(feature = "smoke"))]
+    let path = std::env::var_os("OBOBSANG_PROFILE")
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or(default);
+    Ok(path)
+}
+
 fn main() {
     let builder = tauri::Builder::default();
     #[cfg(feature = "smoke")]
@@ -366,9 +389,7 @@ fn main() {
         builder.invoke_handler(tauri::generate_handler![open_note, dispatch, attach, asset]);
     builder
         .setup(|app| {
-            let dir = app.path().app_local_data_dir()?;
-            #[cfg(feature = "smoke")]
-            let dir = dir.join("isolated-smoke");
+            let dir = profile(app.handle())?;
             fs::create_dir_all(&dir)?;
             app.manage(Mutex::new(Store::open(dir.join("notes.sqlite"))?));
             Ok(())

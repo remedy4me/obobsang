@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod av;
+pub mod backup;
 pub mod blocks;
 mod export;
 pub mod organize;

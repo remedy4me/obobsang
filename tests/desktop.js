@@ -140,6 +140,8 @@
             await wait("tag", () => el("dialog").open && el("versions").innerText.includes("日记/闰年"));
             el("versions").firstElementChild.click();
             await wait("jump", () => !el("dialog").open && el("reader").querySelector("mark"));
+            el("backup").click();
+            await wait("backup", () => el("message").innerText.includes(".sqlite"));
             if (window.testGuide) {
                 el("workspace").click();
                 el("name").value = window.testGuide;

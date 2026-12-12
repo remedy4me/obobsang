@@ -10,7 +10,7 @@
 - 「导入 .sy」读取选中的未加密 Spec 2、3、5 文件，每批最多 500 份、32 MiB，单篇转换后正文最多 8 MiB。遇到重复文档 ID 或解析错误会回滚整批。原始 UTF-8 文档保存在数据库中，同时创建可编辑文本副本。
 - 「块编辑」修改嵌套文本、插入段落、调整顶层块顺序和标题级别、追加引用。切换块或操作结构时保存，未识别的字段保留。「引用」按当前结构中的 TextMarkBlockRefID 和块 ID 建立双向导航。改为纯文本后，修改正文会移除当前版本的块结构；此前的结构可从历史恢复。
 - 「导出当前 .sy」保存编辑后的结构化文档。「导出 MD」输出标题和当前正文。「导出原文」仅输出导入时的 .sy。这些操作都在系统下载目录的 obobsang 子目录新建文件。
-- 数据库位于 Tauri 的应用本地数据目录。Linux 默认路径为 ~/.local/share/io.github.remedy4me.obobsang/notes.sqlite。数据库未加密，请勿导入敏感资料。备份前退出所有窗口并复制整个目录。
+- 数据库位于 Tauri 的应用本地数据目录。Linux 默认路径为 ~/.local/share/io.github.remedy4me.obobsang/notes.sqlite。数据库未加密，请勿导入敏感资料。可在侧栏创建完整的本地数据库备份。
 
 ## 构建与验证
 
@@ -76,3 +76,20 @@ python3 tests/interop.py ../siyuanVIP/app /path/to/SiYuan-Kernel --port 6917
 在侧栏选日期后点「日记」，在当前笔记本中打开或新建当天的日记。选择「全部笔记」时使用第一个笔记本。默认目录为 daily note/年/月/年-月-日，按原版日期属性识别已改名的日记。支持常用数字年月日路径格式，遇到不支持的模板会停止创建。
 
 「块编辑」可填写或清空文档书签与顶层块书签，也可给段落或标题追加标签。在侧栏点「书签」或「标签」可按当前笔记本浏览并跳转。转成纯文本再修改正文会重建子块，保留文档 ID、日期和文档书签。块书签、标签和原有子块 ID 可通过历史版本恢复。
+
+### 备份与独立恢复
+
+点击「备份」在当前应用数据目录的 backups 下新建一个未加密的 SQLite 文件。它包含所有笔记本、已提交的历史、回收站、资源及附件。请先保存其他窗口的草稿并把备份另存到安全位置。同一磁盘上的副本无法防范磁盘损坏。
+
+命令行工具只支持本应用数据库版本 6。请只打开自己信任的备份。下例从备份恢复到新目录，校验数据库结构、SQLite 完整性和外键。已有文件不会被覆盖。
+
+```sh
+cargo build --locked --no-default-features --bin obobsang-cli
+target/debug/obobsang-cli backup /path/to/notes.sqlite /path/to/backup.sqlite
+target/debug/obobsang-cli check /path/to/backup.sqlite
+mkdir restored
+target/debug/obobsang-cli restore /path/to/backup.sqlite restored/notes.sqlite
+OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
+```
+
+未设置 OBOBSANG_PROFILE 时仍使用默认目录。设置了 CARGO_TARGET_DIR 时请使用该目录下的 debug/obobsang-cli。

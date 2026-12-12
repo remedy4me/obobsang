@@ -579,3 +579,7 @@ for (const key of ["bookmarks", "tags"]) {
         }
     });
 }
+$("backup").onclick = () => transition(async () => {
+    const path = await api("backup");
+    notify("已备份全部已保存数据（未加密）到 " + path);
+});
