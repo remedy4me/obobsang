@@ -3,6 +3,7 @@ import {installPreview} from "./preview.js";
 import {assetReport} from "./asset-report.js";
 import {openPlugins} from "./plugins.js";
 import {openAppearance} from "./appearance.js";
+import {openLaunchFile} from "./launch.js";
 import {openLocalSync} from "./local_sync.js";
 import {openCards} from "./cards.js";
 import {openSearch} from "./search.js";
@@ -17,7 +18,7 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
@@ -524,6 +525,11 @@ queue(async () => {
     if (win.label === "main") {
         try {
             const target = await api("launch_target");
+            if (target?.file) {
+                await refresh(true);
+                reviewLaunchFile(target.file);
+                return;
+            }
             if (target) {
                 await show(target.id);
                 await refresh();
@@ -538,6 +544,27 @@ queue(async () => {
     }
     await refresh(!opened);
 });
+
+function reviewLaunchFile(file) {
+    // The native import consumes the request. A subsequent navigation error
+    // must never offer to re-import a document that was already committed.
+    function reveal(id, book) {
+        return transition(async () => {
+            resetView();
+            $("book").value = book || "";
+            await show(id);
+            await refresh();
+        });
+    }
+    openLaunchFile({
+        file, books, selected:target(),
+        onImport:async book => {
+            const id = await api("import_launch", {book,token:file.token});
+            await reveal(id, book);
+        },
+        onExisting:id => reveal(id, null)
+    });
+}
 
 function tree(rows, select) {
     const children = new Map();

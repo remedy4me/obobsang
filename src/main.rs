@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-use obobsang::{Draft, Store};
+use obobsang::{Draft, Store, launch::Launch};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, io::Write, sync::Mutex};
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+type Startup = Mutex<Result<Launch, String>>;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -29,6 +31,10 @@ enum Action {
         language: String,
     },
     LaunchTarget,
+    ImportLaunch {
+        book: i64,
+        token: String,
+    },
     OpenLink {
         link: String,
     },
@@ -394,12 +400,19 @@ fn run(
             json!(store.apply_local_sync(book, &path, &token)?)
         }
         Action::OpenLink { link } => json!(store.launch_target(&link)?),
-        Action::LaunchTarget => {
-            let link = std::env::args_os()
-                .skip(1)
-                .filter_map(|arg| arg.into_string().ok())
-                .find(|arg| arg.starts_with("siyuan://"));
-            json!(link.map(|url| store.launch_target(&url)).transpose()?)
+        Action::LaunchTarget | Action::ImportLaunch { .. } => {
+            let state: State<'_, Startup> = app.state();
+            let mut pending = state.lock().map_err(|_| "无法读取启动请求")?;
+            let request = pending.as_mut().map_err(|e| e.clone())?;
+            if let Action::ImportLaunch { book, token } = action {
+                json!(request.import(&mut store, book, &token)?)
+            } else if let Some(link) = request.link() {
+                json!(store.launch_target(link)?)
+            } else if let Some(file) = request.preview(&store)? {
+                json!({"file":file})
+            } else {
+                Value::Null
+            }
         }
         Action::GlobalGraph { book, workspace } => json!(store.global_graph(book, workspace)?),
         Action::AssetUsage { book } => json!(store.asset_usage(book)?),
@@ -775,12 +788,22 @@ fn main() {
             1
         });
     }
-    let builder = tauri::Builder::default();
+    let startup = Launch::from_args(std::env::args_os().skip(1)).map_err(|e| e.to_string());
+    let builder = tauri::Builder::default().manage(Startup::new(startup));
     #[cfg(feature = "smoke")]
     let builder = builder
         .manage(sync_smoke::fixture().expect("temporary sync workspace"))
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Ok(scenario) = std::env::var("OBOBSANG_TEST_LAUNCH") {
+                    window
+                        .eval(format!("window.launchScenario={};", json!(scenario)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/launch_desktop.js"))
+                        .unwrap();
+                    return;
+                }
                 window
                     .eval(format!(
                         "window.testPlugin={};",

@@ -314,6 +314,24 @@ struct Title {
     _title: Option<String>,
 }
 
+/// Locally created notes can already own a persistent native root ID
+/// without an imported source. Match roots, not incidental nested block IDs.
+pub(crate) fn existing_document(db: &Connection, source_id: &str) -> Result<Option<i64>> {
+    let mut query = db.prepare_cached(
+        "SELECT id FROM notes WHERE source_id=?1
+         UNION
+         SELECT b.note FROM source_blocks b JOIN notes n ON n.id=b.note
+          WHERE b.block=?1 AND json_extract(ltrim(n.structure,char(65279)),'$.ID')=?1
+         LIMIT 2",
+    )?;
+    let mut rows = query.query([source_id])?;
+    let id = rows.next()?.map(|row| row.get(0)).transpose()?;
+    if rows.next()?.is_some() {
+        return Err(Error::Invalid("本地存在多个同 ID 文档，请在笔记本内确认"));
+    }
+    Ok(id)
+}
+
 pub fn parse(raw: &str) -> Result<(String, Draft)> {
     check_size(raw.len())?;
     let raw = raw.trim_start_matches('\u{feff}');

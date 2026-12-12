@@ -10,6 +10,7 @@ mod chunker;
 mod export;
 mod format;
 pub mod graph;
+pub mod launch;
 pub mod local_sync;
 pub mod markdown;
 pub mod math;
@@ -302,14 +303,13 @@ impl Store {
         for raw in files {
             let (source_id, d) = siyuan::parse(&raw)?;
             check(&d)?;
-            let inserted = tx.execute(
-                "INSERT INTO notes(book,title,body,source_id,source)
-                 VALUES(?,?,?,?,?) ON CONFLICT(source_id) DO NOTHING",
-                params![book, d.title, d.body, source_id, raw],
-            )?;
-            if inserted == 0 {
+            if siyuan::existing_document(&tx, &source_id)?.is_some() {
                 return Err(Error::Invalid("发现重复的思源文档，整批导入已取消"));
             }
+            tx.execute(
+                "INSERT INTO notes(book,title,body,source_id,source) VALUES(?,?,?,?,?)",
+                params![book, d.title, d.body, source_id, raw],
+            )?;
             ids.push(tx.last_insert_rowid());
         }
         tx.commit()?;

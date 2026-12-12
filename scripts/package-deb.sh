@@ -78,7 +78,8 @@ GenericName=Note Editor
 GenericName[zh_CN]=笔记编辑器
 Comment=Edit local notes and browse imported workspaces
 Comment[zh_CN]=编辑本地笔记，浏览已导入的工作空间
-Exec=obobsang
+Exec=obobsang --open %u
+MimeType=application/x-siyuan-document;text/markdown;x-scheme-handler/siyuan;
 Icon=obobsang
 Terminal=false
 Categories=Office;
@@ -86,6 +87,19 @@ DESKTOP
 if command -v desktop-file-validate >/dev/null; then
     desktop-file-validate "$desktop"
 fi
+# Debian's MIME and desktop database triggers register candidates. Do not
+# install a defaults list or run xdg-mime default on behalf of a user.
+install -d -m 0755 "$pkg/usr/share/mime/packages"
+cat >"$pkg/usr/share/mime/packages/obobsang.xml" <<'MIME'
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-siyuan-document">
+    <comment>SiYuan document</comment>
+    <comment xml:lang="zh_CN">思源笔记文档</comment>
+    <glob pattern="*.sy"/>
+  </mime-type>
+</mime-info>
+MIME
 {
     printf 'obobsang contributors\nLicense: AGPL-3.0-or-later\n\n'
     sed '/^use /,$d; s|^// *||' "$root/src/cards/fsrs.rs"
@@ -99,7 +113,7 @@ Architecture: $arch
 Section: editors
 Priority: optional
 Maintainer: Local Builder <root@localhost>
-Depends: $depends
+Depends: $depends, desktop-file-utils, shared-mime-info
 Suggests: tesseract-ocr (>= 5), tesseract-ocr-chi-sim, tesseract-ocr-eng
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Description: Local desktop note editor and command line tools
