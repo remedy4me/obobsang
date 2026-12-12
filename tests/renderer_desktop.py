@@ -35,7 +35,18 @@ def wait_for(test, label, timeout=18):
 
 
 def windows():
-    return subprocess.check_output(["xwininfo", "-root", "-tree"], text=True)
+    # A GTK dialog can vanish between xwininfo's tree and geometry requests.
+    # Retry only that transient X11 race, never a broken display or command.
+    for attempt in range(5):
+        result = subprocess.run(["xwininfo", "-root", "-tree"], text=True,
+                                capture_output=True, timeout=3)
+        if result.returncode == 0:
+            return result.stdout
+        transient = "Bad Window" in result.stderr or "Bad Drawable" in result.stderr
+        if not transient or attempt == 4:
+            result.check_returncode()
+        time.sleep(.04)
+    raise AssertionError("unreachable")
 
 
 class Display:
