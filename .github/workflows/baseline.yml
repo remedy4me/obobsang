@@ -72,7 +72,7 @@ jobs:
             build-essential pkg-config curl wget file git tar libssl-dev \
             libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
             libgl1-mesa-dri fonts-noto-cjk python3 dbus-daemon dbus-x11 \
-            xvfb xauth x11-utils libx11-6 libxtst6
+            xvfb xauth x11-utils libx11-6 libxtst6 libseccomp2 iproute2 util-linux
       - name: Install Rust and the pinned upstream package manager
         run: |
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
@@ -91,6 +91,7 @@ jobs:
           node renderer/workspace.test.cjs "$app"
           node renderer/no-ai.test.cjs "$app" renderer
       - name: Build and test the original UI host
+        id: desktop_host
         run: |
           cargo build --locked --features original-ui --bin obobsang-siyuan
           cargo test --locked --features original-ui --bin obobsang-siyuan
@@ -129,3 +130,48 @@ jobs:
               sh "$script" "$PWD/target/debug/obobsang-siyuan" || failed=1
           done
           exit "$failed"
+      - name: Set up Go for the original SiYuan kernel
+        id: reference_go
+        if: ${{ !cancelled() && steps.desktop_host.outcome == 'success' }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: Build the unmodified reference kernel from the renderer pin
+        id: reference_build
+        if: ${{ !cancelled() && steps.reference_go.outcome == 'success' }}
+        timeout-minutes: 20
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+          CGO_ENABLED: '1'
+        run: |
+          set -o pipefail
+          revision="$(node -p 'require("./renderer/prepare.cjs").revision')"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          ref="$RUNNER_TEMP/siyuan-reference"
+          mkdir "$ref"
+          # Do not reuse the adapted frontend or a moving upstream branch.
+          git -C renderer/.work/source.git --no-replace-objects archive --format=tar \
+            "$revision" -- kernel app/appearance app/stage app/guide | tar -xf - -C "$ref"
+          cd "$ref/kernel"
+          test "$(go env GOVERSION)" = go1.26.11
+          go build -mod=readonly -tags 'fts5 sqlcipher' -o SiYuan-Kernel .
+      - name: Export from WebKitGTK and read back with the original kernel offline
+        if: ${{ !cancelled() && steps.reference_build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          ref="$RUNNER_TEMP/siyuan-reference"
+          mkdir -m 700 "$ref/home" "$ref/run"
+          # Only set up loopback as root. Drop privileges and clear the runner
+          # environment before starting the private bus, display or test code.
+          sudo -n /usr/bin/unshare --net -- /bin/sh -ec '
+            ip link set lo up
+            exec /usr/bin/setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" \
+              --clear-groups --no-new-privs "$@"
+          ' sh /usr/bin/env -i PATH=/usr/bin:/bin HOME="$ref/home" XDG_RUNTIME_DIR="$ref/run" \
+            LC_ALL=C.UTF-8 GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
+            sh -ec 'exec python3 -B tests/renderer_workspace_export_desktop.py \
+              --binary "$1" --private-display "$DISPLAY" --kernel "$2/kernel/SiYuan-Kernel" --app "$2/app"' \
+            sh "$PWD/target/debug/obobsang-siyuan" "$ref"

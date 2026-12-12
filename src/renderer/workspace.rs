@@ -2,6 +2,9 @@
 #[cfg(target_os = "linux")]
 #[path = "workspace_backup.rs"]
 mod backup;
+#[cfg(target_os = "linux")]
+#[path = "workspace_export.rs"]
+mod export;
 #[path = "workspace_store.rs"]
 mod store;
 use serde_json::Value;
@@ -74,22 +77,34 @@ pub(super) async fn renderer_workspace(
                     "导入副本",
                 )
             }),
-            Request::Backup {} => {
+            action @ (Request::Backup {} | Request::Export {}) => {
                 #[cfg(target_os = "linux")]
                 {
+                    let exporting = matches!(action, Request::Export {});
                     profiles.while_idle(|| {
-                        let Some(parent) = choose(&window, "选择笔记库备份的保存目录", "保存备份")?
-                        else {
+                        let (title, accept) = if exporting {
+                            ("选择思源数据导出的保存目录", "导出数据")
+                        } else {
+                            ("选择笔记库备份的保存目录", "保存备份")
+                        };
+                        let Some(parent) = choose(&window, title, accept)? else {
                             return Ok(Value::Null);
                         };
                         let state = window.state::<std::sync::Mutex<super::Kernel>>();
                         let kernel = state.lock().map_err(|_| "工作空间不可用")?;
-                        let name = backup::save(&kernel.notes, profiles.dir(), &parent)?;
+                        let name = if exporting {
+                            export::save(&kernel.notes, profiles.dir(), &parent)?
+                        } else {
+                            backup::save(&kernel.notes, profiles.dir(), &parent)?
+                        };
                         Ok(serde_json::json!({"name": name}))
                     })
                 }
                 #[cfg(not(target_os = "linux"))]
-                Err("本平台尚未提供笔记库备份选择器".into())
+                {
+                    let _ = action;
+                    Err("本平台尚未提供备份和导出选择器".into())
+                }
             }
             Request::Switch { id } => {
                 profiles.select(&id)?;

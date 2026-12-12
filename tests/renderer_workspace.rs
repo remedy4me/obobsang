@@ -188,6 +188,7 @@ fn forged_path_requests_fail_deserialization() {
         json!({"action":"create","name":"笔记","dir":"../../target"}),
         json!({"action":"switch","id":"default","source":"/etc"}),
         json!({"action":"backup","path":"../../target"}),
+        json!({"action":"export","path":"../../target"}),
         json!({"action":"remove"}),
         json!({"action":"import"}),
     ] {
@@ -199,9 +200,10 @@ fn forged_path_requests_fail_deserialization() {
         json!({"action":"import","name":"笔记"}),
         json!({"action":"switch","id":"default"}),
         json!({"action":"backup"}),
+        json!({"action":"export"}),
     ] {
         match from_value::<Request>(request).unwrap() {
-            Request::List {} | Request::Backup {} => {}
+            Request::List {} | Request::Backup {} | Request::Export {} => {}
             Request::Create { name } | Request::Import { name } => assert_eq!(name, "笔记"),
             Request::Switch { id } => assert_eq!(id, "default"),
         }

@@ -4,6 +4,8 @@
 
 - R05：原版编辑器从保存的滚动位置恢复首屏时，使用当前 Protyle 的独立会话绑定文档修订号。普通滚动查询不因此获得新会话。`node renderer/editor-session.test.cjs` 和 `cargo test --locked --no-default-features --features server --test renderer_split` 已通过；Linux 原版桌面版构建和 10 项宿主测试已通过。
 - [Linux CI 48980895011](https://github.com/remedy4me/obobsang/actions/runs/48980895011) 的无界面与桌面作业均通过。同窗双 Protyle 验证了已提交内容不被过时输入覆盖，切页并重启后可从恢复界面复制未保存的输入。未覆盖两个操作系统窗口、输入法、磁盘满及 Windows/macOS。
+- [Linux CI 48984051148](https://github.com/remedy4me/obobsang/actions/runs/48984051148) 实测取消、导入合成副本、两次切换重启和隔离写入。列表并发变更会阻止切换；已选数据库缺失时回退且不重建缺失文件。原导入文件未改动。
+- [Linux CI 48985488301](https://github.com/remedy4me/obobsang/actions/runs/48985488301) 实测菜单发起 SQLite 备份：取消无输出、备份保留最新编辑和完整数据库，之后的编辑不改变备份文件。
 
 ## 先做什么
 
@@ -18,7 +20,7 @@ git branch --list main 'native-*'
 ```
 
 2. 依照[构建与回归](renderer.md)准备上游源码，在隔离显示器运行 `obobsang-siyuan`。保留[恢复脚本](renderer-recovery.md)四组 Linux 真窗基线。版本号取自 Cargo.toml 和两份 Tauri 配置；思源前端基准为 3.9.0-beta.11。
-3. 接着核对 R06 的图形导入、切换自动重启与失败回滚。R05 的同窗双编辑器与重启验收已通过，其他缺口见下文。
+3. 继续核对 R06 的 SQLite 备份、思源 `data` 导出及原版内核回读。已通过的图形导入、切换与回滚仍应保留在重跑范围内。
 4. 之后核对 R12 的筛选后追加行、撤销和重做。先检查下文独立副本是否存在，避免重复开发。每一步完成后把结论写回[功能清单](roadmap.md)和本页。
 
 ## 目前能复现的结果

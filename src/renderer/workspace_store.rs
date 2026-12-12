@@ -20,6 +20,7 @@ pub enum Request {
     Import { name: String },
     Switch { id: String },
     Backup {},
+    Export {},
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -284,7 +285,7 @@ impl Workspaces {
         let state = self.state.try_lock().map_err(|_| BUSY)?;
         Ok(
             json!({"current":self.current,"entries":state.index.entries,"restart":!self.cli,"recovery":self.recovery,
-                "backup":cfg!(target_os = "linux")}),
+                "backup":cfg!(target_os = "linux"),"export":cfg!(target_os = "linux")}),
         )
     }
 

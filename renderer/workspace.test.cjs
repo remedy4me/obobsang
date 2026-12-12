@@ -36,6 +36,7 @@ global.window = {
         if (request.action==="import" && cancel) return null;
         if (request.action==="switch") return null;
         if (request.action==="backup") return {name:"notes-backup-test.sqlite"};
+        if (request.action==="export") return {name:"obobsang-export-test"};
         return {id:"new", name:request.name, books:1, notes:4};
     }}}
 };
@@ -79,5 +80,12 @@ const ui = {
     assert(flushed);
     assert.deepEqual(requests.at(-1),{action:"backup"});
     assert.match(messages.at(-1),/notes-backup-test\.sqlite/);
+    flushed=false;
+    workspaceItems({...data,export:true},ui).find(item=>item.id==="exportLocal").click();
+    assert.match(confirm.text,/明文思源 data/);
+    await confirm.confirm();
+    assert(flushed);
+    assert.deepEqual(requests.at(-1),{action:"export"});
+    assert.match(messages.at(-1),/obobsang-export-test/);
     console.log("Workspace menu, guarded import, cancellation, creation and switch passed");
 })().catch(error=>{console.error(error);process.exitCode=1;});

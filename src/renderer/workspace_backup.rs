@@ -17,7 +17,7 @@ const FAILED: &str = "备份失败，请检查笔记库完整性、目录权限�
 
 // Pin the selected directory, including while SQLite copies a large database.
 // Never follow a symlink on the way down or resolve a new parent at publish.
-fn pin(path: &Path) -> Option<File> {
+pub(super) fn pin(path: &Path) -> Option<File> {
     let flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let mut parts = path.components();
     if parts.next() != Some(Component::RootDir) {
@@ -33,11 +33,11 @@ fn pin(path: &Path) -> Option<File> {
     Some(dir.into())
 }
 
-fn pinned(dir: &File) -> PathBuf {
+pub(super) fn pinned(dir: &File) -> PathBuf {
     PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()))
 }
 
-fn source_id(dir: &Path) -> Option<(u64, u64)> {
+pub(super) fn source_id(dir: &Path) -> Option<(u64, u64)> {
     let db = dir.join("notes.sqlite").symlink_metadata().ok()?;
     // A live SQLite file consists of whole pages (minimum 512 bytes). Do not
     // open and close a second raw descriptor: that can release process locks.
@@ -101,6 +101,8 @@ pub(super) fn save_with_id(
     rfs::renameat_with(CWD, &file, &target, name.as_str(), RenameFlags::NOREPLACE)
         .map_err(|_| "无法发布备份，请检查目标目录或同名文件")?;
     drop(stage);
-    let _ = target.sync_all();
+    target
+        .sync_all()
+        .map_err(|_| format!("已生成备份 {name}，但无法确认目录已写入磁盘。请在目标目录核对。"))?;
     Ok(name)
 }

@@ -126,10 +126,10 @@ function installSaves(ui) {
                     timer=window.setTimeout(()=>reject(Error("timeout")),30000);
                 })]);
             } catch {
-                throw Error("未能确认保存，未创建备份。请先检查当前编辑。");
+                throw Error("未能确认保存，操作已取消。请先检查当前编辑。");
             } finally {window.clearTimeout(timer);}
             if(window.obobsangSaves.status().failures)
-                throw Error("部分编辑未保存，未创建备份。请先核对恢复记录。");
+                throw Error("部分编辑未保存，操作已取消。请先核对恢复记录。");
             return await operation();
         } finally {
             body.inert=inert;
