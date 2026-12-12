@@ -88,7 +88,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=5 => (),
+            1..=6 => (),
             _ => return Err(Error::Invalid("数据库版本过新，请升级应用")),
         }
         if version < 2 {
@@ -105,6 +105,15 @@ impl Store {
                 "ALTER TABLE resources ADD COLUMN edited BLOB;
                 ALTER TABLE resources ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
                 PRAGMA user_version=5;",
+            )?;
+        }
+        if version < 6 {
+            tx.execute_batch(
+                "CREATE TABLE attachments(
+                id INTEGER PRIMARY KEY, note INTEGER NOT NULL REFERENCES notes(id),
+                path TEXT NOT NULL UNIQUE, data BLOB NOT NULL);
+                CREATE INDEX attachments_by_note ON attachments(note);
+                PRAGMA user_version=6;",
             )?;
         }
         tx.commit()?;

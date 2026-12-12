@@ -189,3 +189,54 @@ fn assets_stay_in_scope_and_prefer_the_document_copy() {
     db.trash(tree[0].id, 1, true).unwrap();
     assert_eq!(db.resolve_block(tree[1].id, "parent").unwrap(), None);
 }
+
+#[test]
+fn attaching_rolls_back_on_conflict_and_survives_export() {
+    let dir = tempdir().unwrap();
+    let s = Store::open(":memory:").unwrap();
+    let id = s
+        .create(
+            1,
+            Draft {
+                title: "doc".into(),
+                body: "first".into(),
+            },
+        )
+        .unwrap();
+    assert!(s.attach(id, 1, "../path.png", b"unsafe").is_err());
+    assert!(s.attach(id, 1, "test.png", b"").is_err());
+    s.attach(id, 1, "图像.png", b"original").unwrap();
+    assert!(s.attach(id, 1, "wrong.mp3", b"stale").is_err());
+    let files = s.assets(id).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(s.asset_bytes(files[0].id).unwrap(), b"original");
+    assert_eq!(s.attachment(files[0].id).unwrap().1, b"original");
+    s.attach(id, 2, "文件.pdf", b"document").unwrap();
+    let out = dir.path().join("data");
+    s.export_current(1, &out).unwrap();
+    let mut new = Store::open(":memory:").unwrap();
+    let book = new.import_workspace(&out).unwrap().books[0];
+    let imported = new.tree(book).unwrap()[0].id;
+    let loaded = new.assets(imported).unwrap();
+    assert_eq!(loaded.len(), 2);
+    assert!(
+        loaded
+            .iter()
+            .any(|f| new.asset_bytes(f.id).unwrap() == b"document")
+    );
+    assert_eq!(
+        new.document(imported, 1).unwrap(),
+        s.document(id, 3).unwrap()
+    );
+    s.restore(id, 3, 1).unwrap();
+    let reverted = dir.path().join("restored");
+    s.export_current(1, &reverted).unwrap();
+    let mut other = Store::open(":memory:").unwrap();
+    let b = other.import_workspace(&reverted).unwrap().books[0];
+    assert!(
+        other
+            .assets(other.tree(b).unwrap()[0].id)
+            .unwrap()
+            .is_empty()
+    );
+}

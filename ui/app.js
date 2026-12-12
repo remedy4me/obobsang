@@ -103,7 +103,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
     const file = resources.find(r => ("/" + r.path).endsWith("/storage/av/" + avId + ".json"));
     if (file) await openTable(api,file);
     else notify("此工作空间中缺少对应数据库文件");
-}));
+}), id => queue(async () => notify("已保存到 " + await api("download", {id}))));
 
 async function show(id) {
     note = id ? await api("get", {id}) : null;
@@ -135,7 +135,7 @@ async function show(id) {
     $("body").readOnly = note.trash || note.structured;
     $("flatten").hidden = note.trash || !note.structured;
     $("original").hidden = !note.imported;
-    $("blocks").hidden = note.trash;
+    $("blocks").hidden = $("attach").hidden = note.trash;
     $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
     $("meta").textContent = books.find(b => b.id === note.book)?.name +
@@ -487,3 +487,22 @@ const openBlocks = blockEditor(api, async id => {
 });
 $("blocks").onclick = () => transition(() => openBlocks(identity()));
 $("sy").onclick = () => transition(async () => notify("已导出至 " + await api("export_sy", identity())));
+
+$("attach").onclick = () => $("attachment").click();
+$("attachment").onchange = () => {
+    const file = $("attachment").files[0];
+    $("attachment").value = "";
+    if (!file) return;
+    if (!file.size || file.size > 32 * 1024 * 1024) return notify("请选择非空且不超过 32 MiB 的文件");
+    const id = note.id;
+    transition(async () => {
+        if (note?.id !== id) throw Error("文档已切换，请重新选择附件");
+        const name = JSON.stringify(file.name).replace(/[^ -~]/g, ch =>
+            "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+        const headers = {"x-note":String(id), "x-revision":String(note.revision), "x-name":name};
+        await window.__TAURI__.core.invoke("attach", new Uint8Array(await file.arrayBuffer()), {headers});
+        await show(id);
+        await refresh();
+        $("reader").scrollTop = $("reader").scrollHeight;
+    });
+};

@@ -33,7 +33,7 @@ function mark(node, jump) {
     return el;
 }
 
-export function reader(container, outline, jump, view) {
+export function reader(container, outline, jump, view, download) {
     const urls = new Set();
     let observer;
     let generation = 0;
@@ -95,6 +95,15 @@ export function reader(container, outline, jump, view) {
         }
         function build(node) {
             const kind = node.Type;
+            if (kind === "NodeTextMark" && assets.has(node.TextMarkAHref)) {
+                const file = assets.get(node.TextMarkAHref);
+                const btn = document.createElement("button");
+                btn.className = "attachment";
+                btn.textContent = "↓ " + (node.TextMarkTextContent || file.path);
+                btn.title = "保存至下载目录";
+                btn.onclick = () => download(file.id);
+                return btn;
+            }
             if (kind === "NodeTextMark") return mark(node, jump);
             if (["NodeImage","NodeAudio","NodeVideo"].includes(kind)) return media(node);
             if (kind === "NodeAttributeView") {

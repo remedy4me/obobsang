@@ -35,14 +35,14 @@ pub enum Edit {
 fn invalid() -> Error {
     Error::Invalid("块路径无效或不支持此操作")
 }
-fn stamp(db: &Connection) -> Result<String> {
+pub(crate) fn stamp(db: &Connection) -> Result<String> {
     Ok(db.query_row(
         "SELECT strftime('%Y%m%d%H%M%S','now','localtime')",
         [],
         |r| r.get(0),
     )?)
 }
-fn new_id(db: &Connection, now: &str) -> Result<String> {
+pub(crate) fn new_id(db: &Connection, now: &str) -> Result<String> {
     let suffix: String = db.query_row("SELECT lower(substr(hex(randomblob(5)),1,7))", [], |r| {
         r.get(0)
     })?;
@@ -66,14 +66,14 @@ fn level(block: &mut Value, n: u8) -> Result<()> {
     }
     Ok(())
 }
-fn paragraph(db: &Connection, now: &str, text: &str) -> Result<Value> {
+pub(crate) fn paragraph(db: &Connection, now: &str, text: &str) -> Result<Value> {
     let id = new_id(db, now)?;
     Ok(
         json!({"ID":id,"Type":"NodeParagraph","Properties":{"id":id,"updated":now},
    "Children":[{"Type":"NodeText","Data":text}]}),
     )
 }
-fn touch(node: &mut Value, now: &str) -> Result<()> {
+pub(crate) fn touch(node: &mut Value, now: &str) -> Result<()> {
     if node.get("ID").is_some() {
         if !node["Properties"].is_null() && !node["Properties"].is_object() {
             return Err(invalid());

@@ -90,6 +90,15 @@ impl Store {
                 .map_err(|_| Error::Invalid("无法序列化文档"))?;
             write_file(output, &format!("{target}.sy"), &payload)?;
         }
+        let mut assets = self.0.prepare(
+            "SELECT a.path,a.data FROM attachments a JOIN notes n ON a.note=n.id
+             WHERE n.book=? AND n.trash=0 AND instr(n.structure,a.path)>0",
+        )?;
+        let mut rows = assets.query([book])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            write_file(output, &format!("{dir}/{path}"), &row.get::<_, Vec<u8>>(1)?)?;
+        }
         Ok(())
     }
     pub fn export_current(&self, book: i64, output: &Path) -> Result<()> {

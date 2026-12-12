@@ -9,6 +9,9 @@ use tauri::{Manager, State};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Download {
+        id: i64,
+    },
     Assets {
         id: i64,
     },
@@ -175,6 +178,16 @@ fn run(
         }
         Action::Assets { id } => json!(store.assets(id)?),
         Action::Resolve { id, target } => json!(store.resolve_block(id, &target)?),
+        Action::Download { id } => {
+            let (name, data) = store.attachment(id)?;
+            let dir = app.path().download_dir()?.join("obobsang");
+            fs::create_dir_all(&dir)?;
+            let path = dir.join(name);
+            let mut out = fs::File::create_new(&path)?;
+            out.write_all(&data)?;
+            out.sync_all()?;
+            json!(path)
+        }
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),
         Action::List {
@@ -227,6 +240,35 @@ fn run(
 }
 
 #[tauri::command]
+async fn attach(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<i64, String> {
+    let header = |key: &str| {
+        request
+            .headers()
+            .get(key)
+            .and_then(|v| v.to_str().ok())
+            .ok_or("附件信息不完整")
+    };
+    let id = header("x-note")?.parse().map_err(|_| "无效笔记 ID")?;
+    let revision = header("x-revision")?.parse().map_err(|_| "无效版本号")?;
+    let name: String = serde_json::from_str(header("x-name")?).map_err(|_| "无效文件名")?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("需要二进制附件".into());
+    };
+    if bytes.len() > 32 * 1024 * 1024 {
+        return Err("文件超过 32 MiB".into());
+    }
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state: State<'_, Mutex<Store>> = app.state();
+        let db = state.lock().map_err(|_| "数据库已锁定")?;
+        db.attach(id, revision, &name, &bytes)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn asset(app: tauri::AppHandle, id: i64) -> Result<tauri::ipc::Response, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state: State<'_, Mutex<Store>> = app.state();
@@ -275,9 +317,9 @@ fn main() {
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }
         })
-        .invoke_handler(tauri::generate_handler![dispatch, asset, finish]);
+        .invoke_handler(tauri::generate_handler![dispatch, attach, asset, finish]);
     #[cfg(not(feature = "smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![dispatch, asset]);
+    let builder = builder.invoke_handler(tauri::generate_handler![dispatch, attach, asset]);
     builder
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

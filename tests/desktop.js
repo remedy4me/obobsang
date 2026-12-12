@@ -68,6 +68,11 @@
             el("blockSave").click();
             await wait("block save", () => !el("blockEditor").open && el("body").value.startsWith("## 新增标题") && el("body").readOnly);
             await wait("render heading", () => el("reader").querySelector("h2")?.textContent === "新增标题");
+            const payload = new DataTransfer();
+            payload.items.add(new File(["local"], "测试文档.txt"));
+            el("attachment").files = payload.files;
+            el("attachment").dispatchEvent(new Event("change"));
+            await wait("binary attachment", () => el("reader").querySelector(".attachment")?.textContent.includes("测试文档.txt"));
             el("book").value = "1";
             el("book").dispatchEvent(new Event("change"));
             await wait("book", () => !el("tools").hidden);
