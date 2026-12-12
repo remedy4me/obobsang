@@ -1,6 +1,13 @@
 // Compiled into the QuickJS worker, never evaluated in the WebView. Storage
 // names are logical keys only. The parent owns the installation and version.
-(async function run(source, options, selected, snapshot, selection) {
+(async function run(source, options, selected, snapshot, selection, settings, settingsHost) {
+    const form = settingsHost(settings);
+    if (settings != null) {
+        if (selected != null || selection != null) throw Error("Conflicting actions");
+        // Only the dedicated settings worker can create inert form controls.
+        globalThis.document = Object.freeze({createElement:form.createElement});
+        globalThis.Option = form.Option;
+    }
     const commands = [];
     const messages = [];
     const output = JSON.stringify;
@@ -89,6 +96,7 @@
         onload() {}
         onLayoutReady() {}
         onunload() {}
+        openSetting() { this.setting?.open(this.displayName || this.name); }
         async loadData(name) {
             const path = keyFor(name);
             if (files[path] !== undefined) this.data[name] = parse(files[path]);
@@ -120,15 +128,17 @@
             if (disposed) return;
             const key = command.langKey;
             const editor=typeof command.editorCallback==="function";
-            const generic=typeof command.callback==="function";
+            const scoped=editor || command.fileTreeCallback || command.dockCallback || command.globalCallback;
+            const generic=typeof command.callback==="function" || typeof command.globalCallback==="function" ||
+                (!scoped && typeof command.execute==="function");
+            // Commands scoped exclusively to a file tree or dock cannot run here.
+            if (!generic && !editor && (command.fileTreeCallback || command.dockCallback)) return;
             if (typeof key !== "string" || !key || key.length > 128 ||
                 (!generic && !editor) || commands.length >= 100 ||
                 commands.some(item => item.key === key)) throw Error("Unsupported command");
             if (typeof command.hotkey !== "string") command.hotkey = "";
             command.customHotkey = command.hotkey;
-            const label = String(this.i18n[key] || key).slice(0, 256);
-            commands.push({key, label, generic,editor,callback:command.callback,
-                editorCallback:command.editorCallback,execute:command.execute});
+            commands.push({key, generic, editor, command});
             this.commands.push(command);
         }
     }
@@ -137,6 +147,7 @@
     let replacement = null;
     let editor, context;
     let allowed = false;
+    let checking = false;
     const insertContent = options => {
         if (!allowed) return {status:"no-editor"};
         const {data, dataType="markdown",editor:target,range} = options || {};
@@ -156,13 +167,13 @@
         if (replacement.length > 65536) throw Error("Editor output too large");
         return {status:"inserted"};
     };
-    const api = Object.freeze({Plugin,showMessage,getFrontend:() => "desktop",
+    const api = Object.freeze({Plugin,Setting:form.Setting,showMessage,getFrontend:() => "desktop",
         getActiveEditor:() => allowed ? editor : undefined,insertContent});
     if (selection !== null && selection !== undefined) {
         const text = () => allowed && replacement === null ? selection : "";
         const erase = () => { if (allowed && replacement===null) replacement=""; };
         const range = Object.freeze({
-            toString:text, get collapsed() {return !text();},
+            toString:text, get collapsed() {return checking ? selection.length===0 : !text();},
             deleteContents:erase,
         });
         const snapshot = Object.freeze({
@@ -200,23 +211,55 @@
     const plugin = new Type({...opts,app:Object.freeze({})});
     await plugin.onload?.();
     await plugin.onLayoutReady?.();
-    const list = commands.map(({key,label,editor,generic}) => ({key,label,editor,generic}));
+    const fields = await form.run(plugin);
+    const general=Object.freeze({source:"commandPanel",focus:"global",
+        protyle:undefined,range:undefined,fileTree:undefined,dock:undefined});
+    function matches(command,key,ctx) {
+        const predicate=command[key];
+        if (predicate==null) return true;
+        if (typeof predicate==="boolean") return predicate;
+        if (typeof predicate!=="function") throw Error("Invalid command predicate");
+        // A predicate on the authorized action may test collapsed state,
+        // but the content and mutation API stay sealed until dispatch.
+        checking=true;
+        let result;
+        try { result=predicate.call(command,ctx); }
+        finally { checking=false; }
+        if (typeof result!=="boolean") throw Error("Expected a synchronous command predicate");
+        return result;
+    }
+    const list = [];
+    let action;
+    if(settings==null) for (const item of commands) {
+        const {key,editor,generic,command}=item;
+        const chosen = key===selected;
+        // Editor-only predicates are deferred until an authorized invocation.
+        // The ordinary command panel gets no document or selection.
+        const check = context ? chosen : generic;
+        const visible = !check || matches(command,"when",context || general);
+        if (!visible && !editor) continue;
+        const enabled = visible && (!check || matches(command,"enabled",context || general));
+        const label = String(command.langText || plugin.i18n[key] || key).slice(0,256);
+        list.push({key,label,editor,generic:generic && visible,enabled});
+        if(chosen && enabled) action=item;
+    }
     if (selected != null) {
-        const action = commands.find(item => item.key === selected);
         if (!action) throw Error("Command unavailable");
+        const command = action.command;
         if (context) {
             if (!action.editor) throw Error("Not an editor command");
             allowed=true;
             try {
-                if (typeof action.execute==="function") await action.execute.call(plugin,context);
-                else await action.editorCallback.call(plugin,context.protyle,context);
+                if (typeof command.execute==="function") await command.execute.call(plugin,context);
+                else await command.editorCallback.call(plugin,context.protyle,context);
             } finally {allowed=false;}
         } else {
             if (!action.generic) throw Error("Editor grant required");
-            await action.callback.call(plugin);
+            const callback=command.execute || command.callback || command.globalCallback;
+            await callback.call(plugin,general);
         }
     }
     await plugin.onunload?.();
     disposed = true;
-    return output({__proto__:null,commands:list,messages,files,replacement});
+    return output({__proto__:null,commands:list,messages,files,replacement,settings:fields});
 })

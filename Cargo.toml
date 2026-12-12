@@ -56,7 +56,7 @@ required-features = ["desktop"]
 argon2 = {version="0.5.3",default-features=false,features=["zeroize"]}
 hkdf = "0.12"
 dirs = {version = "7", optional = true}
-rustix = {version = "1", features = ["fs","net","process"]}
+rustix = {version = "1", features = ["fs","net","process","time"]}
 
 [profile.dev.package.scrypt]
 opt-level = 3

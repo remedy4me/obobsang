@@ -14,7 +14,11 @@ module.exports=class extends Plugin {
   async onload(){
     check(!getActiveEditor());
     await this.saveData("ephemeral",true);
-    this.addCommand({langKey:"quote",editorCallback:async(p,c)=>{
+    this.addCommand({langKey:"quote",when:c=>c.focus==="editor",enabled:c=>{
+      check(!getActiveEditor() && !getSelection() && c.range.toString()==="");
+      check(insertContent({data:"denied"}).status==="no-editor");
+      return !c.range.collapsed;
+    },editorCallback:async(p,c)=>{
       check(c.focus==="editor" && c.source==="commandPanel" && c.protyle===p && p===getActiveEditor().protyle);
       check(!p.block && !p.element && !c.fileTree && !c.id && !c.range.startContainer);
       check(!document.body && !document.querySelector && !("fetch" in globalThis) && !("__TAURI__" in globalThis));

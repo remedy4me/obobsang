@@ -5,7 +5,7 @@
 #pluginsDialog button{flex-shrink:0}
 #pluginsDialog[aria-busy=true]{cursor:progress}
 #pluginsDialog .plugin-usage,#pluginsDialog .plugin-help,#pluginsDialog .plugin-meta,#pluginsDialog .plugin-empty,#pluginStatus,#pluginsDialog .plugin-card span{font-size:13px;color:var(--muted)}
-#pluginsDialog .plugin-warning{border-left:3px solid #bc783e;padding-left:10px;font-size:13px}
+#pluginsDialog .plugin-warning,#pluginSettings .plugin-warning{border-left:3px solid #bc783e;padding-left:10px;font-size:13px}
 #pluginsDialog form{margin:16px 0 8px}
 #pluginPath{flex:1;border:1px solid var(--line);padding:10px}
 #pluginInstall{background:var(--accent);color:white;padding:10px 16px}
@@ -13,8 +13,8 @@
 #pluginsDialog .plugin-card{padding:10px 16px 14px;background:var(--side);border-radius:10px;margin-top:10px}
 #pluginsDialog .plugin-card span{margin-right:auto}
 #pluginsDialog .plugin-empty{padding:18px;text-align:center}
-#pluginsDialog :is(.plugin-toggle,.plugin-load,.plugin-command){background:var(--paper)}
-#pluginsDialog :is(.plugin-toggle,.plugin-load,.plugin-command):enabled:hover,#pluginsDialog .plugin-toggle[aria-pressed=true]{background:var(--active)}
+#pluginsDialog :is(.plugin-toggle,.plugin-load,.plugin-settings,.plugin-command){background:var(--paper)}
+#pluginsDialog :is(.plugin-toggle,.plugin-load,.plugin-settings,.plugin-command):enabled:hover,#pluginsDialog .plugin-toggle[aria-pressed=true]{background:var(--active)}
 #pluginsDialog .plugin-confirmation{border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--paper)}
 #pluginsDialog .plugin-confirm{background:#a3382b;color:white}
 #pluginsDialog .plugin-commands{display:flex;flex-wrap:wrap;gap:6px}
@@ -24,3 +24,14 @@
 :root[data-scheme=dark] #pluginError{color:#f8a193}
 #pluginsDialog .plugin-card .row{flex-wrap:wrap}
 #pluginsDialog .plugin-card h4{min-width:0}
+#pluginSettings{width:min(32rem,90vw);max-height:85vh;overflow:auto;overflow-wrap:anywhere}
+#pluginSettings label{display:grid;grid-template-columns:1fr auto;gap:.4rem;margin:1rem 0}
+#pluginSettings label :is(small,select,textarea,input:not([type=checkbox])){grid-column:1/-1;min-width:0}
+#pluginSettings textarea{min-height:6rem;font:inherit}
+#pluginSettings small{white-space:pre-wrap}
+#pluginSettings .row{justify-content:flex-end}
+#pluginSettings [role=alert]{color:var(--danger,#bc4040)}
+#pluginSettings .plugin-settings-save{background:var(--accent);color:white}
+#pluginSettings :is(input,textarea,select){padding:.5rem;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:inherit}
+#pluginSettings input[type=checkbox]{accent-color:var(--accent)}
+#pluginSettings :is(strong,small){unicode-bidi:isolate}

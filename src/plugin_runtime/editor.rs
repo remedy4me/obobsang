@@ -227,10 +227,13 @@ impl Sessions {
             pending: Pending { origin, result },
         } = output;
         result.check(origin.command.as_deref())?;
+        if origin.settings.is_some() || result.settings.is_some() {
+            return Err(FAILURE);
+        }
         if !result
             .commands
             .iter()
-            .any(|c| c.editor && Some(&c.key) == origin.command.as_ref())
+            .any(|c| c.editor && c.enabled && Some(&c.key) == origin.command.as_ref())
         {
             return Err(FAILURE);
         }

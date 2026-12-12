@@ -1,0 +1,7 @@
+{
+  "name": "obobsang-settings",
+  "version": "1.0.0",
+  "author": "obobsang",
+  "displayName": {"default": "Local greeting settings", "zh_CN": "自定义问候"},
+  "description": {"default": "Customize a greeting.", "zh_CN": "在设置里填写称呼、语气和附言，然后读取命令并显示问候。"}
+}

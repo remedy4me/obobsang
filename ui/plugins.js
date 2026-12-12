@@ -24,9 +24,9 @@ export async function openPlugins(api) {
     header.append(heading, close);
 
     const help = element("p", "plugin-help",
-        "仅支持无界面的简单思源命令。插件不能使用 Node.js，不能访问文件或网络。编辑器命令仅能读取你单独授权的选区。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
+        "支持简单思源命令和基础设置表单。插件不能使用 Node.js，不能访问文件或网络。编辑器命令仅能读取你单独授权的选区。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
     const warning = element("p", "plugin-warning",
-        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」会执行初始化代码并丢弃数据变更。在此执行的普通命令成功后会保存插件数据。选区命令不保存插件数据。");
+        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」及查看设置会执行初始化代码并丢弃数据变更。在此执行的普通命令成功后会保存插件数据。选区命令不保存插件数据。");
     const form = element("form", "row");
     const path = element("input");
     path.id = "pluginPath";
@@ -100,7 +100,9 @@ export async function openPlugins(api) {
         const state = element("span","",enabled ? "已启用" : "已禁用");
         const remove = button("plugin-remove","移除副本");
         const clear = button("plugin-clear","清空数据");
-        controls.append(state,load,clear,remove);
+        const settings = button("plugin-settings","设置");
+        settings.disabled = !enabled;
+        controls.append(state,load,settings,clear,remove);
         const usage = element("p","plugin-usage");
         function showUsage(storage) {
             plugin.storage = storage;
@@ -134,6 +136,10 @@ export async function openPlugins(api) {
                     btn.disabled = true;
                     btn.textContent += " · 请在正文或块编辑器中点「选区命令」";
                 }
+                if (command.generic && !command.enabled) {
+                    btn.disabled = true;
+                    btn.textContent += " · 暂不可用";
+                }
                 btn.onclick = () => perform("正在执行命令…", () => run(command.key));
                 commands.append(btn);
             }
@@ -142,6 +148,19 @@ export async function openPlugins(api) {
             if (response.messages.length) messages.scrollIntoView({block:"nearest"});
             return key === null ? "已读取 " + count + " 条命令" : "命令已执行";
         }
+        settings.onclick = () => perform("正在读取设置…", async () => {
+            const token = plugin.storage.token;
+            const response = await api("plugin_settings",{name,token,submission:null});
+            if (!response.settings?.length) return "此插件没有可用的设置项";
+            editSettings(name,response.settings,async submission => {
+                const saved = await api("plugin_settings",{name,token,submission});
+                showUsage(saved.storage);
+                commands.replaceChildren();
+                messages.replaceChildren(...saved.messages.map(text => element("p","",text)));
+                status.textContent = "设置已保存，请重新读取命令";
+            });
+            return "已读取插件设置";
+        });
         load.onclick = () => perform("正在读取命令…", () => run(null));
         toggle.onclick = () => perform("正在更新插件…", async () => {
             await api("set_plugin",{name,token:plugin.storage.token,enabled:!enabled});
@@ -207,4 +226,60 @@ export async function openPlugins(api) {
     panel.showModal();
     await refresh.onclick();
     path.focus();
+}
+
+// The plugin provides only bounded plain text. Never attach its DOM attributes,
+// scripts, styles or event listeners to the desktop.
+function editSettings(name, fields, save) {
+    const panel = element("dialog");
+    panel.id = "pluginSettings";
+    panel.setAttribute("aria-labelledby","pluginSettingsTitle");
+    const heading = element("h3","","插件设置 · " + name);
+    heading.id = "pluginSettingsTitle";
+    panel.append(heading,element("p","plugin-warning",
+        "设置保存在此插件的本地数据中，未加密。请勿填写密码或密钥。保存时会执行插件代码。"));
+    const inputs = fields.map(field => {
+        const label = element("label");
+        label.append(element("strong","",field.title));
+        const control = element(field.kind === "select" ? "select" : field.kind === "textarea" ? "textarea" : "input");
+        if (field.kind === "select") {
+            for (const choice of field.choices) control.add(new Option(choice.label,choice.value));
+        } else if (field.kind === "checkbox") {
+            control.type = "checkbox";
+            control.checked = field.value === "true";
+        }
+        control.autocomplete = "off";
+        control.spellcheck = false;
+        control.value = field.value;
+        label.append(control);
+        if (field.description) label.append(element("small","",field.description));
+        panel.append(label);
+        return control;
+    });
+    const actions = element("div","row");
+    const cancel = button("plugin-settings-cancel","取消");
+    const confirm = button("plugin-settings-save","保存设置");
+    const problem = element("p");
+    problem.setAttribute("role","alert");
+    actions.append(cancel,confirm);
+    panel.append(problem,actions);
+    panel.oncancel = event => { if (confirm.disabled) event.preventDefault(); };
+    panel.onclose = () => panel.remove();
+    cancel.onclick = () => panel.close();
+    confirm.onclick = async () => {
+        problem.textContent = "";
+        const values = inputs.map(input => input.type === "checkbox" ? String(input.checked) : input.value);
+        const controls = [...inputs,cancel,confirm];
+        controls.forEach(c => c.disabled = true);
+        try {
+            await save({fields,values});
+            panel.close();
+        } catch (err) {
+            problem.textContent = String(err);
+            controls.forEach(c => c.disabled = false);
+            problem.scrollIntoView({block:"nearest"});
+        }
+    };
+    document.body.append(panel);
+    panel.showModal();
 }

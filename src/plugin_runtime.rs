@@ -1,6 +1,7 @@
 //! Each explicit command gets a new QuickJS runtime in a short-lived child.
 //! No host functions, module loader, Tauri window or SQLite handle are exposed.
 pub mod editor;
+pub mod settings;
 use crate::{
     Error, Result, Store,
     plugin_data::{self, Files, STALE, Storage},
@@ -26,6 +27,7 @@ struct Request {
     selected: Option<String>,
     snapshot: String,
     selection: Option<String>,
+    settings: Option<String>,
 }
 
 struct Origin {
@@ -33,6 +35,7 @@ struct Origin {
     token: String,
     original: Files,
     command: Option<String>,
+    settings: Option<settings::Mode>,
 }
 
 pub struct Invocation {
@@ -52,6 +55,7 @@ struct WorkerOutput {
     messages: Vec<String>,
     files: Files,
     replacement: Option<String>,
+    settings: Option<Vec<settings::Field>>,
 }
 
 #[derive(Serialize, Debug)]
@@ -59,6 +63,8 @@ pub struct PluginOutput {
     pub commands: Vec<PluginCommand>,
     pub messages: Vec<String>,
     pub storage: Storage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Vec<settings::Field>>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -68,6 +74,7 @@ pub struct PluginCommand {
     pub label: String,
     pub editor: bool,
     pub generic: bool,
+    pub enabled: bool,
 }
 
 // JSON-encoded file strings can expand to twice the storage quota. Retain
@@ -140,6 +147,7 @@ impl Store {
                 token: code.token,
                 original: code.files,
                 command: selected.clone(),
+                settings: None,
             },
             request: Request {
                 source: code.js,
@@ -147,6 +155,7 @@ impl Store {
                 selected,
                 snapshot,
                 selection: None,
+                settings: None,
             },
         })
     }
@@ -155,14 +164,18 @@ impl Store {
         let Pending { origin, result } = pending;
         result.check(origin.command.as_deref())?;
         if result.replacement.is_some()
-            || origin
-                .command
-                .as_ref()
-                .is_some_and(|key| !result.commands.iter().any(|c| c.key == *key && c.generic))
+            || origin.command.as_ref().is_some_and(|key| {
+                !result
+                    .commands
+                    .iter()
+                    .any(|c| c.key == *key && c.generic && c.enabled)
+            })
         {
             return Err(FAILURE);
         }
-        let storage = if origin.command.is_some() && origin.original != result.files {
+        let confirmed = settings::can_commit(origin.settings.as_ref(), result.settings.as_deref())?;
+        let storage = if (origin.command.is_some() || confirmed) && origin.original != result.files
+        {
             self.save_plugin_data(&origin.name, &origin.token, &result.files)?
         } else {
             let current = self.storage(&origin.name)?;
@@ -174,6 +187,7 @@ impl Store {
         Ok(PluginOutput {
             commands: result.commands,
             messages: result.messages,
+            settings: result.settings,
             storage,
         })
     }
@@ -195,13 +209,49 @@ impl Invocation {
     }
 }
 
+// Wall time includes delays from other processes. On Linux account the
+// QuickJS thread's own CPU time and retain a hard elapsed-time deadline.
+// The parent always enforces the three-second subprocess timeout.
+#[derive(Copy, Clone)]
+struct Budget {
+    wall: Instant,
+    #[cfg(target_os = "linux")]
+    cpu: Duration,
+}
+impl Budget {
+    #[cfg(target_os = "linux")]
+    fn cpu_time() -> Duration {
+        use rustix::time::{ClockId, clock_gettime};
+        Duration::try_from(clock_gettime(ClockId::ThreadCPUTime)).unwrap_or(Duration::MAX)
+    }
+    fn start() -> Self {
+        Self {
+            wall: Instant::now(),
+            #[cfg(target_os = "linux")]
+            cpu: Self::cpu_time(),
+        }
+    }
+    fn expired(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.cpu == Duration::MAX
+                || self.wall.elapsed() >= Duration::from_secs(2)
+                || Self::cpu_time().saturating_sub(self.cpu) >= Duration::from_millis(500)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.wall.elapsed() >= Duration::from_millis(500)
+        }
+    }
+}
+
 impl Request {
     fn evaluate(self) -> Result<WorkerOutput> {
         let runtime = Runtime::new().map_err(|_| FAILURE)?;
         runtime.set_memory_limit(64 << 20);
         runtime.set_max_stack_size(384 << 10);
-        let deadline = Instant::now() + Duration::from_millis(500);
-        runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
+        let budget = Budget::start();
+        runtime.set_interrupt_handler(Some(Box::new(move || budget.expired())));
         let rejected = Arc::new(AtomicIsize::new(0));
         let counter = rejected.clone();
         runtime.set_host_promise_rejection_tracker(Some(Box::new(move |_, _, _, handled| {
@@ -211,17 +261,21 @@ impl Request {
         let result = context
             .with(|ctx| -> rquickjs::Result<String> {
                 let runner: Function = ctx.eval(include_str!("plugin_host.js"))?;
+                let controls: Function = ctx.eval(include_str!("plugin_settings.js"))?;
                 let promise: Promise = runner.call((
                     self.source,
                     self.options,
                     self.selected,
                     self.snapshot,
                     self.selection,
+                    self.settings,
+                    controls,
                 ))?;
                 promise.finish()
             })
             .map_err(|_| FAILURE)?;
-        if result.len() as u64 > LIMIT
+        if budget.expired()
+            || result.len() as u64 > LIMIT
             || rejected.load(Ordering::Relaxed) != 0
             || runtime.is_job_pending()
         {
@@ -249,6 +303,7 @@ mod tests {
         Request {
             snapshot: "{}".into(),
             selection: None,
+            settings: None,
             source: src.to_owned(),
             options: r#"{"name":"local","displayName":"本地","i18n":{"hello":"问候"}}"#.into(),
             selected: selected.map(String::from),

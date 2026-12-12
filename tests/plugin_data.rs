@@ -214,6 +214,8 @@ fn concurrent_windows() {
 
 #[path = "support/editor_commands.rs"]
 mod editor_commands;
+#[path = "support/plugin_settings.rs"]
+mod plugin_settings;
 fn main() {
     if std::env::args().nth(1).as_deref() == Some(plugin_runtime::WORKER_FLAG) {
         std::process::exit(if plugin_runtime::worker().is_ok() {
@@ -225,7 +227,8 @@ fn main() {
     storage();
     concurrent_windows();
     editor_commands::verify();
+    plugin_settings::verify();
     println!(
-        "plugin_data: isolated SDK, restart, rollback, limits, stale windows and reinstall passed"
+        "plugin_data: isolated SDK, restart, rollback, limits, stale windows, reinstall, settings and command predicates passed"
     );
 }

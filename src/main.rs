@@ -274,6 +274,11 @@ enum Action {
     CancelEditorCommand {
         receipt: String,
     },
+    PluginSettings {
+        name: String,
+        token: String,
+        submission: Option<obobsang::plugin_runtime::settings::Submission>,
+    },
     RunPlugin {
         name: String,
         token: String,
@@ -663,6 +668,15 @@ fn run(
             app.state::<Sessions>().cancel(window, &receipt);
             return Ok(Value::Null);
         }
+        Action::PluginSettings {
+            name,
+            token,
+            submission,
+        } => {
+            let request = lock()?.prepare_plugin_settings(&name, &token, submission)?;
+            let result = request.run()?;
+            return Ok(json!(lock()?.finish_plugin(result)?));
+        }
         Action::RunPlugin {
             name,
             token,
@@ -922,6 +936,7 @@ fn run(
         | Action::PreviewEditorCommand { .. }
         | Action::ApplyEditorCommand { .. }
         | Action::CancelEditorCommand { .. }
+        | Action::PluginSettings { .. }
         | Action::RunPlugin { .. }
         | Action::Transfer { .. }
         | Action::RepoList { .. }
@@ -1495,6 +1510,17 @@ fn main() {
                             .unwrap();
                         window
                             .eval(include_str!("../tests/package_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_SETTINGS") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.settingsFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/plugin_settings_desktop.js"))
                             .unwrap();
                     }
                     return;
