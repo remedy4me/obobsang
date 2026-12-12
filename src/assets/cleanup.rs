@@ -16,6 +16,16 @@ pub struct AssetSelection {
 const STALE: Error = Error::Invalid("资源状态、引用或笔记本已变化，请刷新后重新选择");
 
 pub(crate) fn init(db: &Connection, reader: bool) -> Result<()> {
+    // Positive IDs refer to immutable workspace resources. Negative IDs
+    // identify per-document attachments, which already have snapshot isolation.
+    if !db.table_exists(None, "asset_promotions")? {
+        let schema = if reader { "temp" } else { "main" };
+        db.execute_batch(&format!(
+            "CREATE TABLE {schema}.asset_promotions(
+            old INTEGER NOT NULL, target INTEGER NOT NULL, generated INTEGER NOT NULL,
+            PRIMARY KEY(old,target),CHECK(old<>target))"
+        ))?;
+    }
     if !db.table_exists(None, "asset_quarantine")? {
         let schema = if reader { "temp" } else { "main" };
         db.execute_batch(&format!(
@@ -33,10 +43,14 @@ pub(crate) fn init(db: &Connection, reader: bool) -> Result<()> {
     Ok(())
 }
 
-fn optional_assets(db: &Connection, ws: i64) -> Result<BTreeSet<i64>> {
+pub(super) fn optional_assets(
+    db: &Connection,
+    ws: i64,
+    include_index: bool,
+) -> Result<BTreeSet<i64>> {
     let mut result = BTreeSet::new();
     for table in ["pdf_annotations", "ocr_texts", "ocr_links"] {
-        if db.table_exists(None, table)? {
+        if (include_index || table != "ocr_links") && db.table_exists(None, table)? {
             let mut q=db.prepare(&format!("SELECT DISTINCT r.id FROM {table} a JOIN resources r ON r.id=a.asset WHERE r.workspace=?"))?;
             for id in q.query_map([ws], |r| r.get::<_, i64>(0))? {
                 result.insert(id?);
@@ -124,7 +138,7 @@ pub(super) fn classify(
         "SELECT CASE WHEN length(data)<=33554432 THEN data END FROM resources WHERE workspace=? AND path='assets/ocr-texts.json'",
         [ws],|r|r.get(0)).optional()?;
     let cache = cache.map(|v| v.and_then(|raw| Cache::parse(&raw).ok()));
-    let linked = optional_assets(db, ws)?;
+    let linked = optional_assets(db, ws, true)?;
     let mut hash = Sha256::new();
     hash.update(book.to_le_bytes());
     hash.update(ws.to_le_bytes());

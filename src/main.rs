@@ -235,6 +235,19 @@ enum Action {
     AssetReport {
         book: i64,
     },
+    DuplicateAssets {
+        book: i64,
+    },
+    PreviewAssetChange {
+        book: i64,
+        change: obobsang::assets::AssetChange,
+    },
+    ApplyAssetChange {
+        book: i64,
+        change: obobsang::assets::AssetChange,
+        key: String,
+        token: String,
+    },
     ChangeAssets {
         book: i64,
         restore: bool,
@@ -1063,6 +1076,19 @@ fn run(
             keyword,
         } => json!(store.global_graph_filter(book, workspace, &keyword)?),
         Action::AssetReport { book } => json!(store.asset_report(book)?),
+        Action::DuplicateAssets { book } => json!(store.duplicate_assets(book)?),
+        Action::PreviewAssetChange { book, change } => {
+            json!(store.preview_asset_change(book, &change)?)
+        }
+        Action::ApplyAssetChange {
+            book,
+            change,
+            key,
+            token,
+        } => {
+            store.apply_asset_change(book, &change, &key, &token)?;
+            Value::Null
+        }
         Action::ChangeAssets {
             book,
             restore,
@@ -2189,6 +2215,15 @@ fn main() {
                         .unwrap();
                     window
                         .eval(include_str!("../tests/native_history_desktop.js"))
+                        .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_RESOURCE_OPS") {
+                    window
+                        .eval(format!("window.testResourceOps={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/resource_ops_desktop.js"))
                         .unwrap();
                     return;
                 }

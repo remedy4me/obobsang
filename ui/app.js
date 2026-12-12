@@ -33,7 +33,7 @@ if (space.current.id !== "default") {
     $("switchSpace").classList.add("namedSpace");
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify,restart));
-const bookChanges = new Set(["change_book","change_assets","workspace","import_package","add_book","add_workspace_book","rename_book"]);
+const bookChanges = new Set(["change_book","change_assets","apply_asset_change","workspace","import_package","add_book","add_workspace_book","rename_book"]);
 const mutations = new Set([...bookChanges,"media_mark","duplicate","apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.

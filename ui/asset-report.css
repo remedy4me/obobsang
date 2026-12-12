@@ -16,3 +16,11 @@
 #assetSelected li{unicode-bidi:isolate;margin:6px 0}
 #assetReview,#assetConfirm{background:var(--accent);color:var(--paper)}
 #assetReport button:disabled{opacity:.45}
+#assetOrganizer{overflow-wrap:anywhere}
+#assetOrganizer label{display:flex;gap:10px;align-items:center;margin:12px 0}
+#assetOrganizer select{min-width:0;flex:1;text-overflow:ellipsis}
+#assetOrganizer small{white-space:normal}
+#assetOrganizer .row{justify-content:flex-end;margin-top:18px}
+#assetOrganizer .assetPaths,#assetSource{display:block;padding:10px;background:var(--side);border-radius:6px}
+#assetImpacts{max-height:31vh;overflow:auto}
+#assetApply,#assetPreview{background:var(--accent);color:var(--paper)}

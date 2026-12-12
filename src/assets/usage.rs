@@ -379,19 +379,19 @@ impl Scan {
         }
     }
 
-    fn notes(&mut self, db: &Connection, book: i64, ws: Option<i64>) -> Result<()> {
+    fn notes(&mut self, db: &Connection, book: i64, ws: Option<i64>, live: bool) -> Result<()> {
         let mut query = db.prepare(
             "WITH docs AS (SELECT n.id,n.source_path,b.source_path AS box,n.trash
              FROM notes n JOIN books b ON b.id=n.book WHERE b.workspace=?1 OR b.id=?2)
              SELECT d.id,d.source_path,d.box,n.structure,n.body,
              CASE WHEN d.trash THEN '回收站' ELSE '笔记' END
-             FROM docs d JOIN notes n ON n.id=d.id
+             FROM docs d JOIN notes n ON n.id=d.id WHERE NOT ?3 OR NOT d.trash
              UNION ALL SELECT d.id,d.source_path,d.box,h.structure,h.body,'历史版本'
-             FROM docs d JOIN history h ON h.note=d.id
+             FROM docs d JOIN history h ON h.note=d.id WHERE NOT ?3
              UNION ALL SELECT d.id,d.source_path,d.box,n.source,'','导入原文'
-             FROM docs d JOIN notes n ON n.id=d.id WHERE n.source IS NOT NULL AND n.source IS NOT n.structure"
+             FROM docs d JOIN notes n ON n.id=d.id WHERE NOT ?3 AND n.source IS NOT NULL AND n.source IS NOT n.structure"
         )?;
-        let mut rows = query.query(params![ws, book])?;
+        let mut rows = query.query(params![ws, book, live])?;
         while let Some(r) = rows.next()? {
             let doc: Option<String> = r.get(1)?;
             let raw: Option<String> = r.get(3)?;
@@ -498,7 +498,7 @@ impl Scan {
         }
     }
 
-    fn extras(&mut self, db: &Connection, ws: i64) -> Result<()> {
+    fn extras(&mut self, db: &Connection, ws: i64, live: bool) -> Result<()> {
         let mut q = db.prepare(
             "SELECT path,
              CASE WHEN length(data)<=33554432 THEN data END,
@@ -586,7 +586,7 @@ impl Scan {
         if self.views.keys().any(|id| !self.resolved.contains(id)) {
             self.incomplete = Some("存在缺失、重名或无法定位的数据库视图");
         }
-        if db.table_exists(None, "native_history")? {
+        if !live && db.table_exists(None, "native_history")? {
             let mut q = db.prepare("SELECT h.raw FROM native_history h JOIN books b ON b.id=h.book WHERE b.workspace=?")?;
             let mut rows = q.query([ws])?;
             let scope = Scope {
@@ -642,9 +642,9 @@ pub(crate) fn inspect(tx: &Connection, book: i64) -> Result<AssetReport> {
     while let Some(r) = rows.next()? {
         scan.add(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
     }
-    scan.notes(tx, book, ws)?;
+    scan.notes(tx, book, ws, false)?;
     if let Some(ws) = ws {
-        scan.extras(tx, ws)?;
+        scan.extras(tx, ws, false)?;
         let complete: bool = tx.table_exists(None, "workspace_origins")?
             && tx.query_row(
                 "SELECT coalesce((SELECT full_import FROM workspace_origins WHERE workspace=?),0)",
@@ -682,9 +682,89 @@ pub(crate) fn inspect(tx: &Connection, book: i64) -> Result<AssetReport> {
             }
         }
     }
+    let previous = retained(tx, book, ws)?;
+    for file in &mut scan.files {
+        if previous.contains(&file.id) && file.status != "archived" {
+            file.status = "retained";
+            file.reason = "改名或复用前的文件，供历史和回收站恢复使用".into();
+            file.token = None;
+        }
+    }
     Ok(AssetReport {
         files: scan.files,
         missing: scan.missing.into_iter().collect(),
         incomplete: scan.incomplete,
     })
+}
+
+// Retire only names proven unused by the current documents. Recomputing at
+// export also covers history restoration, sync and edits from another window.
+pub(crate) fn retained(db: &Connection, book: i64, ws: Option<i64>) -> Result<BTreeSet<i64>> {
+    let mut q = db.prepare(
+        "SELECT id,path,length(data),NULL FROM current_resources
+        WHERE workspace=?1 AND id IN (SELECT old FROM asset_promotions)
+        UNION ALL SELECT -a.id,a.path,length(a.data),a.note FROM attachments a
+        JOIN notes n ON n.id=a.note JOIN books b ON n.book=b.id
+        WHERE (b.workspace=?1 OR b.id=?2) AND -a.id IN (SELECT old FROM asset_promotions)",
+    )?;
+    let mut rows = q.query(params![ws, book])?;
+    let mut scan = Scan::default();
+    while let Some(r) = rows.next()? {
+        scan.add(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?);
+    }
+    if scan.files.is_empty() || db.prepare("SELECT 1 FROM main.books b JOIN book_flags f ON b.id=f.book WHERE b.workspace=? AND (closed OR trashed)")?.exists([ws])? {
+        return Ok(BTreeSet::new());
+    }
+    scan.notes(db, book, ws, true)?;
+    if let Some(ws) = ws {
+        scan.extras(db, ws, true)?;
+    }
+    if scan.incomplete.is_some() {
+        return Ok(BTreeSet::new());
+    }
+    let protected = if let Some(ws) = ws {
+        super::cleanup::optional_assets(db, ws, false)?
+    } else {
+        BTreeSet::new()
+    };
+    Ok(scan
+        .files
+        .into_iter()
+        .filter(|a| a.status == "unused" && !protected.contains(&a.id))
+        .map(|a| a.id)
+        .collect())
+}
+
+pub(super) fn check_extras(db: &Connection, ws: i64, path: &str) -> Result<()> {
+    let mut scan = Scan::default();
+    scan.add(1, path.to_owned(), 0, None);
+    scan.extras(db, ws, true)?;
+    if scan.incomplete.is_some() || scan.files[0].status != "unused" {
+        return Err(Error::Invalid(
+            "数据库、模板或配置存在相关引用或无法完整检查，未改动附件",
+        ));
+    }
+    Ok(())
+}
+
+// Final independent audit: the existing inventory also recognizes normalized
+// paths, encoded HTML, whole directories and Markdown in rich table cells.
+pub(super) fn remaining(tree: &Value, url: &str) -> bool {
+    let mut scan = Scan::default();
+    scan.add(1, url.to_owned(), 0, None);
+    let scope = Scope {
+        note: None,
+        book: None,
+        document: None,
+        block: None,
+        reason: "引用检查",
+    };
+    scan.node(tree, &scope, false);
+    if tree.get("DocumentTitle").is_some() {
+        match crate::rich_title::read(tree) {
+            Ok(Some(title)) => scan.node(&Value::Array(title.nodes), &scope, false),
+            _ => return true,
+        }
+    }
+    scan.incomplete.is_some() || scan.files[0].status != "unused"
 }

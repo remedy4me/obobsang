@@ -452,7 +452,7 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
     let mut affected = false;
     let mut identical = true;
     {
-        let mut stmt=db.prepare("SELECT path,data,revision,edited IS NOT NULL FROM resources WHERE workspace=? ORDER BY path")?;
+        let mut stmt=db.prepare("SELECT path,data,revision,edited IS NOT NULL FROM resources WHERE workspace=? AND id NOT IN (SELECT target FROM asset_promotions WHERE generated=1) ORDER BY path")?;
         let mut rows = stmt.query([workspace])?;
         while let Some(r) = rows.next()? {
             let name: String = r.get(0)?;

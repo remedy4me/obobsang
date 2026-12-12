@@ -493,6 +493,7 @@ impl Store {
             "SELECT source_path,CAST(source AS BLOB) FROM main.notes
     WHERE book IN (SELECT id FROM main.books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
+    AND id NOT IN (SELECT target FROM asset_promotions WHERE generated=1)
     AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json'
               OR path='storage/av/relations.msgpack' OR path GLOB 'storage/av/*.json' OR path GLOB '*/storage/av/*.json' OR path GLOB '*/.siyuan/conf.json' OR path GLOB '*/.siyuan/boxDoc.json') AND length(data)=0 AND edited IS NOT NULL)"
         ))?;

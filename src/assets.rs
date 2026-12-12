@@ -1,4 +1,8 @@
 mod cleanup;
+mod organize;
+mod rewrite;
+pub use organize::{AssetChange, AssetImpact, AssetPreview, DuplicateFile};
+pub(crate) use usage::retained;
 mod usage;
 use crate::{Error, Result, Store, blocks, siyuan};
 pub use cleanup::AssetSelection;

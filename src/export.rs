@@ -167,13 +167,22 @@ impl Store {
         }
         let mut assets = crate::pdf::select(
             &self.0,
-            "SELECT a.path,a.data,p.payload FROM attachments a JOIN main.notes n ON a.note=n.id
+            "SELECT a.path,a.data,p.payload,
+                    CASE WHEN instr(n.structure,a.path)=0 THEN n.structure END
+             FROM attachments a JOIN main.notes n ON a.note=n.id
              LEFT JOIN pdf_annotations p ON p.asset=-a.id
-             WHERE n.book=? AND n.trash=0 AND instr(n.structure,a.path)>0",
+             WHERE n.book=? AND n.trash=0 AND (instr(n.structure,a.path)>0 OR instr(n.structure,'%')>0)",
         )?;
         let mut rows = assets.query([book])?;
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
+            // Time links to renamed attachments can be the only surviving
+            // reference. Their non-ASCII path components are percent-encoded.
+            if let Some(raw) = row.get::<_, Option<String>>(3)?
+                && !crate::assets::unescape(&raw).contains(&path)
+            {
+                continue;
+            }
             output.write(&format!("{dir}/{path}"), &row.get::<_, Vec<u8>>(1)?)?;
             if let Some(data) = row.get::<_, Option<Vec<u8>>>(2)? {
                 output.write(&format!("{dir}/{path}.sya"), &data)?;
@@ -220,9 +229,10 @@ impl Store {
                 self.write_book(id, &folder, output, &mut moved, &mut sorts)?;
                 roots.insert(folder);
             }
+            let retained = crate::assets::retained(&tx, book, Some(workspace))?;
             let mut q = crate::pdf::select(
                 tx,
-                "SELECT r.path,coalesce(r.edited,r.data),p.payload
+                "SELECT r.path,coalesce(r.edited,r.data),p.payload,r.id
                 FROM current_resources r LEFT JOIN pdf_annotations p ON p.asset=r.id
                 WHERE r.workspace=? AND NOT EXISTS(
                     SELECT 1 FROM resources pdf JOIN pdf_annotations a ON a.asset=pdf.id
@@ -232,7 +242,7 @@ impl Store {
             let mut rows = q.query([workspace])?;
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;
-                if sorts.contains(&path) {
+                if sorts.contains(&path) || retained.contains(&r.get::<_, i64>(3)?) {
                     continue;
                 }
                 if path == crate::tags::order::PATH && order.is_some() {

@@ -1,4 +1,5 @@
-const states={referenced:"确定引用", uncertain:"无法确定", unused:"未发现引用", missing:"缺失位置", archived:"附件回收站"};
+import {organizer} from "./asset-organize.js";
+const states={referenced:"确定引用", uncertain:"无法确定", unused:"未发现引用", missing:"缺失位置", retained:"历史保留", archived:"附件回收站"};
 function element(tag,text) {
     const el=document.createElement(tag);
     if (text) el.textContent=text;
@@ -23,6 +24,7 @@ export async function assetReport(api,book,jump,refresh) {
             </div>
             <div class="row">
                 <small id="assetCount"></small>
+                <button id="assetDuplicates">查找重复</button>
                 <button id="assetSelectPage" hidden>选择已显示项</button>
                 <button id="assetReview" hidden></button>
             </div>
@@ -38,6 +40,11 @@ export async function assetReport(api,book,jump,refresh) {
     const list=$("Matches"),filter=$("Status"),query=$("Query"),info=$("ReportStatus");
     let assets=[],matches=[],limit=0,busy=false,changed=false,jumped=false,pending;
     const selected=new Map();
+    const operations=organizer({dialog,api,book,loading,applied:async()=>{
+        changed=true;
+        query.value=filter.value="";
+        await load("已更新引用，旧文件可在「历史保留」查看。");
+    }});
     function choose() {
         const restore=filter.value==="archived";
         $("Review").textContent=(restore?"恢复":"移入回收站")+" · "+selected.size;
@@ -77,6 +84,7 @@ export async function assetReport(api,book,jump,refresh) {
                 button.onclick=()=>{ jumped=true; dialog.close(); jump(asset.note,asset.block); };
                 entry.append(button);
             }
+            if (["referenced","uncertain"].includes(asset.status)) entry.append(operations.rename(asset));
             list.append(entry);
         }
         limit+=shown.length;
@@ -86,7 +94,7 @@ export async function assetReport(api,book,jump,refresh) {
     }
     function search() {
         const text=query.value.trim().toLowerCase();
-        matches=assets.filter(a=>(filter.value?a.status===filter.value:a.status!=="archived") && a.path.toLowerCase().includes(text));
+        matches=assets.filter(a=>(filter.value?a.status===filter.value:!["archived","retained"].includes(a.status)) && a.path.toLowerCase().includes(text));
         selected.clear();
         list.replaceChildren();
         limit=list.scrollTop=0;
@@ -114,7 +122,7 @@ export async function assetReport(api,book,jump,refresh) {
             if (!dialog.open) return;
             assets=data.files.concat(data.missing.map(row=>({...row,status:"missing"})));
             const previous=filter.value;
-            filter.replaceChildren(new Option("全部附件与缺失 · "+assets.filter(a=>a.status!=="archived").length,""));
+            filter.replaceChildren(new Option("全部附件与缺失 · "+assets.filter(a=>!["archived","retained"].includes(a.status)).length,""));
             for (const [status,label] of Object.entries(states)) {
                 filter.add(new Option(label+" · "+assets.filter(a=>a.status===status).length,status));
             }
@@ -175,7 +183,7 @@ export async function assetReport(api,book,jump,refresh) {
     $("More").onclick=draw;
     filter.onchange=query.oninput=search;
     dialog.oncancel=e=>{
-        if (busy || pending) e.preventDefault();
+        if (busy || pending || operations.cancel()) e.preventDefault();
         if (!busy && pending) back();
     };
     dialog.onclose=()=>{
