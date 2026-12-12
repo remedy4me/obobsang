@@ -59,11 +59,14 @@
             el("new").click();
             await wait("created", () => !el("editor").hidden && !el("editor").inert);
             el("previewToggle").click();
-            input("body", "## 预览标题\n\n**强调**\n\n- [x] 完成\n\n<img src=x onerror=alert(1)>");
+            input("body", "## 预览标题\n\n**强调** $x^2$ $\\int_0^1 f(x)dx$ $\\unknownmacro{y}$\n\n- [x] 完成\n\n<img src=x onerror=alert(1)>");
             const preview = el("markdownPreview");
             await wait("live preview", () => preview.querySelector("strong")?.textContent === "强调" &&
                 preview.querySelector("h2")?.textContent === "预览标题" && preview.querySelector("input:checked") &&
                 !preview.querySelector("img") && preview.clientWidth > 50 && el("body").clientWidth > 50);
+            await wait("Markdown MathML with unsupported source retained", () =>
+                preview.querySelector(".formula-ready math msup") && preview.querySelector(".formula-ready math msubsup") &&
+                preview.querySelector(".formula-fallback")?.textContent === "\\unknownmacro{y}");
             el("previewToggle").click();
             input("body", "笔记查找 笔记查找");
             document.dispatchEvent(new KeyboardEvent("keydown", {key:"f",ctrlKey:true,bubbles:true}));
@@ -425,6 +428,74 @@
                 el("searchClose").click();
                 input("search","");
                 await wait("clear OCR search", () => !el("editor").inert && el("items").children.length > 1);
+            }
+            {
+                const read = selector => el("reader").querySelector(selector);
+                const ready = () => el("blockEditor").open && !el("blockEditor").inert && !el("mathDialog").open;
+                const inline = () => [...el("fields").querySelectorAll('textarea[data-math="inline"]')];
+                const display = () => el("fields").querySelector('textarea[data-math="block"]');
+                const fraction = "\\frac{a}{b}";
+                importFile("数学排版.md", "前🌱甲 **乙丙** x^2 和 $a < b$。\n\n$$\n" + fraction + "\n$$");
+                await wait("Markdown inline and display MathML", () => el("title").value === "数学排版" && !el("editor").inert &&
+                    read(".formula-inline.formula-ready math") && read(".formula-display.formula-ready math mfrac"));
+                async function source(selector, expected) {
+                    read(selector).click();
+                    await wait("formula source " + expected, () => el("formulaDialog")?.open && el("formulaSource").textContent === expected);
+                    el("formulaClose").click();
+                    await wait("close formula source", () => !el("formulaDialog"));
+                }
+                await source(".formula-inline", "a < b");
+                await source(".formula-display", fraction);
+                el("findOpen").click();
+                input("findText","\\frac");
+                await wait("find LaTeX after rendering", () => el("findCount").textContent === "1 / 1" &&
+                    el("findBar").dataset.match === "\\frac" && el("findOverlay")?.childElementCount > 0);
+                el("findClose").click();
+                el("blocks").click();
+                const span = index => document.querySelector('#inlineRanges .inlineRange > span[data-index="' + index + '"]');
+                await wait("decoded formula and format preview", () => ready() && inline()[0]?.value === "a < b" &&
+                    span(0)?.textContent === "前🌱甲 " && span(1)?.textContent === "乙丙");
+                // Select from a plain leaf after a UTF-16 surrogate pair into a bold leaf.
+                const range = document.createRange();
+                range.setStart(span(0).firstChild, "前🌱".length);
+                range.setEnd(span(1).firstChild, 1);
+                window.getSelection().removeAllRanges();
+                window.getSelection().addRange(range);
+                el("formats").querySelector('[data-style="u"]').click();
+                await wait("underline across fragments", () => ready() && !el("blockUndo").disabled &&
+                    [...el("reader").querySelectorAll("u")].map(node => node.textContent).join("") === "甲 乙");
+                el("blockUndo").click();
+                await wait("undo across fragments", () => ready() && !el("blockRedo").disabled && !read("u") && read("strong")?.textContent === "乙丙");
+
+                const plain = [...el("fields").querySelectorAll("textarea")].find(area => area.value.includes("x^2"));
+                const offset = plain.value.indexOf("x^2");
+                plain.focus();
+                plain.setSelectionRange(offset, offset + 3);
+                el("convertMath").click();
+                await wait("convert selection to inline formula", () => ready() && inline().length === 2 && inline()[0].value === "x^2");
+                el("appendMath").click();
+                input("mathSource","m+n");
+                await wait("inline formula preview", () => el("mathDialog").open && el("mathPreview").querySelector(".formula-ready math"));
+                el("mathCancel").click();
+                await wait("protect inline draft", () => !el("mathDecision").hidden);
+                el("mathContinue").click();
+                if (el("mathSource").value !== "m+n") throw Error("lost formula draft");
+                el("mathConfirm").click();
+                await wait("append inline formula", () => ready() && inline()[2]?.value === "m+n");
+                inline()[2].value = "m < n";
+                inline()[2].dispatchEvent(new Event("input"));
+                el("blockCommit").click();
+                await wait("edit inline formula", () => ready() && inline()[2]?.value === "m < n" && el("blockList").firstElementChild.textContent.includes("m < n"));
+                el("insertMath").click();
+                input("mathSource","r^2");
+                el("mathConfirm").click();
+                await wait("insert formula block", () => ready() && display()?.value === "r^2" && el("blockList").children.length === 3);
+                display().value = "\\sqrt{z}";
+                display().dispatchEvent(new Event("input"));
+                el("blockSave").click();
+                await wait("save edited formula block", () => !el("blockEditor").open &&
+                    el("reader").querySelectorAll(".formula-ready math").length === 5 && read(".formula-display math msqrt"));
+                await source(".formula-display", "\\sqrt{z}");
             }
             if (window.testTemplates) {
                 el("workspace").click();

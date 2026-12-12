@@ -1,3 +1,4 @@
+import { inlineLeaf, rangePreview, mathControls, mathField, mathError } from "./inline-edit.js";
 import { tableEditor } from "./table-edit.js";
 
 const $ = id => document.getElementById(id);
@@ -7,27 +8,25 @@ const types = {
     NodeCallout: "提示", NodeMathBlock: "公式", NodeAttributeView: "数据库",
 };
 
-function leaves(node, path, result, skipTable) {
+function leaves(node, path, result, skipTable, parent) {
     if (skipTable && node.Type === "NodeTable") return skipTable();
     const children = node.Children || [];
-    let value;
-    if (["NodeText", "NodeCodeBlockCode", "NodeCodeSpanContent", "NodeMathBlockContent"].includes(node.Type)) {
-        value = node.Data ?? "";
-    } else if (node.Type === "NodeTextMark") {
-        value = node.TextMarkTextContent;
+    let leaf;
+    if (["NodeText", "NodeTextMark", "NodeMathBlockContent"].includes(node.Type)) {
+        leaf = inlineLeaf(node, parent);
+    } else if (["NodeCodeBlockCode", "NodeCodeSpanContent"].includes(node.Type)) {
+        leaf = {value:node.Data ?? "", label:"文本"};
     } else if (!children.length && ["NodeParagraph", "NodeHeading"].includes(node.Type)) {
-        value = "";
+        leaf = {value:"", label:types[node.Type], plain:true, empty:true};
     }
-    if (typeof value === "string") {
-        result.push({path, value, label: node.TextMarkType || types[node.Type] || "文本"});
-    }
-    children.forEach((child, i) => leaves(child, [...path, i], result, skipTable));
+    if (typeof leaf?.value === "string") result.push({...leaf, path});
+    children.forEach((child, i) => leaves(child, [...path, i], result, skipTable, node));
 }
 
 export function blockEditor(api, onSaved) {
     const panel = $("blockEditor");
     let key, doc, index, pending = false;
-    let activeField, table;
+    let activeField, table, readRange;
     const fields = new Map();
     const undo = [], redo = [];
     const controls = document.createElement("div");
@@ -71,7 +70,7 @@ export function blockEditor(api, onSaved) {
         $("blockBookmark").disabled = !block?.ID;
         $("tag").disabled = !editable;
         $("tag").value = "";
-        $("level").disabled = $("ref").disabled = !editable;
+        appendMath.disabled = $("level").disabled = $("ref").disabled = !editable;
         $("level").value = String(block?.HeadingLevel || 0);
         $("up").disabled = index <= 0;
         $("down").disabled = index >= doc.Children.length - 1;
@@ -86,6 +85,7 @@ export function blockEditor(api, onSaved) {
         pane.replaceChildren();
         fields.clear();
         activeField = null;
+        readRange = null;
         $("formats").hidden = $("tag").hidden = block?.Type === "NodeTable";
         if (block?.Type === "NodeTable") {
             table = tableEditor(pane, block, index, edit => apply([edit], index), row);
@@ -104,19 +104,25 @@ export function blockEditor(api, onSaved) {
             label.textContent = leaf.label;
             const area = document.createElement("textarea");
             area.value = leaf.value;
+            // Compare with the WebView’s newline-normalized initial value.
+            leaf.initial = area.value;
             area.rows = Math.min(14, Math.max(2, leaf.value.split("\n").length));
             label.append(area);
             area.onfocus = () => { activeField = area; };
             fields.set(area, leaf);
             pane.append(label);
+            if (leaf.math) mathField(area, pane, leaf.math);
         }
+        readRange = rangePreview(pane, fields, () => { activeField = null; });
         if (!nested && !fragments.length) pane.textContent = "此块没有可编辑的文本。未识别的字段会保留在文档中。";
     }
 
     function changes() {
         const edits = table?.changes() ?? [];
         for (const [area, leaf] of fields) {
-            if (area.value !== leaf.value) edits.push({kind: "text", path: leaf.path, text: area.value});
+            if (area.value === leaf.initial) continue;
+            if (leaf.math) edits.push({kind:"math", edit:{kind:"replace", path:leaf.path, source:area.value}});
+            else edits.push({kind: "text", path: leaf.path, text: area.value});
         }
         if (!$("level").disabled && Number($("level").value) !== (doc.Children[index].HeadingLevel || 0)) {
             edits.push({kind: "heading", index, level: Number($("level").value)});
@@ -153,10 +159,12 @@ export function blockEditor(api, onSaved) {
         $("blockError").textContent = "";
         try {
             await operation();
+            return true;
         } catch (e) {
             // A write may have committed before a reload failed. Never replay
             // stale input or block paths against the newly committed revision.
             $("blockError").textContent = (split.inert ? "操作已保存，请关闭后重新打开块编辑器。" : "") + String(e);
+            return split.inert;
         } finally {
             finishOperation();
         }
@@ -172,6 +180,12 @@ export function blockEditor(api, onSaved) {
 
     function apply(extra, next, close = false) {
         return perform(async () => {
+            for (const [area, leaf] of fields) {
+                if (leaf.math && area.value !== leaf.initial) {
+                    const error = mathError(area.value, leaf.math === "inline");
+                    if (error) throw new Error(error);
+                }
+            }
             const edits = [...changes(), ...extra];
             if (!edits.length) {
                 if (close) panel.close();
@@ -202,19 +216,45 @@ export function blockEditor(api, onSaved) {
         });
     }
 
-    for (const button of $("formats").querySelectorAll("button")) {
-        button.onmousedown = event => event.preventDefault();
-        button.onclick = () => {
-            const leaf = fields.get(activeField);
-            if (!leaf || activeField.selectionStart === activeField.selectionEnd) {
-                $("blockError").textContent = "请先在一个文本框中选中要设置格式的文字";
+    function selectionEdit(style) {
+        const selected = readRange?.();
+        if (selected?.error) {
+            $("blockError").textContent = selected.error;
+            return;
+        }
+        if (selected?.kind === "format_range") {
+            if (style) return apply([{...selected, style}], index);
+            $("blockError").textContent = "转为公式时请选择同一个普通文本片段中的文字。";
+            return;
+        }
+        const area = selected?.area ?? activeField;
+        const leaf = fields.get(area);
+        const start = selected?.start ?? area?.selectionStart;
+        const end = selected?.end ?? area?.selectionEnd;
+        if (!leaf || start === end) {
+            $("blockError").textContent = style ? "请先在预览或文本框中选中文字。" : "请在普通文本中选中公式源码。";
+            return;
+        }
+        // An empty paragraph gains a text child before the selection edit.
+        const path = leaf.empty ? [...leaf.path, 0] : leaf.path;
+        if (style) {
+            if (!leaf.basic && !leaf.empty) {
+                $("blockError").textContent = "只能为普通文字和基础样式片段设置格式。";
                 return;
             }
-            // Empty paragraphs gain a text child when the first edit is applied.
-            const path = leaf.path.length === 1 ? [...leaf.path, 0] : leaf.path;
-            apply([{kind:"format", path, start:activeField.selectionStart,
-                end:activeField.selectionEnd, style:button.dataset.style}], index);
-        };
+            return apply([{kind:"format", path, start, end, style}], index);
+        }
+        if (!leaf.plain || (!leaf.basic && !leaf.empty)) {
+            $("blockError").textContent = "只能将普通文本选区转为行内公式。";
+            return;
+        }
+        const error = mathError(area.value.slice(start, end), true);
+        if (error) $("blockError").textContent = error;
+        else apply([{kind:"math", edit:{kind:"convert", path, start, end}}], index);
+    }
+    for (const button of $("formats").querySelectorAll("button[data-style]")) {
+        button.onmousedown = event => event.preventDefault();
+        button.onclick = () => selectionEdit(button.dataset.style);
     }
     $("up").onclick = () => apply([{kind: "move", index, to: index - 1}], index - 1);
     $("down").onclick = () => apply([{kind: "move", index, to: index + 1}], index + 1);
@@ -231,6 +271,10 @@ export function blockEditor(api, onSaved) {
         apply([{kind:"table", edit:{kind:"create", index:at, rows:2, columns:3}}], at);
     };
     $("insert").after(insertTable);
+    const appendMath = mathControls((inline, source) => {
+        const at = inline ? index : Math.min(index + 1, doc.Children.length);
+        return apply([{kind:"math", edit:{kind:inline ? "append" : "create", index:at, source}}], at);
+    }, () => selectionEdit(null));
     $("deleteBlock").onclick = () => {
         if (confirm("删除所选块及其全部子块？可以从历史版本恢复。")) apply([{kind: "delete", index}], index);
     };

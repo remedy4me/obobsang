@@ -40,6 +40,18 @@ python3 tests/rich_compat.py --against-fixtures "$out"/body/*/*.sy
 python3 tests/rich_compat.py --edited-title "$out"/title/*/*-title01.sy
 ```
 
+数学公式兼容测试还需 Node 和原项目自带的 KaTeX。以下命令分别检查原始样本、跨片段格式、编辑后的原版读写和本地 MathML 转换。指定自定义 Cargo 构建目录时将 `target/debug/obobsang` 替换为实际路径。
+
+```sh
+out=$(mktemp -d)
+python3 tests/math_compat.py
+cargo run --locked --no-default-features --example math_interop -- "$out"
+python3 tests/math_compat.py --stage formatted "$out"/formatted/*/*.sy
+python3 tests/math_compat.py --stage edited "$out"/edited/*/*.sy
+cargo build --locked
+python3 tests/math_render.py target/debug/obobsang ../siyuanVIP/app/guide
+```
+
 在 Linux 图形会话中运行真实 WebView 测试。使用同一临时目录依次执行两次，第一轮验证编辑和历史，第二轮验证重启、导入和引用跳转。smoke 功能会自动操作隔离测试库并退出，仅供测试。常规运行或分发请使用默认功能。
 
 ```sh
@@ -115,7 +127,14 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 
 ### 选区格式
 
-在块编辑器的单个文本框里选中文字，可设置粗体、斜体、下划线、删除线、高亮和行内代码，重复点击可切换。应用格式会同时保存当前块的修改。引用、标签等有独立语义的片段暂不能拆分。
+在「块编辑」中可在文本框内选字，也可以在同一段落或标题上方的预览行中跨片段拖选。支持粗体、斜体、下划线、删除线、高亮和行内代码。整段选区都有该格式时再点一次可取消。应用格式会同时保存当前块的修改。不能跨越段落、引用、链接、标签、图片或公式。
+
+### 数学公式
+
+- 在「块编辑」的普通段落或标题里用「＋ 行内公式」追加公式，也可以选中一段普通文字并点「选区转公式」。点「＋ 公式块」在当前顶层块后插入独立公式。输入 LaTeX 源码，省略外围的美元符号。行内公式只能写一行，单条最多 32 KiB。已有公式可以在对应块内修改。富标题和富单元格中的公式只读。
+- Markdown 文件导入与双栏预览识别 `$x^2$` 和独立的 `$$…$$`。独立公式的起止符可以各占一行。阅读时点击公式查看源码，文档内查找按源码匹配并突出显示整条公式。
+- 应用按可见区域分批调用本机 Rust 子进程，用 math-core 转为 MathML，WebView 仅重建允许的数学元素与属性。每批最多 32 条、合计 64 KiB，超时为 3 秒。排版不执行外部 TeX 命令，不下载字体或脚本。自定义宏、链接、部分环境及过于复杂的公式会显示源码，排版依赖系统数学字体。
+- 旧库首次以可写方式打开时，对仍与原有结构投影一致的正文更新实体解码、公式分段和全文索引，不改变文档原件、结构、修订号、更新时间或历史。手动修改且不匹配的正文保留。
 
 ### 文档组织和导出
 

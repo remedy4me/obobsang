@@ -475,6 +475,10 @@ queue(async () => {
     await win.onCloseRequested(event => {
         event.preventDefault();
         if (document.querySelector('dialog[aria-busy="true"]')) return;
+        if ($("mathDialog")?.open) {
+            $("mathError").textContent = "请先插入并保存公式，或取消编辑";
+            return;
+        }
         if ($("ocrDialog")?.open) {
             $("ocrError").textContent = "请先保存或关闭图片文字校对";
             return;

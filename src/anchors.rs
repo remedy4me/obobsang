@@ -132,12 +132,7 @@ impl Projection {
             return;
         }
         match node["Type"].as_str().unwrap_or_default() {
-            "NodeTextMark" => self.text(
-                node["TextMarkTextContent"]
-                    .as_str()
-                    .or_else(|| node["TextMarkInlineMathContent"].as_str())
-                    .unwrap_or(""),
-            ),
+            "NodeTextMark" => self.text(&crate::siyuan::mark_text(node)),
             "NodeText"
             | "NodeLinkText"
             | "NodeCodeSpanContent"

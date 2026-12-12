@@ -104,7 +104,7 @@ impl Store {
             }
             _ => {
                 block["Children"] = json!([{"Type":"NodeTextMark","TextMarkType":"a",
-             "TextMarkAHref":path,"TextMarkTextContent":filename}])
+             "TextMarkAHref":path,"TextMarkTextContent":crate::siyuan::encode_mark(filename)}])
             }
         }
         blocks::touch(&mut root, &now)?;

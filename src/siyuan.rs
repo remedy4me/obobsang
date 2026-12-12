@@ -14,7 +14,7 @@ pub(crate) fn check_size(len: usize) -> Result<()> {
 
 // Native titles are literal IAL text, never Markdown. Lute decodes the
 // newline marker before HTML references, exactly once.
-fn entity(input: &str) -> Option<(char, usize)> {
+pub(crate) fn entity(input: &str) -> Option<(char, usize)> {
     if let Some(number) = input.strip_prefix('#') {
         let (digits, radix) = match number.strip_prefix(['x', 'X']) {
             Some(hex) => (hex, 16),
@@ -76,12 +76,33 @@ pub(crate) fn decode_entities(mut input: &str) -> String {
     text
 }
 
-fn encode_title(title: &str) -> String {
+pub(crate) fn encode_mark(title: &str) -> String {
     title
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+pub(crate) fn inline_math(node: &Value) -> bool {
+    node["TextMarkType"]
+        .as_str()
+        .is_some_and(|s| s.split_whitespace().any(|k| k == "inline-math"))
+}
+
+pub(crate) fn mark_text(node: &Value) -> String {
+    let text = node["TextMarkTextContent"].as_str();
+    let math = node["TextMarkInlineMathContent"].as_str();
+    let value = if inline_math(node) {
+        math.or(text)
+    } else {
+        text.or(math)
+    };
+    decode_entities(value.unwrap_or_default())
+}
+
+fn encode_title(title: &str) -> String {
+    encode_mark(title)
         .replace('{', "&#123;")
         .replace('}', "&#125;")
         // Protect the prefix too, in case the next character is a line break.
@@ -219,6 +240,65 @@ pub(crate) fn migrate_titles(db: &Connection) -> Result<()> {
     Ok(())
 }
 
+// Only replace a cached body that exactly matches the legacy projection.
+// Independent plain-text edits, document bytes and history stay authoritative.
+pub(crate) fn upgraded_body(raw: &str, body: &str) -> Option<String> {
+    let root: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}')).ok()?;
+    if root["Type"] != "NodeDocument" || !root["Children"].is_array() {
+        return None;
+    }
+    let mut text = String::new();
+    render(&root, &mut text, true);
+    if text.trim_end() != body {
+        return None;
+    }
+    text.clear();
+    render(&root, &mut text, false);
+    text.truncate(text.trim_end().len());
+    (text != body && text.len() <= 8 * 1024 * 1024 && !text.contains('\0')).then_some(text)
+}
+
+pub(crate) fn migrate_bodies(db: &Connection) -> Result<()> {
+    if db.execute(
+        "INSERT OR IGNORE INTO migrations(name) VALUES('body-mark-entities-v1')",
+        [],
+    )? == 0
+    {
+        return Ok(());
+    }
+    // Stream by primary key, keeping one document in memory. Ids are positive
+    // and no trigger may increment revisions during this maintenance update.
+    let mut select=db.prepare("SELECT id,structure,body FROM notes
+        WHERE id>? AND structure IS NOT NULL AND (instr(body,'&') OR instr(structure,'NodeMathBlock')
+        OR instr(structure,'NodeKramdown') OR instr(structure,'TextMarkInlineMathContent'))
+        ORDER BY id LIMIT 1")?;
+    let enabled = DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER;
+    let old = db.db_config(enabled)?;
+    db.set_db_config(enabled, false)?;
+    let mut id = 0i64;
+    loop {
+        let replacement = {
+            let mut rows = select.query([id])?;
+            let Some(row) = rows.next()? else { break };
+            id = row.get(0)?;
+            upgraded_body(
+                row.get_ref(1)?.as_str().unwrap_or_default(),
+                row.get_ref(2)?.as_str().unwrap_or_default(),
+            )
+        };
+        if let Some(body) = replacement {
+            db.execute("INSERT INTO search(search,rowid,title,body) SELECT 'delete',id,title,body FROM notes WHERE id=?",[id])?;
+            db.execute("UPDATE notes SET body=? WHERE id=?", params![body, id])?;
+            db.execute(
+                "INSERT INTO search(rowid,title,body) SELECT id,title,body FROM notes WHERE id=?",
+                [id],
+            )?;
+        }
+    }
+    db.set_db_config(enabled, old)?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct Header {
     #[serde(rename = "Spec", alias = "spec", alias = "SPEC")]
@@ -265,7 +345,7 @@ pub fn parse(raw: &str) -> Result<(String, Draft)> {
         crate::rich_table::validate(raw, &root)?;
     }
     let mut body = String::new();
-    render(&root, &mut body);
+    render(&root, &mut body, false);
     Ok((
         id.into(),
         Draft {
@@ -280,7 +360,7 @@ pub fn parse(raw: &str) -> Result<(String, Draft)> {
     ))
 }
 
-fn render(node: &Value, out: &mut String) {
+fn render(node: &Value, out: &mut String, legacy: bool) {
     let kind = node["Type"].as_str().unwrap_or("");
     match kind {
         "NodeHeading" => {
@@ -295,6 +375,15 @@ fn render(node: &Value, out: &mut String) {
         "NodeCodeBlock" => out.push_str("\n```\n"),
         "NodeSoftBreak" | "NodeHardBreak" => out.push('\n'),
         "NodeThematicBreak" => out.push_str("\n---\n"),
+        "NodeKramdownSpanIAL"
+        | "NodeKramdownBlockIAL"
+        | "NodeMathBlockOpenMarker"
+        | "NodeMathBlockCloseMarker"
+            if !legacy =>
+        {
+            return;
+        }
+        "NodeTextMark" if !legacy => out.push_str(&mark_text(node)),
         "NodeTextMark" => out.push_str(
             node["TextMarkTextContent"]
                 .as_str()
@@ -312,11 +401,12 @@ fn render(node: &Value, out: &mut String) {
     }
     if let Some(nodes) = node["Children"].as_array() {
         for child in nodes {
-            render(child, out)
+            render(child, out, legacy)
         }
     }
     match kind {
         "NodeCodeBlock" => out.push_str("\n```\n\n"),
+        "NodeMathBlock" if !legacy => out.push_str("\n\n"),
         "NodeParagraph" | "NodeHeading" | "NodeTable" | "NodeCallout" => out.push_str("\n\n"),
         "NodeTableCell" => out.push('\t'),
         "NodeTableRow" => out.push('\n'),

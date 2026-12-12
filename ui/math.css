@@ -1,0 +1,10 @@
+.formula{cursor:pointer;color:inherit;border-radius:5px}
+.formula:hover,.formula:focus-visible{background:var(--active);outline:1px solid var(--line)}
+.formula-inline{display:inline-block;vertical-align:baseline;max-width:100%}
+.formula-display{display:block;overflow:auto;padding:.65em .8em;margin:.55em 0;text-align:center}
+.formula-ready math{color:inherit;font-family:math,"STIX Two Math","Cambria Math","Latin Modern Math",serif}
+.formula-ready.formula-display math{margin:0 auto}
+.formula-fallback{white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,monospace}
+.formula-fallback.formula-display{background:var(--side)}
+#formulaDialog{width:min(92vw,700px);max-height:88vh}
+#formulaSource{margin:0;max-height:62vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--side);padding:14px;line-height:1.6;border-radius:8px;user-select:text}

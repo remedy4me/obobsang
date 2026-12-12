@@ -61,7 +61,7 @@ fn escape(text: &str) -> String {
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
-            '\\' | '[' | ']' | '*' | '_' | '`' | '~' => {
+            '\\' | '[' | ']' | '*' | '_' | '`' | '~' | '$' => {
                 out.push('\\');
                 out.push(ch);
             }
@@ -147,28 +147,21 @@ fn mark(node: &Value, rich: bool) -> String {
         "TextMarkTextContent"
     };
     let raw = node[field].as_str().unwrap_or_default();
-    // Lute HTML-escapes the visible fields of projected marks. NodeText
-    // and local editor marks store literal text and must not be decoded.
-    let decoded;
-    let text = if rich {
-        decoded = decode_entities(raw)
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
-        decoded.as_str()
-    } else {
-        raw
-    };
+    // Lute stores entities in mark fields, but not NodeText or display
+    // equations. Decode exactly once before choosing Markdown delimiters.
+    let decoded = decode_entities(raw)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let text = decoded.as_str();
     let mut value = if has("inline-math") {
-        text.split('\n')
-            .map(|line| {
-                let safe = line
-                    .replace('&', "&amp;")
-                    .replace('<', "&lt;")
-                    .replace('$', "\\$");
-                format!("${safe}$")
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+        if rich {
+            text.split('\n')
+                .map(|line| format!("${}$", line.replace('&', "&amp;").replace('<', "&lt;")))
+                .collect::<Vec<_>>()
+                .join("\n")
+        } else {
+            format!("${text}$")
+        }
     } else if has("code") {
         // Close the span before a table line break so <br> is not
         // displayed as part of the code itself.

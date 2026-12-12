@@ -1,0 +1,19 @@
+#formats,.inspector>.row:last-child{display:flex;flex-wrap:wrap;align-items:center}
+#formats button,.inspector>.row:last-child button{padding:6px 8px;font-size:13px}
+#convertMath,#appendMath{color:var(--muted)}
+#inlineRanges{margin-bottom:12px;font-size:12px;color:var(--muted)}
+.inlineRange{margin:6px 0;border:1px solid var(--line);border-radius:7px;padding:8px;color:var(--ink);font-size:var(--editor-size,17px);line-height:1.8;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;-webkit-user-select:text;user-select:text}
+.inlineRange [data-styles~=strong]{font-weight:bold}
+.inlineRange [data-styles~=em]{font-style:italic}
+.inlineRange [data-styles~=mark]{background:var(--active)}
+.inlineRange [data-styles~=code]{font-family:monospace;background:var(--side)}
+.inlineRange [data-styles~=u]{text-decoration:underline}
+.inlineRange [data-styles~=s]{text-decoration:line-through}
+.inlineRange [data-styles~=u][data-styles~=s]{text-decoration:underline line-through}
+#mathDialog{width:min(94vw,520px)}
+#mathSource,#fields textarea[data-math]{font:15px/1.6 monospace}
+#mathSource{margin:10px 0;padding:12px;background:var(--side);width:100%;border-radius:8px}
+#mathSource:focus{outline:2px solid #79a496}
+#mathPreview,.mathFieldPreview{overflow:auto;overflow-wrap:anywhere;margin:6px 0 14px;max-height:25vh}
+#mathError{color:#b04530}
+#mathConfirm{color:white;background:var(--accent)}

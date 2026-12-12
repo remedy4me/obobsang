@@ -19,6 +19,9 @@ enum Action {
         version: String,
         text: String,
     },
+    RenderMath {
+        items: Vec<obobsang::math::Formula>,
+    },
     OcrLanguages,
     OcrRecognize {
         id: i64,
@@ -279,6 +282,7 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
+        Action::RenderMath { items } => return Ok(json!(obobsang::math::render(items)?)),
         Action::OcrLanguages => return Ok(json!(obobsang::ocr_engine::languages()?)),
         Action::OcrRecognize {
             id,
@@ -391,6 +395,7 @@ fn run(
             Value::Null
         }
         Action::OcrRecognize { .. }
+        | Action::RenderMath { .. }
         | Action::OcrLanguages
         | Action::Preview { .. }
         | Action::RunPlugin { .. }
@@ -477,7 +482,7 @@ fn run(
             store.move_note(id, revision, parent, book)?;
             Value::Null
         }
-        Action::Document { id, revision } => store.document(id, revision)?,
+        Action::Document { id, revision } => store.display_document(id, revision)?,
         Action::Edit {
             id,
             revision,
@@ -687,6 +692,16 @@ fn main() {
     {
         let status = obobsang::plugin_runtime::worker();
         std::process::exit(if status.is_ok() { 0 } else { 1 });
+    }
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == obobsang::math::WORKER_FLAG)
+    {
+        std::process::exit(if obobsang::math::worker().is_ok() {
+            0
+        } else {
+            1
+        });
     }
     let builder = tauri::Builder::default();
     #[cfg(feature = "smoke")]

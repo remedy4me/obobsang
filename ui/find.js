@@ -1,3 +1,4 @@
+import {formulaText} from "./math.js";
 // Index adjacent inline text together, but never join distinct paragraphs.
 const breaks = new Set(["ARTICLE","DIV","P","H1","H2","H3","H4","H5","H6","LI","PRE",
     "BR","HR","IMG","VIDEO","AUDIO","BLOCKQUOTE","TD","TH","TR"]);
@@ -21,9 +22,18 @@ function readerIndex(root) {
             return;
         }
         if (node.hidden) return;
-        const block = breaks.has(node.tagName);
+        const latex = formulaText(node);
+        const block = breaks.has(node.tagName) || (latex !== undefined && node.classList.contains("formula-display"));
         if (block) boundary();
-        for (const child of node.childNodes) visit(child);
+        if (latex !== undefined) {
+            if (latex.length) {
+                runs.push({node, start:length, formula:true});
+                chunks.push(latex);
+                length += latex.length;
+            }
+        } else {
+            for (const child of node.childNodes) visit(child);
+        }
         if (block) boundary();
     }
     visit(root);
@@ -41,8 +51,13 @@ function readerIndex(root) {
         range(start,end) {
             const left = locate(start), right = locate(end-1);
             const range = document.createRange();
-            range.setStart(left.node,start-left.start);
-            range.setEnd(right.node,end-right.start);
+            // A symbol can span several TeX characters or disappear into
+            // layout. Highlight the expression as a unit for source hits.
+            if (left.formula && left === right) return left.node;
+            if (left.formula) range.setStartBefore(left.node);
+            else range.setStart(left.node,start-left.start);
+            if (right.formula) range.setEndAfter(right.node);
+            else range.setEnd(right.node,end-right.start);
             return range;
         }
     };
@@ -169,7 +184,7 @@ export function documentFind() {
         } else {
             range = sourceIndex.range(start,end);
             // Preformatted code and wide tables can scroll independently.
-            for (let node = range.startContainer.parentElement; node && node !== reader; node = node.parentElement) {
+            for (let node = (range.startContainer || range).parentElement; node && node !== reader; node = node.parentElement) {
                 if (node.scrollWidth <= node.clientWidth) continue;
                 const rect = range.getBoundingClientRect();
                 node.scrollLeft += rect.left-node.getBoundingClientRect().left-(node.clientWidth-rect.width)/2;
@@ -185,10 +200,10 @@ export function documentFind() {
     const changes = new MutationObserver(() => {
         if (source === reader) {
             sourceIndex = null;
-            if (range && !reader.contains(range.startContainer)) {
+            if (range && !reader.contains(range.startContainer || range)) {
                 range = null;
                 overlay.replaceChildren();
-            }
+            } else schedule();
         }
     });
     function search(reverse = false) {

@@ -1,7 +1,7 @@
 //! Markdown preview emits inert tokens, never HTML or a link destination.
 //! A flat stream keeps the IPC payload shallow for nested lists and quotes.
-use crate::{Error, Result};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag};
+use crate::{Error, Result, md_import::Markdown};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Tag};
 use serde_json::{Value, json};
 
 const MAX_BYTES: usize = 1024 * 1024;
@@ -11,10 +11,9 @@ pub fn parse(text: &str) -> Result<Value> {
     if text.len() > MAX_BYTES {
         return Err(Error::Invalid("正文超过 1 MiB，已暂停实时预览"));
     }
-    let parser = Parser::new_ext(
-        text,
-        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS,
-    );
+    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+    let markdown = Markdown::new(&normalized);
+    let parser = markdown.events();
     let mut tokens = Vec::new();
     let mut depth = 0;
     for event in parser {
@@ -79,6 +78,8 @@ pub fn parse(text: &str) -> Result<Value> {
                 json!(["close"])
             }
             Event::Text(s) | Event::Html(s) | Event::InlineHtml(s) => json!(["text", s.as_ref()]),
+            Event::InlineMath(s) => json!(["math", s.as_ref(), false]),
+            Event::DisplayMath(s) => json!(["math", s.as_ref(), true]),
             Event::Code(s) => json!(["code", s.as_ref()]),
             Event::SoftBreak => json!(["text", "\n"]),
             Event::HardBreak => json!(["br"]),

@@ -5,8 +5,6 @@ use rquickjs::{Context, Function, Promise, Runtime};
 use serde::{Deserialize, Serialize};
 use std::{
     io::{self, Read, Write},
-    process::{Command, Stdio},
-    thread,
     time::{Duration, Instant},
 };
 
@@ -29,7 +27,8 @@ pub struct PluginCommand {
 }
 
 const LIMIT: u64 = 512 * 1024;
-const FAILURE: Error = Error::Invalid("插件运行失败，可能使用了不支持的功能或超出资源限制");
+const FAILURE_MESSAGE: &str = "插件运行失败，可能使用了不支持的功能或超出资源限制";
+const FAILURE: Error = Error::Invalid(FAILURE_MESSAGE);
 pub const WORKER_FLAG: &str = "--obobsang-plugin-worker";
 
 impl Store {
@@ -77,39 +76,7 @@ impl Invocation {
     }
 
     pub fn run(self) -> Result<PluginOutput> {
-        let mut child = Command::new(std::env::current_exe()?)
-            .arg(WORKER_FLAG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut input = child.stdin.take().ok_or(FAILURE)?;
-        let output = child.stdout.take().ok_or(FAILURE)?;
-        // Read concurrently so a long message cannot block the worker on a full pipe.
-        let reader = thread::spawn(move || {
-            let mut bytes = Vec::new();
-            output.take(LIMIT + 1).read_to_end(&mut bytes)?;
-            Ok::<_, io::Error>(bytes)
-        });
-        let writer = thread::spawn(move || serde_json::to_writer(&mut input, &self));
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Error::Invalid("插件运行超时"));
-            }
-            thread::sleep(Duration::from_millis(10));
-        };
-        let bytes = reader.join().map_err(|_| FAILURE)??;
-        writer.join().map_err(|_| FAILURE)?.map_err(|_| FAILURE)?;
-        if !status.success() || bytes.len() as u64 > LIMIT {
-            return Err(FAILURE);
-        }
-        serde_json::from_slice(&bytes).map_err(|_| FAILURE)
+        crate::worker::invoke(self, WORKER_FLAG, LIMIT, FAILURE_MESSAGE, "插件运行超时")
     }
 }
 

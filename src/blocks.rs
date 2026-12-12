@@ -6,6 +6,17 @@ use serde_json::{Value, json};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    Math {
+        edit: crate::math_edit::MathEdit,
+    },
+    FormatRange {
+        parent: Vec<usize>,
+        first: usize,
+        start: usize,
+        last: usize,
+        end: usize,
+        style: String,
+    },
     Table {
         edit: crate::table_edit::TableEdit,
     },
@@ -117,11 +128,15 @@ fn edit_text(root: &mut Value, path: &[usize], text: &str, now: &str) -> Result<
         touch(node, now)?;
     }
     match node["Type"].as_str() {
-        Some("NodeText" | "NodeCodeBlockCode" | "NodeCodeSpanContent" | "NodeMathBlockContent") => {
+        Some("NodeText" | "NodeCodeBlockCode" | "NodeCodeSpanContent") => {
             node["Data"] = json!(text)
         }
-        Some("NodeTextMark") if node["TextMarkTextContent"].is_string() => {
-            node["TextMarkTextContent"] = json!(text)
+        Some("NodeTextMark")
+            if node["TextMarkTextContent"].is_string()
+                && !siyuan::inline_math(node)
+                && node.get("TextMarkInlineMathContent").is_none() =>
+        {
+            node["TextMarkTextContent"] = json!(siyuan::encode_mark(text))
         }
         Some("NodeParagraph" | "NodeHeading")
             if node["Children"].is_null()
@@ -203,6 +218,36 @@ fn toggle_task(node: &mut Value, block: &str, checked: bool, now: &str) -> Resul
 }
 
 impl Store {
+    /// The WebView edits visible text. Keep serialized sources, including rich
+    /// title JSON and rich cell Kramdown, opaque and untouched.
+    pub fn display_document(&self, id: i64, revision: i64) -> Result<Value> {
+        fn decode(node: &mut Value) {
+            if let Some(Value::String(bookmark)) = node
+                .get_mut("Properties")
+                .and_then(|props| props.get_mut("bookmark"))
+            {
+                *bookmark = crate::attributes::decode(bookmark);
+            }
+            if node["Type"] == "NodeTextMark" {
+                for key in ["TextMarkTextContent", "TextMarkInlineMathContent"] {
+                    if let Some(Value::String(text)) = node.get_mut(key)
+                        && text.contains('&')
+                    {
+                        *text = siyuan::decode_entities(text);
+                    }
+                }
+            }
+            if let Some(Value::Array(children)) = node.get_mut("Children") {
+                for child in children {
+                    decode(child);
+                }
+            }
+        }
+        let mut doc = self.document(id, revision)?;
+        decode(&mut doc);
+        Ok(doc)
+    }
+
     pub fn document(&self, id: i64, revision: i64) -> Result<Value> {
         let (structure, source_id, title, body, current): (
             Option<String>,
@@ -296,6 +341,22 @@ impl Store {
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::Math { edit } => crate::math_edit::apply(&self.0, &mut root, edit, &now)?,
+                Edit::FormatRange {
+                    parent,
+                    first,
+                    start,
+                    last,
+                    end,
+                    style,
+                } => crate::format::range(
+                    &mut root,
+                    &parent,
+                    (first, start),
+                    (last, end),
+                    &style,
+                    &now,
+                )?,
                 Edit::Table { edit } => crate::table_edit::apply_cached(
                     &self.0,
                     &mut root,
@@ -333,7 +394,8 @@ impl Store {
                             .ok_or_else(invalid)?
                             .remove("bookmark");
                     } else {
-                        node["Properties"]["bookmark"] = json!(label.trim())
+                        node["Properties"]["bookmark"] =
+                            json!(crate::attributes::encode("bookmark", &label)?)
                     }
                 }
                 Edit::Tag { index, label } => {
@@ -352,7 +414,7 @@ impl Store {
                     if block["Children"].is_null() {
                         block["Children"] = json!([])
                     }
-                    block["Children"].as_array_mut().ok_or_else(invalid)?.push(json!({"Type":"NodeTextMark","TextMarkType":"tag","TextMarkTextContent":label}));
+                    block["Children"].as_array_mut().ok_or_else(invalid)?.push(json!({"Type":"NodeTextMark","TextMarkType":"tag","TextMarkTextContent":siyuan::encode_mark(label)}));
                 }
                 Edit::Text { path, text } => edit_text(&mut root, &path, &text, &now)?,
                 Edit::Insert {
@@ -407,7 +469,7 @@ impl Store {
                     }
                     block["Children"].as_array_mut().ok_or_else(invalid)?.push(json!({
          "Type":"NodeTextMark","TextMarkType":"block-ref","TextMarkBlockRefID":target,
-         "TextMarkBlockRefSubtype":"s","TextMarkTextContent":label
+         "TextMarkBlockRefSubtype":"s","TextMarkTextContent":siyuan::encode_mark(&label)
       }));
                 }
             }

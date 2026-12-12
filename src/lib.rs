@@ -12,6 +12,8 @@ mod format;
 pub mod graph;
 pub mod local_sync;
 pub mod markdown;
+pub mod math;
+pub mod math_edit;
 pub mod mcp;
 pub mod md_import;
 pub mod navigation;
@@ -31,6 +33,7 @@ mod siyuan;
 pub mod table_edit;
 pub mod templates;
 pub mod title_edit;
+mod worker;
 pub mod workspace;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -166,6 +169,7 @@ impl Store {
              DROP INDEX IF EXISTS by_book;",
         )?;
         siyuan::migrate_titles(&tx)?;
+        siyuan::migrate_bodies(&tx)?;
         if tx.execute(
             "INSERT OR IGNORE INTO migrations(name) VALUES('inline-title-index-v1')",
             [],
@@ -392,7 +396,7 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn restore(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
-        let (d, structure) = self.0.query_row(
+        let (mut d, structure): (Draft, Option<String>) = self.0.query_row(
             "SELECT title,body,structure FROM history WHERE note=? AND revision=?",
             params![id, version],
             |r| {
@@ -405,6 +409,11 @@ impl Store {
                 ))
             },
         )?;
+        if let Some(raw) = structure.as_deref()
+            && let Some(body) = siyuan::upgraded_body(raw, &d.body)
+        {
+            d.body = body;
+        }
         self.write_revision(id, revision, d, structure)
     }
 }

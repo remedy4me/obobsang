@@ -33,6 +33,7 @@ rusqlite = { version = "0.37", features = ["bundled","backup"] }
 serde = {version = "1", features = ["derive"]}
 serde_json = {version="1", features=["raw_value"]}
 thiserror = "2"
+math-core = "0.9.1"
 
 [build-dependencies]
 tauri-build = {version = "2", optional = true}

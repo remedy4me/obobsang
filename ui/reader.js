@@ -1,3 +1,4 @@
+import {formula} from "./math.js";
 import {renderTitle, richCell} from "./rich.js";
 const tags = new Map(Object.entries({
     NodeDocument:"article", NodeParagraph:"p", NodeBlockquote:"blockquote",
@@ -9,7 +10,7 @@ const tags = new Map(Object.entries({
 }));
 const formats = new Map(Object.entries({
     strong:"strong", em:"em", code:"code", kbd:"kbd", mark:"mark", s:"s",
-    u:"u", sub:"sub", sup:"sup", tag:"mark", "inline-math":"code"
+    u:"u", sub:"sub", sup:"sup", tag:"mark"
 }));
 const mediaTypes = new Map(Object.entries({
     png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", gif:"image/gif",
@@ -22,19 +23,35 @@ function blockTarget(href) {
     return /^siyuan:\/\/blocks\/(\d{14}-[a-z0-9]{7})(?:[?#][^\s]*)?$/.exec(href)?.[1];
 }
 
-function mark(node, jump) {
+function mark(node, jump, attachment) {
     const target = blockTarget(node.TextMarkAHref);
     const anchor = node.TextMarkBlockRefID || target;
-    let el = document.createElement(anchor ? "button" : "span");
-    el.textContent = node.TextMarkTextContent || node.TextMarkInlineMathContent || anchor || "";
-    if (anchor) {
-        el.type = "button";
-        el.className = target === anchor ? "reference internal-link" : "reference";
-        el.dataset.target = anchor;
-        el.title = anchor;
-        el.onclick = () => jump(anchor);
-    }
-    for (const type of String(node.TextMarkType || "").split(" ")) {
+    const kinds = new Set(String(node.TextMarkType || "").split(/\s+/));
+    const math = kinds.has("inline-math");
+    const text = node.TextMarkTextContent || node.TextMarkInlineMathContent || anchor || "";
+    let el = math ? formula(node.TextMarkInlineMathContent ?? text,false) : document.createElement("span");
+    if (anchor || attachment) {
+        const link = attachment || document.createElement("button");
+        link.type = "button";
+        if (!attachment) {
+            link.className = target === anchor ? "reference internal-link" : "reference";
+            link.dataset.target = anchor;
+            link.title = anchor;
+            link.textContent = math ? " ↗" : text;
+            link.onclick = () => jump(anchor);
+            if (math) link.setAttribute("aria-label","跳转到引用块 "+anchor);
+        }
+        if (math) {
+            // Both controls are keyboard accessible. A source inspection must
+            // not also navigate away or download a linked attachment.
+            const pair = document.createElement("span");
+            pair.append(el,link);
+            el = pair;
+        } else {
+            el = link;
+        }
+    } else if (!math) el.textContent = text;
+    for (const type of kinds) {
         if (!formats.has(type)) continue;
         const wrap = document.createElement(formats.get(type));
         wrap.append(el);
@@ -170,9 +187,24 @@ export function reader(container, outline, jump, view, download, recognize) {
                 btn.textContent = "↓ " + (node.TextMarkTextContent || file.path);
                 btn.title = "保存至下载目录";
                 btn.onclick = () => download(file.id);
-                return btn;
+                return mark(node,jump,btn);
             }
             if (kind === "NodeTextMark") return mark(node, jump);
+            if (kind === "NodeMathBlock") {
+                const content = node.Children?.find(child => child.Type === "NodeMathBlockContent");
+                const source = content?.Data ?? node.Data;
+                if (typeof source === "string") {
+                    const el = formula(source,true);
+                    if (node.ID) el.dataset.block = node.ID;
+                    if (content?.ID && content.ID !== node.ID) {
+                        const outer = document.createElement("div");
+                        outer.dataset.block = content.ID;
+                        outer.append(el);
+                        return outer;
+                    }
+                    return el;
+                }
+            }
             if (kind === "NodeLink") {
                 const href = node.Children?.find(child => child.Type === "NodeLinkDest")?.Data;
                 if (blockTarget(href)) {
@@ -187,7 +219,7 @@ export function reader(container, outline, jump, view, download, recognize) {
                 btn.onclick = () => view(node.AttributeViewID);
                 return btn;
             }
-            if (kind?.endsWith("Marker") || kind === "NodeKramdownSpanIAL") return document.createTextNode("");
+            if (kind?.endsWith("Marker") || kind === "NodeKramdownSpanIAL" || kind === "NodeKramdownBlockIAL") return document.createTextNode("");
             let tag = tags.get(kind);
             if (kind === "NodeHeading") tag = "h" + Math.min(6,Math.max(1,Number(node.HeadingLevel) || 1));
             if (kind === "NodeList") tag = node.ListData?.Typ === 1 ? "ol" : "ul";

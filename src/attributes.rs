@@ -52,7 +52,7 @@ pub(crate) fn decode(raw: &str) -> String {
     crate::siyuan::decode_title(raw)
 }
 
-fn encode(key: &str, value: &str) -> Result<String> {
+pub(crate) fn encode(key: &str, value: &str) -> Result<String> {
     if value.len() > 65536
         || value
             .chars()
@@ -83,19 +83,17 @@ fn encode(key: &str, value: &str) -> Result<String> {
 
 fn preview(node: &Value) -> String {
     if node["Type"] == "NodeDocument" {
-        return node["Properties"]["title"]
-            .as_str()
-            .unwrap_or_default()
+        return decode(node["Properties"]["title"].as_str().unwrap_or_default())
             .chars()
             .take(60)
             .collect();
     }
     let mut next = node;
     loop {
-        if let Some(text) = next["Data"]
-            .as_str()
-            .or_else(|| next["TextMarkTextContent"].as_str())
-        {
+        if next["Type"] == "NodeTextMark" {
+            return crate::siyuan::mark_text(next).chars().take(60).collect();
+        }
+        if let Some(text) = next["Data"].as_str() {
             return text.chars().take(60).collect();
         }
         let Some(first) = next["Children"].get(0) else {

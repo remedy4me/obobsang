@@ -362,10 +362,8 @@ fn kramdown(node: &Value) -> Result<String> {
                     } else {
                         '"'
                     };
-                    let label = inline["TextMarkTextContent"]
-                        .as_str()
-                        .unwrap_or_default()
-                        .replace(quote, &format!("\\{quote}"));
+                    let label =
+                        crate::siyuan::mark_text(inline).replace(quote, &format!("\\{quote}"));
                     text.push_str(&format!("(({target} {quote}{label}{quote}))"));
                 } else {
                     text.push_str(&markdown::render(inline));

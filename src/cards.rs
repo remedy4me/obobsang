@@ -408,11 +408,19 @@ fn unique_block<'a>(doc: &'a Value, id: &str) -> Option<&'a Value> {
 }
 
 fn text(node: &Value, out: &mut String) {
-    if let Some(s) = node["TextMarkTextContent"]
-        .as_str()
-        .or_else(|| node["Data"].as_str())
-    {
-        out.push_str(s)
+    match node["Type"].as_str() {
+        Some(
+            "NodeKramdownSpanIAL"
+            | "NodeKramdownBlockIAL"
+            | "NodeMathBlockOpenMarker"
+            | "NodeMathBlockCloseMarker",
+        ) => return,
+        Some("NodeTextMark") => out.push_str(&crate::siyuan::mark_text(node)),
+        _ => {
+            if let Some(text) = node["Data"].as_str() {
+                out.push_str(text);
+            }
+        }
     }
     if let Some(nodes) = node["Children"].as_array() {
         for child in nodes {

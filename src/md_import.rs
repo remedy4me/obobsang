@@ -3,6 +3,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 #[derive(Deserialize, Debug)]
 pub struct TextFile {
@@ -55,13 +56,8 @@ impl Store {
             };
             let mut nodes = match extension.to_ascii_lowercase().as_str() {
                 "md" | "markdown" => {
-                    let mut events = Parser::new_ext(
-                        &normalized,
-                        Options::ENABLE_STRIKETHROUGH
-                            | Options::ENABLE_TASKLISTS
-                            | Options::ENABLE_TABLES,
-                    );
-                    builder.parse(&mut events, 0, &Format::default())?
+                    let markdown = Markdown::new(&normalized);
+                    builder.parse(&mut markdown.events(), 0, &Format::default())?
                 }
                 "txt" => normalized
                     .split("\n\n")
@@ -90,6 +86,143 @@ impl Store {
     }
 }
 
+const OPTIONS: Options = Options::ENABLE_STRIKETHROUGH
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_TABLES)
+    .union(Options::ENABLE_MATH);
+
+// pulldown-cmark treats display math as an inline span, so list markers,
+// empty lines or a leading '>' in an equation can split it into unrelated
+// blocks. Shield standalone display fences first. Remember offsets instead
+// of a magic token that could collide with user input.
+pub(crate) struct Markdown<'a> {
+    text: Cow<'a, str>,
+    display: Vec<(usize, &'a str)>,
+}
+
+impl<'a> Markdown<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        let mut ret = Self {
+            text: Cow::Borrowed(text),
+            display: Vec::new(),
+        };
+        if !text.contains("$$") {
+            return ret;
+        }
+        let mut output = String::new();
+        let mut offset = 0;
+        let mut protected = Parser::new_ext(text, OPTIONS.difference(Options::ENABLE_MATH))
+            .into_offset_iter()
+            .filter_map(|(event, range)| match event {
+                Event::Start(Tag::CodeBlock(_) | Tag::HtmlBlock)
+                | Event::Code(_)
+                | Event::InlineHtml(_) => Some(range),
+                _ => None,
+            })
+            .peekable();
+        let mut opening = None;
+        let mut pos = 0;
+        for raw in text.split_inclusive('\n') {
+            let start = pos;
+            pos += raw.len();
+            let line = raw.trim_start_matches(' ');
+            let indent = raw.len() - line.len();
+            let line = line.trim_end();
+            if indent > 3 || !line.starts_with("$$") {
+                continue;
+            }
+            while protected.peek().is_some_and(|r| r.end <= start) {
+                protected.next();
+            }
+            if protected
+                .peek()
+                .is_some_and(|r| r.contains(&(start + indent)))
+            {
+                // Unclosed delimiters cannot steal a closing fence from
+                // a later code example.
+                opening = None;
+                continue;
+            }
+            let (start, source) = if let Some((open, body_start)) = opening {
+                if line != "$$" {
+                    continue;
+                }
+                opening = None;
+                let body = &text[body_start..start];
+                (open, body.strip_suffix('\n').unwrap_or(body))
+            } else if line == "$$" {
+                opening = Some((start, pos));
+                continue;
+            } else if line.len() > 4
+                && line.ends_with("$$")
+                && !line[2..line.len() - 2].contains("$$")
+            {
+                (start, &line[2..line.len() - 2])
+            } else {
+                continue;
+            };
+            output.push_str(&text[offset..start]);
+            output.push_str("\n\n");
+            ret.display.push((output.len(), source));
+            output.push_str("$$x$$\n\n");
+            offset = pos;
+        }
+        if offset > 0 {
+            output.push_str(&text[offset..]);
+            ret.text = Cow::Owned(output);
+        }
+        ret
+    }
+
+    pub(crate) fn events(&self) -> impl Iterator<Item = Event<'_>> {
+        let text = self.text.as_ref();
+        let mut paragraph = None;
+        let events =
+            Parser::new_ext(text, OPTIONS)
+                .into_offset_iter()
+                .map(move |(event, range)| {
+                    match event {
+                        Event::Start(Tag::Paragraph) => paragraph = Some(range),
+                        Event::End(_) => paragraph = None,
+                        Event::InlineMath(ref s)
+                            if s.contains('\n')
+                                || s.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                                    && text
+                                        .as_bytes()
+                                        .get(range.end)
+                                        .is_some_and(u8::is_ascii_digit) =>
+                        {
+                            // Currency ranges, e.g. $5-$10 or $5到$10.
+                            return Event::Text(text[range].into());
+                        }
+                        Event::DisplayMath(s) => {
+                            if let Ok(index) =
+                                self.display.binary_search_by_key(&range.start, |v| v.0)
+                            {
+                                return Event::DisplayMath(self.display[index].1.into());
+                            }
+                            // Quoted equations can be handled directly by the
+                            // parser, which strips their container prefixes.
+                            if paragraph.as_ref().is_some_and(|p| {
+                                text[p.clone()].trim() == text[range.clone()].trim()
+                            }) {
+                                let body = s.strip_prefix('\n').unwrap_or(&s);
+                                return Event::DisplayMath(
+                                    body.strip_suffix('\n').unwrap_or(body).to_owned().into(),
+                                );
+                            }
+                            return Event::Text(text[range].into());
+                        }
+                        _ => {}
+                    }
+                    event
+                });
+        // Entity decoding and escaped punctuation can fragment one mark.
+        // Merge its text before formatting to avoid adjacent bold delimiters.
+        pulldown_cmark::TextMergeStream::new(events)
+    }
+}
+
 fn too_large() -> Error {
     Error::Invalid("文本结构过大或嵌套过深，请拆分文件后重试")
 }
@@ -104,7 +237,13 @@ impl Format<'_> {
         if self.marks.is_empty() && self.link.is_none() {
             return json!({"Type":"NodeText","Data":text});
         }
-        let mut node = json!({"Type":"NodeTextMark","TextMarkTextContent":text});
+        let mut node = json!({"Type":"NodeTextMark"});
+        let field = if self.marks.contains(&"inline-math") {
+            "TextMarkInlineMathContent"
+        } else {
+            "TextMarkTextContent"
+        };
+        node[field] = json!(siyuan::encode_mark(text));
         let mut marks = self.marks.clone();
         if let Some((url, title)) = self.link {
             if let Some(target) = url.strip_prefix("siyuan://blocks/").filter(|s| {
@@ -243,9 +382,9 @@ fn list_data(start: Option<u64>, checked: Option<bool>) -> Value {
 }
 
 impl Builder<'_> {
-    fn parse(
+    fn parse<'md>(
         &mut self,
-        events: &mut Parser<'_>,
+        events: &mut impl Iterator<Item = Event<'md>>,
         depth: usize,
         format: &Format<'_>,
     ) -> Result<Vec<Value>> {
@@ -269,6 +408,9 @@ impl Builder<'_> {
                     }
                     let mut body = self.parse(events, depth + 1, &style)?;
                     match tag {
+                        Tag::Paragraph if body.len() == 1 && body[0]["Type"] == "NodeMathBlock" => {
+                            body.remove(0)
+                        }
                         Tag::Paragraph => self.block("NodeParagraph", body)?,
                         Tag::Heading { level, .. } => {
                             let mut heading = self.block("NodeHeading", body)?;
@@ -360,6 +502,19 @@ impl Builder<'_> {
                 Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) => {
                     format.text(&text)
                 }
+                Event::InlineMath(text) => {
+                    let mut style = format.clone();
+                    style.marks.push("inline-math");
+                    style.text(&text)
+                }
+                Event::DisplayMath(text) => self.block(
+                    "NodeMathBlock",
+                    vec![
+                        json!({"Type":"NodeMathBlockOpenMarker"}),
+                        json!({"Type":"NodeMathBlockContent","Data":text.as_ref()}),
+                        json!({"Type":"NodeMathBlockCloseMarker"}),
+                    ],
+                )?,
                 Event::Code(text) => {
                     let mut style = format.clone();
                     style.marks.push("code");
@@ -394,13 +549,17 @@ impl Builder<'_> {
 }
 
 fn plain(nodes: &[Value]) -> String {
-    nodes
-        .iter()
-        .map(|n| {
-            n["Data"]
-                .as_str()
-                .or_else(|| n["TextMarkTextContent"].as_str())
-                .unwrap_or_default()
-        })
-        .collect()
+    let mut text = String::new();
+    for node in nodes {
+        if let Some(raw) = node["Data"].as_str() {
+            text.push_str(raw);
+        } else if let Some(mark) = node["TextMarkTextContent"].as_str() {
+            text.push_str(&siyuan::decode_entities(mark));
+        } else if let Some(math) = node["TextMarkInlineMathContent"].as_str() {
+            text.push('$');
+            text.push_str(&siyuan::decode_entities(math));
+            text.push('$');
+        }
+    }
+    text
 }

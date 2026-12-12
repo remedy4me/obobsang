@@ -22,7 +22,8 @@ export function richMark(node) {
     return {
         Type:"NodeTextMark",
         TextMarkType:[...types].join(" "),
-        TextMarkTextContent:decode(math ? node.TextMarkInlineMathContent : node.TextMarkTextContent),
+        TextMarkTextContent:decode(node.TextMarkTextContent),
+        TextMarkInlineMathContent:math ? decode(node.TextMarkInlineMathContent) : "",
         TextMarkBlockRefID:reference ? node.TextMarkBlockRefID : null,
         TextMarkAHref:types.has("a") ? node.TextMarkAHref : null
     };
@@ -102,9 +103,9 @@ export function richCell(cell, node, build) {
     cell.classList.add("rich-cell");
     const projection = document.createElement("div");
     projection.className = "rich-projection";
-    for (const child of node.Children || []) {
-        projection.append(build(child.Type === "NodeTextMark" ? richMark(child) : child));
-    }
+    // The document IPC already decoded marks in this projection. Only the
+    // separate inline title source above still needs entity decoding.
+    for (const child of node.Children || []) projection.append(build(child));
     if (!projection.hasChildNodes()) projection.textContent = "暂无行内预览";
     const button = document.createElement("button");
     button.type = "button";

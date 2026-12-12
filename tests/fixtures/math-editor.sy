@@ -1,0 +1,64 @@
+{
+  "Children": [
+    {
+      "Children": [
+        {
+          "Data": "普通文字 A < B & C > 0，",
+          "Type": "NodeText"
+        },
+        {
+          "TextMarkTextContent": "粗斜体 A &lt; B &amp; C &gt; D \"原文\"",
+          "TextMarkType": "em strong",
+          "Type": "NodeTextMark"
+        },
+        {
+          "Data": "，行内公式 ",
+          "Type": "NodeText"
+        },
+        {
+          "TextMarkInlineMathContent": "0 < x < 1 \\quad y > 0 \\quad \\text{A \\& B}",
+          "TextMarkType": "inline-math",
+          "Type": "NodeTextMark"
+        },
+        {
+          "Data": "。",
+          "Type": "NodeText"
+        }
+      ],
+      "ID": "20261025000001-math002",
+      "Properties": {
+        "id": "20261025000001-math002",
+        "updated": "20261025000001"
+      },
+      "Type": "NodeParagraph"
+    },
+    {
+      "Children": [
+        {
+          "Type": "NodeMathBlockOpenMarker"
+        },
+        {
+          "Data": "\\begin{pmatrix}\na & \\frac{b}{c} \\\\\nx < y & z > 0\n\\end{pmatrix}",
+          "Type": "NodeMathBlockContent"
+        },
+        {
+          "Type": "NodeMathBlockCloseMarker"
+        }
+      ],
+      "ID": "20261025000002-math003",
+      "Properties": {
+        "id": "20261025000002-math003",
+        "updated": "20261025000002"
+      },
+      "Type": "NodeMathBlock"
+    }
+  ],
+  "ID": "20261025000000-math001",
+  "Properties": {
+    "id": "20261025000000-math001",
+    "title": "数学样本",
+    "updated": "20261025000000"
+  },
+  "Spec": "2",
+  "Type": "NodeDocument"
+}

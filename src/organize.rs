@@ -188,7 +188,11 @@ impl Store {
                         note: row.get(0)?,
                         title: row.get(1)?,
                         block: block.into(),
-                        label: label.into(),
+                        label: if tags {
+                            crate::siyuan::decode_entities(label)
+                        } else {
+                            crate::attributes::decode(label)
+                        },
                     });
                 }
                 if let Some(children) = node["Children"].as_array() {

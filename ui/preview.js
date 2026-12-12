@@ -1,3 +1,4 @@
+import {formula} from "./math.js";
 // The Rust side emits a small fixed vocabulary. Neither raw HTML nor link or
 // image destinations become DOM elements, attributes, or navigation requests.
 const containers = new Set([
@@ -51,6 +52,9 @@ function buildPreview(tokens) {
             break;
         case "text":
             parent.append(document.createTextNode(value));
+            break;
+        case "math":
+            parent.append(formula(value,extra === true));
             break;
         case "code": {
             const code = document.createElement("code");

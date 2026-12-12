@@ -73,11 +73,8 @@ fn inline(node: &Value, tag: &str, b: &mut Block<'_>) {
     let kind = node["Type"].as_str().unwrap_or("");
     match kind {
         "NodeTextMark" => {
-            let text = node["TextMarkTextContent"]
-                .as_str()
-                .or_else(|| node["TextMarkInlineMathContent"].as_str())
-                .unwrap_or("");
-            b.text.push_str(text);
+            let text = crate::siyuan::mark_text(node);
+            b.text.push_str(&text);
             if !tag.is_empty()
                 && node["TextMarkType"]
                     .as_str()
@@ -91,7 +88,11 @@ fn inline(node: &Value, tag: &str, b: &mut Block<'_>) {
             }
         }
         "NodeSoftBreak" | "NodeHardBreak" | "NodeBr" => b.text.push('\n'),
-        kind if kind.ends_with("Marker") || kind == "NodeKramdownSpanIAL" => return,
+        kind if kind.ends_with("Marker")
+            || matches!(kind, "NodeKramdownSpanIAL" | "NodeKramdownBlockIAL") =>
+        {
+            return;
+        }
         // Lute's Data on structural nodes is the HTML tag name. Image
         // alt text belongs to the paragraph, not the OCR result.
         "NodeTable" | "NodeTableHead" | "NodeTableRow" | "NodeTableCell" => (),
