@@ -48,8 +48,29 @@
     // Preserve the submission order across asynchronous Tauri worker threads.
     // Reads already in flight are free to finish. New reads wait for the last save.
     let writes=Promise.resolve();
+    const uploads=new Set();
+    let failures=0, volatile=false;
+    const failed=ret=>{
+        failures++;
+        if(!Number.isSafeInteger(ret?.obobsangRecovery)) volatile=true;
+    };
+    Object.defineProperty(window,"obobsangSaves",{value:Object.freeze({
+        status:()=>({failures,volatile}),
+        acknowledge:seen=>{if(seen===failures){failures=0;volatile=false;}},
+        async drain(){
+            // A completed upload can enqueue a transaction synchronously.
+            let barrier;
+            do {
+                barrier=writes;
+                await Promise.all([barrier,...uploads]);
+            } while(barrier!==writes||uploads.size);
+        }
+    })});
     function dispatch(path,body) {
         const ready=writes.then(()=>invoke("renderer_request",{path,body}));
+        if(path==="/api/transactions") {
+            ready.then(ret=>{ if(ret.code!==0) failed(ret); },()=>failed());
+        }
         if (!/^\/api\/\w+\/(?:get|ls|list|search|check|fullTextSearch|render)/.test(path)) {
             writes=ready.then(()=>{},()=>{});
         }
@@ -88,7 +109,12 @@
             this.readyState=XMLHttpRequest.OPENED;
         }
         setRequestHeader() {} // No remote service or bearer token.
-        async send(form) {
+        send(form) {
+            const job=this.uploadForm(form);
+            uploads.add(job);
+            job.then(()=>uploads.delete(job),()=>{uploads.delete(job);failed();});
+        }
+        async uploadForm(form) {
             try {
                 if(this.readyState!==XMLHttpRequest.OPENED)throw Error();
                 const files=form.getAll("file[]");
@@ -105,10 +131,12 @@
                 trace("upload-send");
                 const result=await invoke("renderer_upload",payload);
                 trace(result.code?"upload-failed":"upload-ok");
+                if(result.code!==0)failed();
                 this.upload.onprogress?.({lengthComputable:true,loaded:total,total});
                 this.responseText=JSON.stringify(result);
                 this.status=200;
             } catch {
+                failed();
                 trace("upload-error");
                 this.status=400;
                 this.responseText="图片上传失败。请检查文件格式、大小和目标文档。";

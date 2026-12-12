@@ -68,6 +68,14 @@ impl Editors {
         Ok(())
     }
 
+    /// Identity for the private desktop recovery journal. Never derive this
+    /// from an operation's id or a renderer-supplied disk location.
+    pub fn recovery_owner(&self, store: &Store, request: &Value) -> Result<(i64, &str)> {
+        let editor = self.0.get(key(&request["session"])?).ok_or(BAD)?;
+        store.renderer_recovery_title(editor.note, &editor.root)?;
+        Ok((editor.note, &editor.root))
+    }
+
     pub fn close(&mut self, session: &str) {
         self.0.remove(session);
     }
@@ -140,6 +148,28 @@ fn legacy(n: &Value) -> bool {
     children(n).iter().any(legacy)
 }
 impl Store {
+    /// A journal entry is visible only while its original document is
+    /// visible. The notes view also excludes closed and hidden notebooks.
+    pub fn renderer_recovery_title(&self, note: i64, root: &str) -> Result<String> {
+        if !super::valid(root) {
+            return Err(BAD);
+        }
+        let mut query = self.0.prepare_cached(
+            "SELECT n.id,n.title FROM notes n JOIN source_blocks b ON b.note=n.id
+             WHERE b.block=? AND n.trash=0 LIMIT 2",
+        )?;
+        let mut rows = query.query([root])?;
+        let row = rows.next()?.ok_or(BAD)?;
+        if row.get::<_, i64>(0)? != note {
+            return Err(BAD);
+        }
+        let title = row.get(1)?;
+        if rows.next()?.is_some() {
+            return Err(BAD);
+        }
+        Ok(title)
+    }
+
     /// Never mutate a document as a side effect of opening it. Recognise old
     /// diagrams and ask for a separate conversion instead of losing content.
     pub fn renderer_check_mindmaps(&self, body: &Value) -> Result<Value> {

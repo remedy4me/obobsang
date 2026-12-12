@@ -2,10 +2,25 @@
 module.exports = function edit(source) {
     const file=this.resourcePath.replaceAll("\\","/").split("/src/").at(-1);
     source = require("./platform.cjs")(file, source);
+    source = require("./workspace.cjs")(file, source);
     if(file==="assets/scss/base.scss") {
         return source.replace(/^@use "business\/ai_(?:editor|agent)" as \*;.*$/gm,"");
     }
     if (file==="index.ts") {
+        const saves=JSON.stringify(require.resolve("./saves.js"));
+        if(source.split("window.siyuan.isReady = true;").length!==2)
+            throw Error("SiYuan startup hook changed");
+        source=`import {installSaves} from ${saves};
+            import {Dialog as SaveDialog} from "./dialog";
+            import {confirmDialog as confirmSave} from "./dialog/confirmDialog";
+            import {getAllEditor as saveEditors} from "./layout/getAll";
+            import {exportLayout as exportSaveLayout} from "./layout/util";
+            import {flushSettingSaves, settingSaveFailures} from "./config/setting/pending";
+        `+source.replace("window.siyuan.isReady = true;",`
+            window.siyuan.isReady = true;
+            installSaves({Dialog:SaveDialog, confirmDialog:confirmSave, showMessage,
+                getAllEditor:saveEditors, exportLayout:exportSaveLayout, flushSettingSaves, settingSaveFailures});
+        `);
         source=source.replace(/^\s*restorePendingBuiltinAIRequests\(\);/gm,"")
             .replace(/^\s*import \{restorePendingBuiltinAIRequests\}.*$/gm,"")
             .replace(/!isChromeBrowser\(\)/g,"false");

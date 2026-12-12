@@ -2,9 +2,12 @@
 //! A Tauri host for the original SiYuan desktop web renderer.
 //! No HTTP listener, cloud credentials, Electron runtime or auxiliary Go process.
 mod clipboard;
+mod close;
 mod media;
 mod prefs;
+mod recovery;
 mod window;
+mod workspace;
 use obobsang::{
     Store, renderer_config::RendererConfig, renderer_recent::RendererRecent,
     renderer_styles::RendererStyles,
@@ -15,6 +18,7 @@ use tauri::{Manager, State};
 
 struct Kernel {
     notes: Store,
+    journal: recovery::Journal,
     editors: obobsang::api::renderer::Editors,
     conf: RendererConfig,
     prefs: prefs::Prefs,
@@ -69,9 +73,16 @@ impl Kernel {
                 .open(&self.notes, body)
                 .map(ok)
                 .unwrap_or_else(failure),
-            "/api/transactions" => self
-                .editors
-                .apply(&self.notes, body)
+            "/api/transactions" => self.journal.submit(&self.notes, &mut self.editors, body),
+            "/api/obobsang/listRecovery" => self
+                .journal
+                .list(&self.notes)
+                .map(ok)
+                .unwrap_or_else(failure),
+            "/api/obobsang/getRecovery" | "/api/obobsang/removeRecovery" => self
+                .journal
+                .read(&self.notes, body, path.ends_with("removeRecovery"))
+                .map(ok)
                 .unwrap_or_else(failure),
             "/api/transactions/undoState"
             | "/api/transactions/undo"
@@ -164,6 +175,12 @@ fn main() {
                 None => app.path().app_local_data_dir()?.join("renderer"),
             };
             std::fs::create_dir_all(&dir)?;
+            let cli_import = std::env::args_os()
+                .skip(1)
+                .any(|v| v == "--import-workspace");
+            let profiles = workspace::Workspaces::open(&dir, cli_import)?;
+            let dir = profiles.dir().to_owned();
+            app.manage(profiles);
             let mut notes = Store::open(dir.join("notes.sqlite"))?;
             let mut args = std::env::args_os().skip(1);
             while let Some(arg) = args.next() {
@@ -176,6 +193,7 @@ fn main() {
             app.manage(Mutex::new(Kernel {
                 notes,
                 editors: Default::default(),
+                journal: recovery::Journal::new(&dir)?,
                 conf: RendererConfig::new(&dir)?,
                 prefs: prefs::Prefs::new(&dir)?,
                 recent: RendererRecent::new(&dir)?,
@@ -184,11 +202,13 @@ fn main() {
             let handle = app.handle().clone();
             let _window =
                 tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .data_directory(dir.join("webview"))
                     .on_navigation(window::local)
                     .on_web_resource_request(move |req, response| {
                         media::resource(&handle, req, response)
                     })
                     .build()?;
+            close::install(&_window);
             #[cfg(target_os = "linux")]
             clipboard::install(&_window)?;
             Ok(())
@@ -198,7 +218,9 @@ fn main() {
             renderer_report,
             media::renderer_upload,
             clipboard::renderer_paste_image,
-            window::renderer_window
+            window::renderer_window,
+            workspace::renderer_workspace,
+            close::renderer_close
         ])
         .run(tauri::generate_context!("renderer/tauri.conf.json"))
         .expect("无法启动原版界面");

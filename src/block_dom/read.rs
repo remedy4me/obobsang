@@ -223,7 +223,7 @@ pub(crate) fn tree(dom: &str, html: bool) -> Result<Vec<Element>> {
     tokens(dom, html, false)
 }
 
-fn tokens(dom: &str, html: bool, renderer: bool) -> Result<Vec<Element>> {
+pub(super) fn tokens(dom: &str, html: bool, renderer: bool) -> Result<Vec<Element>> {
     if dom.len() > LIMIT {
         return Err(LARGE);
     }

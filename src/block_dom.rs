@@ -853,3 +853,42 @@ pub(crate) fn render_section(nodes: &[Value], parent: Option<&str>) -> Result<St
     }
     Ok(renderer.html)
 }
+
+/// Best-effort plain text for a local recovery copy. Never submit this view
+/// as an edit. The original operations remain available separately.
+pub fn recovery_text(dom: &str) -> String {
+    fn collect(el: &read::Element, out: &mut String) {
+        if el
+            .attrs
+            .get("class")
+            .is_some_and(|s| s.split_ascii_whitespace().any(|c| c == "protyle-attr"))
+        {
+            return;
+        }
+        if matches!(el.tag.as_str(), "br" | "div" | "tr") && !out.is_empty() && !out.ends_with('\n')
+        {
+            out.push('\n');
+        }
+        if let Some(data) = el.attrs.get("data-content") {
+            out.push_str(data);
+            return;
+        }
+        if el.tag == "img"
+            && let Some(src) = el.attrs.get("data-src").or_else(|| el.attrs.get("src"))
+        {
+            out.push_str(src);
+        }
+        out.push_str(&el.text);
+        for child in &el.children {
+            collect(child, out);
+        }
+    }
+    let Ok(elements) = read::tokens(dom, false, true) else {
+        return dom.to_owned();
+    };
+    let mut text = String::new();
+    for el in elements {
+        collect(&el, &mut text);
+    }
+    text.replace([ZW, JOINER], "")
+}
