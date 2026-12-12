@@ -1,0 +1,100 @@
+/* The content has one scrolling surface. Keep the title and both toolbars compact
+   even at the supported 760 × 480 minimum and with a long, unbroken heading. */
+body{grid-template-columns:clamp(232px,24vw,304px) minmax(0,1fr)}
+body.noSidebar{grid-template-columns:minmax(0,1fr)}
+body.noSidebar #workspaceSidebar{display:none}
+#workspaceSidebar{gap:9px;padding:15px 14px 8px}
+#workspaceSidebar>header{padding:2px 0 7px;font-size:22px;gap:5px}
+#workspaceSidebar>header>svg{width:25px;height:25px}
+#workspaceSidebar #new{padding:10px;font-size:14px;border-radius:8px}
+#workspaceSidebar>.row,#workspaceSidebar>header,#workspaceSidebar>footer{flex:none}
+#workspaceSidebar #day{padding:7px 10px;font-size:13px}
+#workspaceSidebar #markerTools{flex-wrap:nowrap;align-items:center;gap:3px;border-bottom:1px solid var(--line);padding-bottom:9px}
+#workspaceSidebar #markerTools>.workControl,
+#workspaceSidebar #daily{font-size:13px;padding:7px 5px;flex:1;justify-content:center;line-height:1.3;background:transparent}
+#workspaceSidebar #daily{flex:0 0 auto;padding-inline:10px}
+#workspaceSidebar #markerTools>.workControl:hover,#workspaceSidebar #daily:hover,
+#workspaceSidebar #markerTools>.workControl[aria-expanded=true]{background:var(--active)}
+#workspaceSidebar .searchRow{position:relative}
+#workspaceSidebar #search{font-size:13px;line-height:20px;padding:8px 39px 8px 10px}
+#workspaceSidebar #deepSearch{position:absolute;right:3px;color:var(--muted);padding:7px}
+#workspaceSidebar #deepSearch:hover{color:var(--ink)}
+#workspaceSidebar #bookTools{gap:3px}
+#workspaceSidebar #book{font-size:13px;background:transparent;padding:7px 4px;border:0}
+#workspaceSidebar #book:hover{background:var(--active)}
+#workspaceSidebar #tools{flex-wrap:wrap;justify-content:flex-start;gap:1px}
+#workspaceSidebar #tools>button{padding:4px;font-size:12px}
+#workspaceSidebar #items{gap:3px;padding-bottom:4px;overflow-x:hidden}
+#workspaceSidebar #items>button{padding:11px 12px;border-radius:8px}
+#workspaceSidebar #items>button b{font-size:13.5px;line-height:1.45;font-weight:570}
+#workspaceSidebar #items>button small{margin-top:4px}
+#workspaceSidebar #items>button[aria-current=true]{box-shadow:inset 2px 0 0 var(--accent)}
+#workspaceSidebar #items>button[aria-current=true] b{font-weight:660}
+#workspaceSidebar footer{gap:2px}
+#workspaceSidebar footer>button{white-space:nowrap}
+.workIcon{display:block;flex:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none;width:16px;height:16px;pointer-events:none}
+.workControl{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;justify-content:center;font-size:13px}
+button.workControl[aria-expanded=true]{background:var(--active);color:var(--ink)}
+#workspaceSidebar button.workIconOnly{font-size:0;gap:0;padding:6px;color:var(--muted)}
+#workspaceSidebar button.workIconOnly:hover{color:var(--ink)}
+.workIconOnly .workIcon,#sidebarToggle .workIcon,#noteMore .workIcon{width:18px;height:18px}
+main>.bar{flex:none;min-height:42px;flex-wrap:nowrap;gap:8px;padding:5px 14px}
+main>.bar .barStart{flex:1;gap:5px}
+#sidebarToggle,#noteMore{padding:7px;flex:none}
+#actions{display:flex;align-items:center;gap:3px;flex:none}
+#actions>.workControl,#paletteOpen{padding:7px 9px;font-size:12.5px;line-height:18px;flex:none}
+#actions #copy{background:var(--active);white-space:nowrap;color:var(--ink)}
+.barStart #status{padding-left:10px;border-left:1px solid var(--line)}
+#editor{padding-top:clamp(16px,4vh,48px)}
+#editor #title{display:block;flex:none;width:100%;overflow-wrap:anywhere;font:700 clamp(23px,2.45vw,32px)/1.28 system-ui,sans-serif;letter-spacing:-.4px;min-height:1.3em;max-height:3.9em;resize:none;scrollbar-width:thin}
+#editor .documentInfo{flex-wrap:nowrap;gap:10px;flex:none;margin:10px 0 15px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.documentTools{display:flex;align-items:center;gap:4px;flex:none}
+#editor .documentInfo #meta{margin:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0}
+.documentTools>.workControl,#headings{font-size:12.5px;padding:7px 9px;line-height:18px}
+#headings{font-weight:500;flex:none;background:var(--side);border:0;max-width:128px}
+#liveOpen{padding-inline:12px}
+.workMenu{display:none;position:fixed;z-index:70;padding:5px;background:var(--paper);border-radius:11px;border:1px solid var(--line);box-shadow:0 7px 30px #0a211c21,0 2px 5px #0a211c0d;overflow:auto;min-width:178px;max-height:calc(100vh - 18px);font:400 14px/1.5 system-ui,sans-serif;color:var(--ink)}
+.workMenu.open{display:grid;gap:2px}
+body .workMenu>button[role=menuitem]{white-space:nowrap;text-align:left;width:100%;font-size:13px;font-weight:450;padding:8px 12px}
+.workMenu>button:focus-visible{background:var(--active);outline-offset:-2px}
+.workMenu #remove{border-top:1px solid var(--line);border-radius:0 0 7px 7px}
+#liveTools{flex:none;padding:4px}
+.formatLine{display:flex;align-items:center;gap:2px;flex:1;overflow-x:auto;min-width:0;scrollbar-width:thin}
+.formatLine>button{flex:none}
+.formatLine #liveDone{position:sticky;right:0;box-shadow:-5px 0 0 var(--side)}
+#liveStructureTools{max-height:15vh;overflow:auto}
+#reader>:first-child{margin-top:.1em}
+#reader :is(h1,h2,h3):first-child{margin-top:.2em}
+@media(max-width:990px){
+    #workspaceSidebar{padding-inline:10px}
+    #workspaceSidebar>header{font-size:19px}
+    main>.bar{padding-inline:9px}
+    #editor:not(.has-preview){width:min(calc(100% - 30px),var(--editor-width,800px))}
+    #actions>.workControl,#paletteOpen{padding-inline:6px}
+    #editor .documentInfo{gap:5px}
+    .documentTools{gap:2px}
+    .documentTools>.workControl,#headings{padding-inline:6px}
+    #headings{max-width:100px}
+}
+@media(max-width:865px){
+    #actions #history,#actions #links,#editor #attach{font-size:0;gap:0;padding:8px}
+    #workspaceSidebar #markerTools>.workControl{font-size:12px}
+    #actions #copy{font-size:11.5px;padding:6px}
+    .barStart #status{padding-left:6px}
+}
+@media(max-height:640px){
+    #workspaceSidebar{gap:5px;padding-block:7px 3px}
+    #workspaceSidebar>header{padding-bottom:1px}
+    #workspaceSidebar #new,#workspaceSidebar #day,#workspaceSidebar #search{padding-block:6px}
+    #workspaceSidebar #markerTools{padding-bottom:4px}
+    #workspaceSidebar #items>button{padding:8px 10px}
+    #editor{padding-block:10px 4px}
+    #editor #title{font-size:23px;max-height:2.6em}
+    #editor .documentInfo{margin:6px 0 8px;padding-bottom:6px}
+    #documentDock{height:34px}
+    main>.bar{padding-block:2px;min-height:36px}
+    #editor .foot{padding-block:3px}
+    #editor:has(#liveTools:not([hidden])) #title{max-height:1.3em}
+    #editor:has(#liveTools:not([hidden])) .documentInfo{margin:4px 0;padding-bottom:4px}
+    #workspaceSidebar:has(#tools:not([hidden])) #items>button small{display:none}
+}

@@ -30,7 +30,9 @@ import {mediaReader} from "./media.js";
 import {insertDatabase} from "./av-create.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
+import {focusSearch, installWorkspaceUi} from "./workspace-ui.js";
 const $ = id => document.getElementById(id);
+installWorkspaceUi();
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local-" + space.channel);
 $("switchSpace").title = "切换工作空间 · " + space.current.name;
@@ -572,7 +574,7 @@ $("editorCommand").onclick = () => {
     }).then(() => { if (note?.id===id && !area.hidden) area.focus(); });
 };
 $("title").oninput = $("body").oninput = changed;
-$("title").onkeydown = event => { if (event.key === "Enter" && !event.isComposing) $("body").focus(); };
+$("title").onkeydown = event => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); $("body").focus(); } };
 $("search").oninput = () => {
     clearTimeout(searchTimer);
     if ($("search").value.trim().startsWith("siyuan://blocks/")) return;
@@ -848,7 +850,7 @@ document.addEventListener("keydown", event => {
     if (key === "n" && event.shiftKey && note) $("pop").click();
     else if (key === "n") create();
     if (key === "s") queue(async () => {await save(); await refresh();});
-    if (key === "k") $("search").focus();
+    if (key === "k") focusSearch();
 });
 queue(async () => {
 

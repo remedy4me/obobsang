@@ -2034,6 +2034,27 @@ fn main() {
                     }
                     return;
                 }
+                if let Ok(name) = std::env::var("OBOBSANG_TEST_WORKSPACE_UI") {
+                    if window.label() == "main" {
+                        let (w, h) = match name.as_str() {
+                            "compact" => (760.0, 480.0),
+                            "normal" => (1120.0, 760.0),
+                            "wide" => (1450.0, 910.0),
+                            _ => panic!("Unknown test window size"),
+                        };
+                        window
+                            .window()
+                            .set_size(tauri::LogicalSize::new(w, h))
+                            .unwrap();
+                        window
+                            .eval(format!("window.testWindowSize = [{w},{h}]"))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/workspace_ui_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if std::env::var_os("OBOBSANG_TEST_COMMANDS").is_some() {
                     if window.label() == "main" {
                         window

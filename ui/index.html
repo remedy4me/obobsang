@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="duplicate.css">
 <link rel="stylesheet" href="web-export.css">
 <link rel="stylesheet" href="media.css">
+<link rel="stylesheet" href="workspace-ui.css">
 <script type="module" src="app.js"></script></head>
 <body>
 <aside>
@@ -37,7 +38,7 @@
 <div id="empty"><div class="folio">¶</div><h1>从一条笔记开始</h1><p>新建笔记，或导入 .sy、Markdown 或文本文件。</p><button id="begin">新建笔记</button></div>
 <section hidden id="editor">
 <div id="richTitle" hidden></div>
-<input id="title" aria-label="笔记标题" placeholder="无标题" maxlength="1000">
+<textarea id="title" rows="1" aria-label="笔记标题" placeholder="无标题" maxlength="1000"></textarea>
 <div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button hidden id="liveOpen" title="也可双击正文中的段落或标题">直接编辑</button><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="insertDatabase" aria-haspopup="dialog" hidden>插入数据库</button><button id="attach">附件</button><button id="editTitle" hidden>标题格式</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
 <div id="liveTools" title="Enter 分段或拆项 · 空尾项回车退出 · Tab 缩进列表 · Shift+Tab 提级 · Shift+Enter 换行 · Esc 完成" role="toolbar" aria-label="正文编辑" hidden>
 <button data-style="strong" title="加粗 Ctrl / ⌘ + B"><strong>粗体</strong></button>

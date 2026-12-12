@@ -1,8 +1,12 @@
 import {commands, paletteKey, rank, recents} from "./command-model.js";
 
+import {focusSearch, groupedAction} from "./workspace-ui.js";
 const byId=id=>document.getElementById(id);
 const exposed=elem=>!!elem && !elem.disabled && !elem.closest("[hidden],[inert],[aria-hidden='true']") &&
     elem.getClientRects().length>0 && getComputedStyle(elem).visibility==="visible";
+
+const available=elem=>exposed(elem) || (elem && !elem.disabled &&
+    !elem.closest("[hidden],[inert],[aria-hidden='true']") && groupedAction(elem));
 
 // A dialog gives focus back to the previously active element. Keep the direction
 // and offsets too, but never replay them into a replacement field or document.
@@ -54,7 +58,7 @@ export function installCommands({workspace,context,composing,notify}) {
         if (scroll) row.scrollIntoView({block:"nearest"});
     }
     function draw() {
-        options=rank(commands.filter(({id})=>exposed(byId(id))),input.value,history);
+        options=rank(commands.filter(({id})=>available(byId(id))),input.value,history);
         const fragment=document.createDocumentFragment();
         options.forEach(({id,label,shortcut},i)=>{
             const row=document.createElement("div");
@@ -109,13 +113,13 @@ export function installCommands({workspace,context,composing,notify}) {
         pending?.();
         if (!command) return;
         const target=byId(command.id);
-        if (!exposed(target) || composing() || snapshot!==context() || document.querySelector("dialog[open]")) {
+        if (!available(target) || composing() || snapshot!==context() || document.querySelector("dialog[open]")) {
             notify("此命令当前不可用。");
             return;
         }
         remember(command.id);
         if (command.id==="search") {
-            target.focus();
+            focusSearch();
             target.select();
         } else target.click();
     }
