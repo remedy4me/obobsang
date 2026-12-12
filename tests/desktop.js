@@ -575,6 +575,22 @@
                 document.querySelector('[data-rating="good"]').click();
                 await wait("scored", () => document.querySelector(".cardEntry") && el("cardReview").disabled &&
                     el("cardBrowser").innerText.includes("下次复习"));
+                el("cardRefresh").click();
+                await wait("study queue refresh", () => !el("cardBrowser").inert &&
+                    el("cardBrowser").innerText.includes("已更新复习队列"));
+                const end = new Date();
+                end.setHours(24,0,0,0);
+                // A learning step that rolls into tomorrow cannot be taken early today.
+                if (end.getTime() - Date.now() > 15 * 60 * 1000) {
+                    await wait("learn ahead available", () => !el("cardEarly").hidden && el("cardReview").disabled);
+                    el("cardEarly").click();
+                    await wait("learn ahead answer hidden", () => el("cardReveal") && document.querySelector(".cardAnswer").hidden);
+                    el("cardReveal").click();
+                    document.querySelector('[data-rating="good"]').click();
+                    await wait("graduate from learning", () => document.querySelector(".cardEntry") &&
+                        !el("cardBrowser").inert && el("cardReview").disabled && el("cardEarly").hidden &&
+                        el("cardBrowser").innerText.includes("下次复习"));
+                }
                 document.querySelector(".cardEntry").click();
                 await wait("card jump", () => !el("cardBrowser")?.open && el("reader").innerText.includes("讨论事项"));
                 el("localSync").click();

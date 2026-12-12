@@ -1,6 +1,9 @@
 // SiYuan kernel/flashcard v2. The immutable JSON segments, not the optional
 // SQLite snapshots, are authoritative. Never open imported snapshot databases.
+mod faces;
 mod fsrs;
+mod session;
+pub use review::{StudyRating, StudyResult};
 mod review;
 use crate::{Error, Result, Store};
 use rusqlite::{OptionalExtension, params};
@@ -31,6 +34,13 @@ pub struct CardList {
 pub struct Card {
     pub revision: String,
     pub eligible: bool,
+    // Preset + class and remaining slots for selecting a filtered queue.
+    pub allowance: Option<(String, u64)>,
+    pub early: bool,
+    pub ticket: String,
+    pub prompt: Option<String>,
+    pub direction: String,
+    pub sibling_buried: bool,
     pub id: String,
     pub note: i64,
     pub title: String,
@@ -85,6 +95,7 @@ fn checked(raw: &str, checksum: &str) -> Result<()> {
 
 #[derive(Deserialize)]
 struct Segment<'a> {
+    sealed: bool,
     checksum: String,
     #[serde(rename = "formatVersion")]
     version: u32,
@@ -99,6 +110,8 @@ struct Segment<'a> {
 }
 #[derive(Deserialize)]
 struct Batch<'a> {
+    #[serde(rename = "batchID")]
+    id: String,
     checksum: String,
     sequence: u64,
     #[serde(rename = "formatVersion")]
@@ -112,6 +125,8 @@ struct Batch<'a> {
 }
 #[derive(Deserialize, PartialEq)]
 struct Revision {
+    #[serde(skip)]
+    batch: usize,
     #[serde(rename = "entityType")]
     kind: String,
     #[serde(rename = "entityID")]
@@ -126,18 +141,32 @@ struct Revision {
 #[derive(Default)]
 struct Journal {
     history: review::History,
+    batches: BTreeSet<String>,
+    snapshot: Sha256,
+    sessions: BTreeMap<usize, String>,
+    writers: BTreeMap<String, u64>,
     initialize: bool,
     active: bool,
     diverged: bool,
     entries: BTreeMap<(String, String), BTreeMap<String, Revision>>,
-    parents: BTreeSet<String>,
+    // Some(owner) until the referenced parent has been replayed. A missing
+    // writer must not make a descendant look safe to edit.
+    parents: BTreeMap<String, Option<(String, String)>>,
 }
 
 impl Journal {
     fn segment(&mut self, raw: &str) -> Result<()> {
+        crate::unique_json::check(raw).map_err(|_| invalid())?;
         let segment: Segment = serde_json::from_str(raw).map_err(|_| invalid())?;
         checked(raw.trim(), &segment.checksum)?;
+        self.snapshot.update(segment.checksum.as_bytes());
+        let previous = self
+            .writers
+            .insert(segment.writer.clone(), segment.end)
+            .unwrap_or(0);
         if segment.version != 2
+            || !segment.sealed
+            || previous.checked_add(1) != Some(segment.start)
             || segment.start == 0
             || segment.batches.is_empty()
             || segment.end.checked_sub(segment.start) != Some(segment.batches.len() as u64 - 1)
@@ -148,6 +177,8 @@ impl Journal {
             let batch: Batch = serde_json::from_str(b.get()).map_err(|_| invalid())?;
             checked(b.get(), &batch.checksum)?;
             if batch.version != 2
+                || batch.id.is_empty()
+                || !self.batches.insert(batch.id)
                 || batch.writer != segment.writer
                 || batch.sequence != segment.start + offset as u64
                 || digest(batch.changes.get()) != batch.digest
@@ -164,7 +195,7 @@ impl Journal {
                         _ => self.history.event(&change["event"]),
                     },
                     Some("entityRevision") => {
-                        let rev: Revision = serde_json::from_value(change["revision"].take())
+                        let mut rev: Revision = serde_json::from_value(change["revision"].take())
                             .map_err(|_| invalid())?;
                         if !matches!(
                             rev.kind.as_str(),
@@ -178,10 +209,21 @@ impl Journal {
                                 | "reviewSetMembership"
                                 | "schedulerPreset"
                                 | "studyPolicy"
+                                | "studySession"
+                                | "sessionCard"
                                 | "tag"
                                 | "tagAssignment"
                         ) {
                             continue;
+                        }
+                        rev.batch = self.batches.len();
+                        if rev.kind == "sessionCard" && rev.payload["status"] == "reviewed" {
+                            // An explicit one-card session has exactly one reviewed
+                            // sessionCard in the reviewState operation.
+                            self.sessions
+                                .entry(rev.batch)
+                                .and_modify(|v| v.clear())
+                                .or_insert_with(|| rev.id.clone());
                         }
                         if rev.kind == "schedulerPreset" {
                             self.history.preset(&rev.revision, &rev.id);
@@ -193,14 +235,23 @@ impl Journal {
                             .entry((rev.kind.clone(), rev.id.clone()))
                             .or_default();
                         for parent in &rev.parents {
-                            self.parents.insert(parent.clone());
-                            heads.remove(parent);
+                            if parent == &rev.revision || parent.is_empty() {
+                                return Err(invalid());
+                            }
+                            let found = heads.remove(parent).is_some();
+                            self.parents.entry(parent.clone()).or_insert_with(|| {
+                                (!found).then(|| (rev.kind.clone(), rev.id.clone()))
+                            });
                         }
-                        if heads.get(&rev.revision).is_some_and(|prev| prev != &rev) {
+                        if let Some(owner) = self.parents.get_mut(&rev.revision) {
+                            if owner
+                                .take()
+                                .is_none_or(|(kind, id)| kind != rev.kind || id != rev.id)
+                            {
+                                return Err(invalid());
+                            }
+                        } else if heads.insert(rev.revision.clone(), rev).is_some() {
                             return Err(invalid());
-                        }
-                        if !self.parents.contains(&rev.revision) {
-                            heads.insert(rev.revision.clone(), rev);
                         }
                     }
                     _ => return Err(invalid()),
@@ -388,7 +439,7 @@ const CARD_OWNER: &str = "
         JOIN books b ON b.id=n.book
         WHERE s.block=?2 AND b.workspace=(SELECT workspace FROM books WHERE id=?1)
     )
-    SELECT owner.matches, n.id, n.title, n.structure FROM owner
+    SELECT owner.matches, n.id, n.title, n.structure, n.revision FROM owner
     LEFT JOIN notes n ON owner.matches=1 AND n.id=owner.note AND n.book=?1 AND n.trash=0";
 
 // The block index stores distinct (block, note) pairs, so a malformed document
@@ -459,6 +510,11 @@ impl Store {
             }
             journal.segment(std::str::from_utf8(bytes).map_err(|_| invalid())?)?;
         }
+        if journal.parents.values().any(Option::is_some)
+            || journal.entries.values().any(BTreeMap::is_empty)
+        {
+            return Err(invalid());
+        }
         Ok(journal)
     }
 
@@ -526,11 +582,23 @@ impl Store {
     }
 
     pub fn cards(&self, book: i64) -> Result<CardList> {
-        self.card_list(book, &self.journal(book)?, None)
+        let tx = self.0.unchecked_transaction()?;
+        let result = self.card_list(book, &self.journal(book)?, None, review::now(&tx)?)?;
+        tx.commit()?;
+        Ok(result)
     }
 
-    fn card_list(&self, book: i64, journal: &Journal, only: Option<&str>) -> Result<CardList> {
-        let now = review::now(&self.0)?;
+    fn card_list(
+        &self,
+        book: i64,
+        journal: &Journal,
+        only: Option<&str>,
+        now: i64,
+    ) -> Result<CardList> {
+        let day = session::Day::new(&self.0, now)?;
+        let budget = journal.history.usage(day);
+        let refs = faces::References::new(journal);
+        let snapshot = journal.snapshot.clone().finalize().to_vec();
         let mut result = CardList {
             cards: vec![],
             sets: vec![],
@@ -560,66 +628,59 @@ impl Store {
             if kind != "card" || only.is_some_and(|selected| id != selected) {
                 continue;
             }
-            let resolve = || {
-                let card = journal.get("card", id)?;
-                if card["generationStatus"] != "active" || card["templateID"] != TEMPLATE {
-                    return None;
-                }
-                let source = journal.get("cardSource", card["sourceID"].as_str()?)?;
-                let reference = journal.get("cardSourceRef", source["primaryRefID"].as_str()?)?;
-                if source["status"] != "active"
-                    || reference["entityType"] != "block"
-                    || reference["sourceID"] != source["id"]
-                {
-                    return None;
-                }
-                Some((
-                    reference["entityID"].as_str()?,
-                    journal.get("reviewState", id)?,
-                ))
-            };
-            let Some((block, state)) = resolve() else {
+            let Some(face) = refs.resolve(journal, id, &mut query, book)? else {
                 result.skipped += 1;
                 continue;
             };
-            let mut rows = query.query(params![book, block])?;
-            let Some(row) = rows.next()? else { continue };
-            if row.get::<_, i64>(0)? > 1 {
-                if only.is_some() {
-                    return Err(Error::Invalid("工作空间中块 ID 不唯一，无法评分"));
-                }
-                result.skipped += 1;
-                continue;
-            }
-            let Some(note) = row.get::<_, Option<i64>>(1)? else {
-                continue;
-            };
-            let title = row.get(2)?;
-            let raw: String = row.get(3)?;
-            let doc: Value =
-                serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| invalid())?;
-            let Some(node) = unique_block(&doc, block) else {
+            let Some(state) = journal.get("reviewState", id) else {
                 result.skipped += 1;
                 continue;
             };
-            let mut content = String::new();
-            text(node, &mut content);
             let revision = state["stateRevisionID"]
                 .as_str()
                 .unwrap_or_default()
                 .to_owned();
-            let eligible =
-                journal.ready(id, now) && journal.preset_for(&self.0, note, id)?.is_some();
+            let preset = journal.preset_for(&self.0, face.note, id)?;
+            let new = state["state"] == "new";
+            let allowance = preset.and_then(|p| {
+                budget
+                    .remaining(p, id, new)
+                    .map(|left| (format!("{}:{}", p.id, new), left))
+            });
+            let enabled = journal.ready(id, now)
+                && preset.is_some()
+                && allowance.as_ref().is_none_or(|(_, left)| *left > 0);
+            let due = state["due"].as_i64().unwrap_or_default();
+            let eligible = enabled && due <= now;
+            let early = enabled && due > now && due < day.end && journal.session(id, day).is_some();
+            let ticket = canonical_digest(json!([
+                snapshot,
+                book,
+                id,
+                face.versions,
+                face.title,
+                face.prompt,
+                face.content,
+                day.start,
+                day.end,
+                preset.map(|p| &p.revision)
+            ]));
             result.cards.push(Card {
                 revision,
                 eligible,
+                allowance,
+                early,
+                ticket,
+                prompt: face.prompt,
+                direction: face.direction,
+                sibling_buried: state["buriedReason"] == "sibling",
                 id: id.clone(),
-                note,
-                title,
-                block: block.into(),
-                content: content.trim_end().into(),
+                note: face.note,
+                title: face.title,
+                block: face.block,
+                content: face.content,
                 state: state["state"].as_str().unwrap_or_default().into(),
-                due: state["due"].as_i64().unwrap_or_default(),
+                due,
                 suspended: state["suspended"].as_bool().unwrap_or_default(),
                 buried_until: state["buriedUntil"].as_i64().unwrap_or_default(),
                 sets: memberships.remove(id).unwrap_or_default(),

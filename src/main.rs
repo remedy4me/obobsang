@@ -80,6 +80,9 @@ enum Action {
         book: i64,
         workspace: bool,
     },
+    StudyCard {
+        review: obobsang::cards::StudyRating,
+    },
     ReviewCard {
         book: i64,
         card: String,
@@ -530,6 +533,7 @@ fn run(
         }
         Action::GlobalGraph { book, workspace } => json!(store.global_graph(book, workspace)?),
         Action::AssetUsage { book } => json!(store.asset_usage(book)?),
+        Action::StudyCard { review } => json!(store.study_card(review)?),
         Action::ReviewCard {
             book,
             card,

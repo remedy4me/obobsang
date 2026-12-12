@@ -24,6 +24,20 @@ function excerpt(block) {
 
 const states = {new:"新卡", learning:"学习中", review:"复习", relearning:"重新学习"};
 
+// Apply the shared daily allowance *after* the user chooses a set.
+// The backend checks the current allowance again inside each rating.
+function queue(cards, ahead = false) {
+    const counts = new Map();
+    return cards.filter(card => {
+        if (!(ahead ? card.early : card.eligible)) return false;
+        if (!card.allowance) return true;
+        const [key, limit] = card.allowance;
+        const n = (counts.get(key) || 0) + 1;
+        counts.set(key, n);
+        return n <= limit;
+    });
+}
+
 export async function openCards(api, book, note, onSelect) {
     let list = await api("cards", {book});
     const panel = node("dialog");
@@ -35,7 +49,7 @@ export async function openCards(api, book, note, onSelect) {
     footer.setAttribute("role", "status");
     const filter = node("select");
     filter.setAttribute("aria-label", "手动复习集");
-    filter.append(new Option("所有块闪卡", ""));
+    filter.append(new Option("全部闪卡", ""));
     for (const set of list.sets) filter.append(new Option(set.name, set.id));
     const due = node("input");
     due.type = "checkbox";
@@ -53,26 +67,33 @@ export async function openCards(api, book, note, onSelect) {
         controls.hidden = false;
         if (create) create.hidden = false;
         const cards = picked();
-        const skipped = list.skipped ? " · 工作空间另有 " + list.skipped + " 张非活动或不支持的卡" : "";
+        const skipped = list.skipped ? " · 工作空间另有 " + list.skipped + " 张未展示的卡" : "";
         summary.textContent = "本笔记本 " + cards.length + " 张 · 仅显示手动加入的复习集关系" + skipped;
         preview.disabled = !cards.length;
-        const count = cards.filter(card => card.eligible).length;
+        const count = queue(cards).length;
         review.disabled = !count || !list.writable;
         review.textContent = "复习到期卡 · " + count;
+        const waiting = queue(cards, true).length;
+        early.hidden = !waiting || !list.writable;
+        early.textContent = "提前学习 · " + waiting;
         content.replaceChildren();
-        if (!cards.length) content.append(node("p", "没有符合条件的块闪卡。"));
+        if (!cards.length) content.append(node("p", "没有符合条件的闪卡。"));
         for (const card of cards) {
             const link = button("", () => jump(card));
             link.className = "cardEntry";
-            const status = card.suspended ? "暂停" : card.buried_until > Date.now() ? "已搁置" : states[card.state] || card.state;
-            const date = new Date(card.due).toLocaleString();
-            link.append(node("b", card.title || "无标题"), node("span", card.content.slice(0, 140)), node("small", status + " · 到期时间 " + date));
+            const buried = card.buried_until > Date.now();
+            const status = card.suspended ? "暂停" : buried ? card.sibling_buried ? "同源搁置" : "已搁置" :
+                card.early ? "可提前学习" : card.allowance?.[1] === 0 ? "今日额度已用完" : states[card.state] || card.state;
+            const date = new Date(buried ? card.buried_until : card.due).toLocaleString();
+            const direction = card.prompt ? (card.direction === "reverse" ? "反向问答 · " : "正向问答 · ") : "";
+            link.append(node("b", card.title || "无标题"), node("span", buried && card.sibling_buried ? "同源卡今天已复习" : (card.prompt || card.content).slice(0, 140)),
+                node("small", direction + status + (buried ? "至 " : " · 到期时间 ") + date));
             link.title = "打开来源块";
             content.append(link);
         }
         content.scrollTop = 0;
     }
-    function practice(cards, index, scored) {
+    function practice(cards, index, scored, ahead = false, remaining) {
         const card = cards[index];
         if (!card) return browse();
         controls.hidden = true;
@@ -87,21 +108,28 @@ export async function openCards(api, book, note, onSelect) {
             if (panel.getAttribute("aria-busy") === "true") return;
             panel.setAttribute("aria-busy", "true");
             panel.inert = true;
+            let saved = false;
             try {
-                const nextDue = await api("review_card", {
-                    book, card:card.id, revision:card.revision, rating,
-                    duration_ms:Math.round(performance.now() - started)
-                });
+                const result = await api("study_card", {review:{
+                    book, card:card.id, revision:card.revision, ticket:card.ticket,
+                    rating, learn_ahead:ahead, duration_ms:Math.round(performance.now() - started)
+                }});
+                saved = true;
                 list = await api("cards", {book});
-                footer.textContent = "已评分 · 下次复习 " + new Date(nextDue).toLocaleString();
-                practice(cards, index + 1, true);
+                footer.textContent = "已评分 · 下次复习 " + new Date(result.due).toLocaleString() +
+                    (result.buried.length ? " · 同源卡搁置至明天 " + result.buried.length + " 张" : "");
+                // Keep only the remaining selection. Never reuse stale ratings,
+                // answers or sibling schedules from the old journal snapshot.
+                remaining.delete(card.id);
+                const fresh = queue(picked().filter(item => remaining.has(item.id)), ahead);
+                practice([...cards.slice(0, index + 1), ...fresh], index + 1, true, ahead, remaining);
             } catch (error) {
-                footer.textContent = String(error);
+                footer.textContent = (saved ? "评分已保存，刷新失败。" : "") + String(error);
                 try {
                     list = await api("cards", {book});
                     browse();
                 } catch {
-                    footer.textContent += "。请关闭并重新打开闪卡。";
+                    content.replaceChildren(node("p", "请关闭并重新打开闪卡。"));
                 }
             } finally {
                 panel.inert = false;
@@ -115,7 +143,7 @@ export async function openCards(api, book, note, onSelect) {
                 ratings.append(choice);
             }
         }
-        const next = button("显示原文", () => {
+        const next = button(card.prompt ? "显示答案" : "显示原文", () => {
             if (!answer.hidden) return practice(cards, index + 1, scored);
             answer.hidden = false;
             if (scored) {
@@ -125,25 +153,47 @@ export async function openCards(api, book, note, onSelect) {
             } else next.textContent = index + 1 === cards.length ? "完成" : "下一张";
         });
         next.id = "cardReveal";
-        const mode = scored ? "评分将更新本地排期" : "自测不会更改排期";
+        const mode = ahead ? "提前学习 · 评分按当前时间更新排期" : scored ? "评分将更新本地排期" : "自测不会更改排期";
+        const prompt = node("p", card.prompt || "试着回想这个块的内容。");
+        prompt.className = "cardPrompt";
         content.replaceChildren(
             row(node("small", (index + 1) + " / " + cards.length + " · " + mode), button("返回列表", browse)),
-            node("h3", card.title || "无标题"), node("p", "试着回想这个块的内容。"), answer,
+            node("h3", card.title || "无标题"), prompt, answer,
             row(button("来源块", () => jump(card)), next), ratings
         );
         content.scrollTop = 0;
         next.focus();
     }
+    function study(ahead) {
+        const candidates = picked().filter(item => ahead ? item.early : item.eligible);
+        practice(queue(candidates, ahead), 0, true, ahead, new Set(candidates.map(item => item.id)));
+    }
     const preview = button("自测", () => practice(picked(), 0, false));
-    const review = button("复习到期卡", () => practice(picked().filter(card => card.eligible), 0, true));
+    const review = button("复习到期卡", () => study(false));
     review.id = "cardReview";
-    const controls = row(filter, label, preview, review);
+    const early = button("提前学习", () => study(true));
+    early.id = "cardEarly";
+    early.title = "只复习今天学过，且今天还要再学的卡片";
+    const refresh = button("刷新", async () => {
+        panel.inert = true;
+        try {
+            list = await api("cards", {book});
+            browse();
+            footer.textContent = "已更新复习队列";
+        } catch (error) {
+            footer.textContent = String(error);
+        } finally {
+            panel.inert = false;
+        }
+    });
+    refresh.id = "cardRefresh";
+    const controls = row(filter, label, refresh, preview, review, early);
     let create;
     panel.oncancel = event => {
         if (panel.getAttribute("aria-busy") === "true") event.preventDefault();
     };
     filter.onchange = due.onchange = browse;
-    panel.append(row(node("h3", "块闪卡"), button("关闭", () => panel.close())));
+    panel.append(row(node("h3", "块闪卡与问答卡"), button("关闭", () => panel.close())));
     if (list.writable && note && note.book === book && !note.trash) {
         if (list.initialize) footer.textContent = "首次制卡时将在本地副本创建思源 v2 闪卡库。";
         const identity = {id:note.id, revision:note.revision};
