@@ -24,6 +24,20 @@ enum Action {
         path: Option<String>,
     },
     Books,
+    PdfPage {
+        id: i64,
+        revision: i64,
+        asset: i64,
+        page: u32,
+        focus: Option<String>,
+    },
+    PdfSave {
+        id: i64,
+        revision: i64,
+        asset: i64,
+        version: String,
+        edit: obobsang::pdf::Edit,
+    },
     OcrGet {
         id: i64,
         asset: i64,
@@ -472,6 +486,27 @@ fn run(
             return Ok(Value::Null);
         }
         Action::RenderMath { items } => return Ok(json!(obobsang::math::render(items)?)),
+        Action::PdfPage {
+            id,
+            revision,
+            asset,
+            page,
+            focus,
+        } => {
+            let pdf = lock()?.pdf_input(id, revision, asset)?;
+            return Ok(json!(pdf.render(page, focus.as_deref())?));
+        }
+        Action::PdfSave {
+            id,
+            revision,
+            asset,
+            version,
+            edit,
+        } => {
+            let pdf = lock()?.pdf_input(id, revision, asset)?;
+            let change = pdf.prepare(&version, edit)?;
+            return Ok(json!(lock()?.pdf_commit(change)?));
+        }
         Action::OcrLanguages => return Ok(json!(obobsang::ocr_engine::languages()?)),
         Action::OcrRecognize {
             id,
@@ -702,7 +737,9 @@ fn run(
             store.ocr_save(id, asset, &version, &text)?;
             Value::Null
         }
-        Action::OcrRecognize { .. }
+        Action::PdfPage { .. }
+        | Action::PdfSave { .. }
+        | Action::OcrRecognize { .. }
         | Action::RenderMath { .. }
         | Action::OcrLanguages
         | Action::Preview { .. }
@@ -1205,6 +1242,15 @@ fn main() {
                         .unwrap();
                     window
                         .eval(include_str!("../tests/cardedit_desktop.js"))
+                        .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_PDF") {
+                    window
+                        .eval(format!("window.testPDF={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/pdf_desktop.js"))
                         .unwrap();
                     return;
                 }

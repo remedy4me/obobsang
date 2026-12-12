@@ -102,14 +102,19 @@ impl Store {
             let (_, payload) = self.sy_bytes(id, doc.revision)?;
             write_file(output, &format!("{target}.sy"), &payload)?;
         }
-        let mut assets = self.0.prepare(
-            "SELECT a.path,a.data FROM attachments a JOIN notes n ON a.note=n.id
+        let mut assets = crate::pdf::select(
+            &self.0,
+            "SELECT a.path,a.data,p.payload FROM attachments a JOIN notes n ON a.note=n.id
+             LEFT JOIN pdf_annotations p ON p.asset=-a.id
              WHERE n.book=? AND n.trash=0 AND instr(n.structure,a.path)>0",
         )?;
         let mut rows = assets.query([book])?;
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
             write_file(output, &format!("{dir}/{path}"), &row.get::<_, Vec<u8>>(1)?)?;
+            if let Some(data) = row.get::<_, Option<Vec<u8>>>(2)? {
+                write_file(output, &format!("{dir}/{path}.sya"), &data)?;
+            }
         }
         Ok(())
     }
@@ -136,8 +141,15 @@ impl Store {
                 self.write_book(id, &folder, output, &mut moved)?;
                 roots.insert(folder);
             }
-            let mut q =
-                tx.prepare("SELECT path,coalesce(edited,data) FROM resources WHERE workspace=?")?;
+            let mut q = crate::pdf::select(
+                &tx,
+                "SELECT r.path,coalesce(r.edited,r.data),p.payload
+                FROM resources r LEFT JOIN pdf_annotations p ON p.asset=r.id
+                WHERE r.workspace=? AND NOT EXISTS(
+                    SELECT 1 FROM resources pdf JOIN pdf_annotations a ON a.asset=pdf.id
+                    WHERE pdf.workspace=r.workspace AND pdf.path=substr(r.path,1,length(r.path)-4)
+                    AND r.path=pdf.path||'.sya')",
+            )?;
             let mut rows = q.query([workspace])?;
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;
@@ -170,6 +182,9 @@ impl Store {
                     dest = format!("storage/av/{suffix}");
                 }
                 write_file(output, &dest, &r.get::<_, Vec<u8>>(1)?)?;
+                if let Some(data) = r.get::<_, Option<Vec<u8>>>(2)? {
+                    write_file(output, &format!("{dest}.sya"), &data)?;
+                }
             }
         } else {
             let name: String =

@@ -1,4 +1,5 @@
 import {space, spaceTitle, switchSpace} from "./spaces.js";
+import {openPDF} from "./pdf.js";
 import {openTagManager} from "./tag-manager.js";
 import {documentFind} from "./find.js";
 import {installPreview} from "./preview.js";
@@ -30,7 +31,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
 const bookChanges = new Set(["workspace","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -185,6 +186,15 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
 }), id => queue(async () => notify("已保存到 " + await api("download", {id}))), asset => {
     const id = note.id;
     return transition(() => note?.id === id && !note.trash && openOCR(id, asset));
+}, (file, target) => {
+    const id = note.id;
+    return transition(() => {
+        if (note?.id !== id || note.trash) return;
+        openPDF(api, identity(), file, target, () => transition(async () => {
+            if (note?.id === id) await show(id);
+            await refresh();
+        }));
+    });
 });
 
 function hasDynamicAnchor(node) {
@@ -612,6 +622,10 @@ queue(async () => {
         }
         if ($("mathDialog")?.open) {
             $("mathError").textContent = "请先插入并保存公式，或取消编辑";
+            return;
+        }
+        if ($("pdfDialog")?.open) {
+            $("pdfError").textContent = "请先保存批注或关闭 PDF 阅读器。";
             return;
         }
         if ($("ocrDialog")?.open) {

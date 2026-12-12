@@ -1,4 +1,5 @@
 import { tableGrid } from "./table-grid.js";
+import {pdfLink} from "./pdf.js";
 import {formula} from "./math.js";
 import {renderTitle, richCell} from "./rich.js";
 const tags = new Map(Object.entries({
@@ -105,7 +106,7 @@ function language(node) {
     } catch { return ""; }
 }
 
-export function reader(container, outline, jump, view, download, recognize) {
+export function reader(container, outline, jump, view, download, recognize, pdf) {
     const title = document.getElementById("richTitle");
     const urls = new Set();
     let observer;
@@ -182,6 +183,10 @@ export function reader(container, outline, jump, view, download, recognize) {
         const tableCells = new WeakMap();
         function build(node) {
             const kind = node.Type;
+            if (pdf && toggle && ["NodeTextMark","NodeLink","NodeFileAnnotationRef"].includes(kind)) {
+                const button = pdfLink(node,assets,pdf);
+                if (button) return kind === "NodeTextMark" ? mark(node,jump,button) : button;
+            }
             if (kind === "NodeTextMark" && !blockTarget(node.TextMarkAHref) && assets.has(node.TextMarkAHref)) {
                 const file = assets.get(node.TextMarkAHref);
                 const btn = document.createElement("button");

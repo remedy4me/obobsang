@@ -9,6 +9,10 @@ pub struct Asset {
     pub id: i64,
     pub path: String,
     pub bytes: i64,
+    // Validate explicit ?box= links before opening a PDF. Do not expose the
+    // physical workspace path or follow links to unrelated notebooks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_box: Option<String>,
 }
 
 impl Store {
@@ -16,7 +20,7 @@ impl Store {
     pub fn assets(&self, note: i64) -> Result<Vec<Asset>> {
         let mut q = self.0.prepare(
             "WITH scope AS (
-      SELECT b.workspace AS ws,b.source_path||'/' AS book,
+      SELECT b.workspace AS ws,b.source_path AS origin,b.source_path||'/' AS book,
         substr(n.source_path,1,length(n.source_path)-3)||'/' AS doc
       FROM notes n JOIN books b ON n.book=b.id WHERE n.id=?
     ), candidates AS (
@@ -26,7 +30,7 @@ impl Store {
            WHEN instr(r.path,'assets/')=1 THEN 0 END AS prefix
       FROM resources r JOIN scope s ON s.ws=r.workspace
     )
-    SELECT id,path,size FROM (
+    SELECT id,path,size,CASE WHEN lower(substr(path,-4))='.pdf' THEN (SELECT origin FROM scope) END FROM (
        SELECT id,substr(path,prefix+1) AS path,size,prefix FROM candidates WHERE prefix IS NOT NULL
        UNION ALL SELECT -id,path,length(data),2147483647 FROM attachments WHERE note=?1
     ) ORDER BY prefix DESC,id",
@@ -36,6 +40,7 @@ impl Store {
                 id: r.get(0)?,
                 path: r.get(1)?,
                 bytes: r.get(2)?,
+                pdf_box: r.get(3)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

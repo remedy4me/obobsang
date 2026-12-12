@@ -1,0 +1,57 @@
+#pdfDialog {
+    width: 96vw;
+    height: 94vh;
+    max-width: none;
+    max-height: none;
+    padding: 0;
+    overflow: hidden;
+}
+#pdfDialog[open] { display: grid; grid-template-rows: auto minmax(0,1fr) auto }
+#pdfBar, #pdfBar > div, #pdfActions, #pdfEdit > div { display: flex; align-items: center; gap: 4px }
+#pdfBar { padding: 8px 12px; flex-wrap: wrap; border-bottom: 1px solid var(--line) }
+#pdfName { flex: 1; min-width: 6em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+#pdfPage { width: 5em; background: var(--side); text-align: center }
+#pdfBody { display: grid; grid-template-columns: minmax(0,1fr) clamp(250px,26%,350px); min-height: 0 }
+#pdfScroll { overflow: auto; background: #808a8d42; padding: 14px; overscroll-behavior: contain }
+#pdfSheet { position: relative; margin: auto; box-shadow: 0 2px 10px #0002; overflow: hidden; background: white }
+#pdfImage { display: block; width: 100%; user-select: none; pointer-events: none }
+#pdfMarks, #pdfWords { position: absolute; inset: 0; overflow: hidden }
+#pdfMarks { pointer-events: none; user-select: none }
+#pdfSheet.area { cursor: crosshair; touch-action: none; user-select: none }
+#pdfSheet.area #pdfWords { pointer-events: none; user-select: none }
+.pdf-mark, .pdf-word { position: absolute }
+.pdf-mark { background: var(--highlight); opacity: .42 }
+.pdf-mark.border { opacity: .9; background: none; border: 2px solid var(--highlight) }
+.pdf-mark.current { outline: 2px solid #0e596b; outline-offset: 1px }
+.pdf-word { cursor: text; overflow: hidden; user-select: text }
+.pdf-word > span {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    color: transparent;
+    white-space: pre;
+    font: 100px/1 sans-serif;
+    transform-origin: center;
+}
+.pdf-word > span::selection { color: transparent; background: #4097fa69 }
+#pdfTools { padding: 12px; border-left: 1px solid var(--line); overflow: auto; min-width: 0 }
+#pdfHint, #pdfError, #pdfTools label { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere }
+#pdfHint { padding: 6px 0 10px }
+#pdfError { min-height: 32px; border-top: 1px solid var(--line); padding: 6px 12px; max-height: 5em; overflow: auto }
+#pdfTools textarea, #pdfSearch { width: 100%; background: var(--side); margin: 6px 0; resize: vertical }
+#pdfTools button[aria-pressed="true"], #pdfColor { background: var(--active) }
+#pdfActions, #pdfEdit > div { flex-wrap: wrap; margin-bottom: 6px }
+#pdfTools button { font-size: 13px; padding: 7px }
+#pdfTools select { flex: 1; font-size: 13px; padding: 6px }
+#pdfCite, #pdfSave, #pdfConfirm { color: var(--paper); background: var(--accent) }
+#pdfRemove { color: #bf5848 }
+#pdfDecision { padding: 8px; background: var(--side); border-radius: 8px; margin: 6px 0 }
+#pdfQuestion { display: block; padding-bottom: 6px }
+#pdfList { display: grid; gap: 6px; margin-top: 6px; color: var(--muted) }
+#pdfList button { text-align: left; overflow-wrap: anywhere; border-left: 4px solid transparent; color: var(--ink) }
+#pdfDialog button:disabled { opacity: .45; cursor: default }
+@media(max-width:700px) {
+    #pdfBody { grid-template-columns: auto; grid-template-rows: minmax(0,1.6fr) minmax(0,1fr) }
+    #pdfTools { border-left: 0; border-top: 1px solid var(--line) }
+    #pdfName { flex-basis: 100% }
+}

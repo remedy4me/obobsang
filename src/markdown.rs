@@ -138,6 +138,22 @@ fn code_span(text: &str) -> String {
     format!("{delim}{pad}{text}{pad}{delim}")
 }
 
+fn annotation(label: &str, dest: &str) -> String {
+    if !crate::pdf::valid_reference(dest) {
+        return label.to_owned();
+    }
+    link(
+        if label.is_empty() {
+            "PDF 批注"
+        } else {
+            label
+        },
+        dest,
+        "",
+        false,
+    )
+}
+
 fn mark(node: &Value, rich: bool) -> String {
     let types = node["TextMarkType"].as_str().unwrap_or_default();
     let has = |name: &str| types.split_whitespace().any(|t| t == name);
@@ -181,6 +197,10 @@ fn mark(node: &Value, rich: bool) -> String {
             value = escape(id)
         }
         value = link(&value, &format!("siyuan://blocks/{id}"), "", false);
+    } else if has("file-annotation-ref")
+        && let Some(dest) = node["TextMarkFileAnnotationRefID"].as_str()
+    {
+        value = annotation(&value, dest);
     } else if has("a")
         && let Some(dest) = node["TextMarkAHref"].as_str()
     {
@@ -425,6 +445,10 @@ pub(crate) fn render(node: &Value) -> String {
             join(node, "")
         ),
         "NodeTextMark" => mark(node, false),
+        "NodeFileAnnotationRef" => annotation(
+            &escape(child_text(node, "NodeFileAnnotationRefText")),
+            child_text(node, "NodeFileAnnotationRefID"),
+        ),
         "NodeImage" | "NodeLink" => link(
             &escape(child_text(node, "NodeLinkText")),
             child_text(node, "NodeLinkDest"),

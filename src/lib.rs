@@ -30,6 +30,7 @@ pub mod ocr_engine;
 mod ocr_links;
 pub mod organize;
 mod paragraph;
+pub mod pdf;
 pub mod plugin_data;
 pub mod plugin_runtime;
 pub mod plugins;
@@ -198,6 +199,7 @@ impl Store {
             tx.execute_batch(include_str!("title_refs.sql"))?;
         }
         ocr::init(&tx)?;
+        pdf::init(&tx)?;
         local_sync::init(&tx)?;
         tags::init(&tx)?;
         plugins::init(&tx)?;
