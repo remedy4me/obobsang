@@ -283,13 +283,11 @@ impl Store {
     }
     pub fn links(&self, id: i64) -> Result<Vec<Link>> {
         let mut stmt = self.0.prepare(
-            "SELECT n.id,n.title,m.incoming FROM notes n JOIN (
-               SELECT b.note AS other,0 AS incoming FROM source_refs r
-               JOIN source_blocks b ON b.block=r.target WHERE r.note=?1
-               UNION
-               SELECT r.note,1 FROM source_blocks b
-               JOIN source_refs r ON r.target=b.block WHERE b.note=?1
-             ) m ON m.other=n.id WHERE n.id<>?1 AND n.trash=0 ORDER BY m.incoming,n.title",
+            concat!(include_str!("adjacent.sql"),
+                "SELECT n.id,n.title,0 AS incoming FROM adjacent a JOIN notes n ON a.other=n.id WHERE a.outgoing>0
+                 UNION ALL
+                 SELECT n.id,n.title,1 FROM adjacent a JOIN notes n ON a.other=n.id WHERE a.incoming>0
+                 ORDER BY 3,2,1"),
         )?;
         Ok(stmt
             .query_map([id], |r| {

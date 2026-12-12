@@ -359,15 +359,39 @@ fn can_add_row(doc: &Value) -> bool {
         })
 }
 
+// Rendering indexes cells by (key ID, row ID) while edits locate them in
+// the original arrays. Reject ambiguous addresses before either path runs.
+fn validate_addresses(doc: &Value) -> Result<()> {
+    let mut columns = HashSet::new();
+    for field in doc["keyValues"].as_array().ok_or_else(invalid)? {
+        let column = text(&field["key"]["id"]);
+        if column.is_empty() || !columns.insert(column) {
+            return Err(Error::Invalid("数据库列 ID 缺失或重复"));
+        }
+        if field["values"].is_null() {
+            continue;
+        }
+        let mut rows = HashSet::new();
+        for cell in field["values"].as_array().ok_or_else(invalid)? {
+            let row = text(&cell["blockID"]);
+            if row.is_empty() || !rows.insert(row) {
+                return Err(Error::Invalid("数据库同一列中存在缺失或重复的行 ID"));
+            }
+            if cell.get("keyID").is_some_and(|key| key != column) {
+                return Err(Error::Invalid("数据库单元格与所属列 ID 不一致"));
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Store {
     fn av(&self, id: i64) -> Result<(i64, i64, Value)> {
         let (workspace,revision,bytes):(i64,i64,Vec<u8>)=self.0.query_row(
     "SELECT workspace,revision,coalesce(edited,data) FROM resources WHERE id=? AND ('/'||path) LIKE '%/storage/av/%.json'",
     [id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
         let doc: Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-        if !doc["keyValues"].is_array() {
-            return Err(invalid());
-        }
+        validate_addresses(&doc)?;
         Ok((workspace, revision, doc))
     }
     fn linked_labels(&self, workspace: i64, doc: &Value) -> Result<Labels> {
@@ -792,6 +816,7 @@ impl Store {
         Ok(row)
     }
     fn write_table(&self, id: i64, revision: i64, doc: &Value) -> Result<()> {
+        validate_addresses(doc)?;
         let bytes = serde_json::to_vec_pretty(doc).map_err(|_| invalid())?;
         if self.0.execute(
             "UPDATE resources SET edited=?, revision=revision+1 WHERE id=? AND revision=?",

@@ -396,3 +396,75 @@ fn legacy_gallery_supports_stable_numeric_sort_on_hidden_key() {
     let (db, _, id) = av_fixture(&doc);
     assert_eq!(db.gallery_view(id, "gallery").unwrap().rows[0].id, "fourth");
 }
+
+#[test]
+fn duplicate_keys_or_cell_addresses_cannot_ambiguously_select_an_edit_target() {
+    for duplicate_key in [true, false] {
+        let mut doc = view_fixture();
+        let mut alternate = doc["keyValues"][0]["values"][0].clone();
+        alternate["block"]["content"] = json!("duplicate");
+        if duplicate_key {
+            doc["keyValues"].as_array_mut().unwrap().push(json!({
+                "key":{"id":"title","name":"冲突列","type":"block"},
+                "values":[alternate]
+            }));
+        } else {
+            doc["keyValues"][0]["values"]
+                .as_array_mut()
+                .unwrap()
+                .push(alternate);
+        }
+        let (db, book, id) = av_fixture(&doc);
+        let result = db.save_table(
+            id,
+            1,
+            vec![CellEdit {
+                column: "title".into(),
+                row: "first".into(),
+                text: "不应写入".into(),
+            }],
+        );
+        assert!(
+            result.is_err(),
+            "duplicate_key={duplicate_key}, result={result:?}"
+        );
+        assert!(db.gallery_view(id, "covers").is_err());
+        assert!(db.table_view(id, "overview").is_err());
+        assert!(db.add_table_row(id, 1, "禁止新增").is_err());
+        assert!(db.add_table_view(id, 1, "禁止新增").is_err());
+        assert!(db.rename_table_view(id, 1, "overview", "禁止改名").is_err());
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("export");
+        db.export_current(book, &path).unwrap();
+        assert_eq!(
+            fs::read_to_string(path.join("storage/av/a.json")).unwrap(),
+            doc.to_string()
+        );
+    }
+}
+
+#[test]
+fn invalid_or_mismatched_cell_addresses_are_not_editable() {
+    for (key, value) in [
+        ("keyID", json!("related")),
+        ("blockID", json!("")),
+        ("blockID", json!(false)),
+    ] {
+        let mut doc = view_fixture();
+        doc["keyValues"][0]["values"][1][key] = value;
+        let (db, _, id) = av_fixture(&doc);
+        assert!(db.table(id).is_err());
+        assert!(
+            db.save_table(
+                id,
+                1,
+                vec![CellEdit {
+                    column: "title".into(),
+                    row: "first".into(),
+                    text: "changed".into()
+                }]
+            )
+            .is_err()
+        );
+    }
+}

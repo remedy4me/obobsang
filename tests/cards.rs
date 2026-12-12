@@ -329,3 +329,98 @@ fn four_ratings_match_original_scheduler() {
         }
     }
 }
+
+#[test]
+fn duplicate_block_in_another_book_cannot_borrow_a_card_or_change_its_schedule() {
+    let root = tempdir().unwrap();
+    let data = root.path().join("data");
+    seed(&data);
+    let second = data.join("other/.siyuan");
+    fs::create_dir_all(&second).unwrap();
+    fs::write(
+        second.join("conf.json"),
+        r#"{"name":"Second","encrypted":false}"#,
+    )
+    .unwrap();
+    let mut db = Store::open(":memory:").unwrap();
+    let report = db.import_workspace(&data).unwrap();
+    let [a, b]: [i64; 2] = report.books.try_into().unwrap();
+    let first = db.tree(a).unwrap()[0].id;
+    let doc = db.document(first, 1).unwrap();
+    let block = doc["Children"][0]["ID"].as_str().unwrap();
+    let card = db.create_card(first, 1, block).unwrap();
+    let revision = db.due_cards(a).unwrap().remove(0).revision;
+    assert!(db.cards(b).unwrap().cards.is_empty());
+    let duplicate = |id: &str| {
+        serde_json::json!({
+        "Spec":"2","Type":"NodeDocument","ID":id,"Properties":{"title":"Different document"},
+        "Children":[{"Type":"NodeParagraph","ID":block,"Children":[{"Type":"NodeText","Data":"Different answer"}]}]
+    }).to_string()
+    };
+    // Identical block IDs in independent workspaces must not affect each other.
+    let external = root.path().join("external");
+    seed(&external);
+    let external_book = db.import_workspace(&external).unwrap().books[0];
+    db.import(external_book, vec![duplicate("20240219000000-abcdefg")])
+        .unwrap();
+    assert_eq!(db.due_cards(a).unwrap()[0].revision, revision);
+
+    let copy = db
+        .import(b, vec![duplicate("20240219000001-abcdefg")])
+        .unwrap()[0];
+    let visible = db.cards(b).unwrap().cards;
+    let rated = db.review_card(b, &card, &revision, "good", 123);
+    assert!(
+        visible.is_empty() && rated.is_err(),
+        "ambiguous block displayed {:?}, review returned {rated:?}",
+        visible.iter().map(|item| &item.content).collect::<Vec<_>>()
+    );
+    assert!(db.cards(a).unwrap().cards.is_empty());
+    assert!(db.due_cards(b).unwrap().is_empty());
+    assert!(db.review_card(a, &card, &revision, "easy", 123).is_err());
+    // Trashing the original may not transfer its block's review history.
+    db.trash(first, 1, true).unwrap();
+    assert!(db.due_cards(b).unwrap().is_empty());
+    assert!(db.review_card(b, &card, &revision, "again", 123).is_err());
+    db.trash(first, 2, false).unwrap();
+
+    // Once the conflicting ID disappears, the original revision remains valid.
+    db.save(
+        copy,
+        1,
+        Draft {
+            title: "Other".into(),
+            body: "Rebuilt as plain text".into(),
+        },
+    )
+    .unwrap();
+    let available = db.due_cards(a).unwrap();
+    assert_eq!(available.len(), 1);
+    assert_eq!(available[0].revision, revision);
+    assert_eq!(available[0].content, "Question and answer");
+    assert!(db.cards(b).unwrap().cards.is_empty());
+    db.review_card(a, &card, &revision, "good", 123).unwrap();
+}
+
+#[test]
+fn repeated_block_id_in_one_document_is_not_a_card_source() {
+    let root = tempdir().unwrap();
+    let data = root.path().join("data");
+    seed(&data);
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(&data).unwrap().books[0];
+    let repeated = "20240219000002-abcdefg";
+    let unique = "20240219000003-abcdefg";
+    let paragraph = |id: &str, text: &str| {
+        serde_json::json!({"Type":"NodeParagraph","ID":id,
+        "Children":[{"Type":"NodeText","Data":text}]})
+    };
+    let raw = serde_json::json!({"Spec":"2","ID":"20240219000004-abcdefg","Type":"NodeDocument",
+        "Children":[paragraph(repeated,"First"),paragraph(repeated,"Second"),paragraph(unique,"Valid")]});
+    let id = db.import(book, vec![raw.to_string()]).unwrap()[0];
+    assert!(db.create_card(id, 1, repeated).is_err());
+    db.create_card(id, 1, unique).unwrap();
+    let due = db.due_cards(book).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].content, "Valid");
+}

@@ -377,14 +377,34 @@ fn bootstrap(at: i64) -> Result<(String, Vec<u8>)> {
     ))
 }
 
-fn find_block<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
-    if node["ID"] == id {
-        return Some(node);
+// Riff cards are keyed by block ID across the workspace. Determine ownership
+// before filtering by notebook or trash, so a duplicate can never take over the
+// original card's schedule. Do not fetch any document text for ambiguous IDs.
+const CARD_OWNER: &str = "
+    WITH owner AS (
+        SELECT count(*) AS matches, min(s.note) AS note
+        FROM source_blocks s
+        JOIN notes n ON n.id=s.note
+        JOIN books b ON b.id=n.book
+        WHERE s.block=?2 AND b.workspace=(SELECT workspace FROM books WHERE id=?1)
+    )
+    SELECT owner.matches, n.id, n.title, n.structure FROM owner
+    LEFT JOIN notes n ON owner.matches=1 AND n.id=owner.note AND n.book=?1 AND n.trash=0";
+
+// The block index stores distinct (block, note) pairs, so a malformed document
+// with the same ID twice must also be detected inside the document tree.
+fn unique_block<'a>(doc: &'a Value, id: &str) -> Option<&'a Value> {
+    let mut found = None;
+    let mut stack = vec![doc];
+    while let Some(node) = stack.pop() {
+        if node["ID"] == id && found.replace(node).is_some() {
+            return None;
+        }
+        if let Some(children) = node["Children"].as_array() {
+            stack.extend(children)
+        }
     }
-    node["Children"]
-        .as_array()?
-        .iter()
-        .find_map(|n| find_block(n, id))
+    found
 }
 
 fn text(node: &Value, out: &mut String) {
@@ -441,7 +461,7 @@ impl Store {
             return Err(Error::Conflict);
         }
         let doc = self.document(id, revision)?;
-        let node = find_block(&doc, block).ok_or(Error::Invalid("找不到目标块"))?;
+        let node = unique_block(&doc, block).ok_or(Error::Invalid("目标块缺失或 ID 不唯一"))?;
         let mut content = String::new();
         text(node, &mut content);
         if content.trim().is_empty()
@@ -457,11 +477,9 @@ impl Store {
         if !journal.writable() {
             return Err(Error::Invalid("需先导入含已启用 v2 闪卡库的工作空间"));
         }
-        let matching: i64=self.0.query_row(
-            "SELECT count(*) FROM source_blocks s JOIN notes n ON n.id=s.note JOIN books b ON b.id=n.book
-             WHERE s.block=? AND b.workspace=(SELECT workspace FROM books WHERE id=?)",
-            params![block,note.book],|r|r.get(0))?;
-        if matching != 1 {
+        let owner: Option<i64> =
+            tx.query_row(CARD_OWNER, params![note.book, block], |row| row.get(1))?;
+        if owner != Some(id) {
             return Err(Error::Invalid("工作空间中块 ID 不唯一"));
         }
         let source = stable_id(&["legacy-card-source", block]);
@@ -529,7 +547,7 @@ impl Store {
                 }
             }
         }
-        let mut query=self.0.prepare("SELECT n.id,n.title,n.structure FROM notes n JOIN source_blocks s ON s.note=n.id WHERE n.trash=0 AND n.book=? AND s.block=? LIMIT 2")?;
+        let mut query = self.0.prepare(CARD_OWNER)?;
         for (kind, id) in journal.entries.keys() {
             if kind != "card" || only.is_some_and(|selected| id != selected) {
                 continue;
@@ -558,19 +576,24 @@ impl Store {
             };
             let mut rows = query.query(params![book, block])?;
             let Some(row) = rows.next()? else { continue };
-            let note = row.get(0)?;
-            let title = row.get(1)?;
-            let raw: String = row.get(2)?;
-            let doc: Value =
-                serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| invalid())?;
-            let Some(node) = find_block(&doc, block) else {
-                result.skipped += 1;
-                continue;
-            };
-            if rows.next()?.is_some() {
+            if row.get::<_, i64>(0)? > 1 {
+                if only.is_some() {
+                    return Err(Error::Invalid("工作空间中块 ID 不唯一，无法评分"));
+                }
                 result.skipped += 1;
                 continue;
             }
+            let Some(note) = row.get::<_, Option<i64>>(1)? else {
+                continue;
+            };
+            let title = row.get(2)?;
+            let raw: String = row.get(3)?;
+            let doc: Value =
+                serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| invalid())?;
+            let Some(node) = unique_block(&doc, block) else {
+                result.skipped += 1;
+                continue;
+            };
             let mut content = String::new();
             text(node, &mut content);
             let revision = state["stateRevisionID"]

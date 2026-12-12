@@ -52,7 +52,7 @@ def prepare(current):
 def queries(current):
     recent = sql("lib.rs", "SELECT id,title,substr(body,1,100),updated FROM notes")
     search = sql("search.rs", "SELECT n.id,n.title,b.name,n.structure,CASE")
-    graph = sql("graph.rs", "WITH candidates AS (")
+    graph = (SRC / "adjacent.sql").read_text(encoding="utf-8") + sql("graph.rs", "SELECT root.title,")
     if not current:
         graph = graph.replace("(SELECT count(*) FROM adjacent)", "count(a.other) OVER ()")
     for book in (None, 1):

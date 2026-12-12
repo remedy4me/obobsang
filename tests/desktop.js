@@ -279,7 +279,7 @@
                         {Type:"NodeTaskListItemMarker",TaskListItemMarker:32},{Type:"NodeParagraph",Children:[{Type:"NodeText",Data:"检查任务"}]}
                     ]}]},
                     {Type:"NodeTextMark",TextMarkBlockRefID:linked,TextMarkBlockRefSubtype:"d",TextMarkTextContent:"旧标题"},
-                    {Type:"NodeCodeBlock",CodeBlockInfo:btoa("rust"),Data:"let i = 42;"},
+                    {Type:"NodeCodeBlock",CodeBlockInfo:btoa("rust"),Children:[{Type:"NodeCodeBlockCode",Data:"let i = 42;\r\nlet j = 2;"}]},
                     {Type:"NodeTextMark",TextMarkAHref:"siyuan://blocks/" + linked + "?focus=1",TextMarkTextContent:"内部链接"}
                 ]}
             ];
@@ -302,12 +302,19 @@
             await wait("check task", () => task()?.checked && !task().disabled && !el("editor").inert);
             task().click();
             await wait("uncheck task", () => task() && !task().checked && !task().disabled && !el("editor").inert);
+            input("title", "保留换行和结构");
+            document.dispatchEvent(new KeyboardEvent("keydown", {key:"s",ctrlKey:true}));
+            await wait("save title only", () => el("items").innerText.includes("保留换行和结构") && el("status").innerText.includes("已保存"));
             el("reader").querySelector(".internal-link").click();
             await wait("internal jump", () => el("title").value === "更新后的标题" && !el("editor").inert);
             if (el("reader").scrollTop !== 0) throw Error("document link should open at top");
             input("search", "siyuan://blocks/20260901123000-taskabc?focus=1");
             el("search").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
-            await wait("pasted block link", () => el("title").value === "reader" && task() && !el("search").value && !el("editor").inert);
+            await wait("pasted block link", () => el("title").value === "保留换行和结构" && task() && !el("search").value && !el("editor").inert);
+            const invoke = action => window.__TAURI__.core.invoke("dispatch", {action});
+            const linkedNote = await invoke({op:"open_link",link:"siyuan://blocks/20260901123000-taskabc"});
+            const saved = await invoke({op:"get",id:linkedNote.id});
+            if (!saved.structured || !saved.body.includes("42;\r\nlet j")) throw Error("body line endings lost");
             if (window.testTemplates) {
                 el("workspace").click();
                 input("name", window.testTemplates);

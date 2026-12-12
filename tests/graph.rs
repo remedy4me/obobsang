@@ -22,6 +22,9 @@ fn directed_counts_follow_edits_and_trash() {
         .unwrap();
     let g = db.graph(ids[0]).unwrap();
     assert_eq!(g.total, 2);
+    let both = db.links(ids[0]).unwrap();
+    assert_eq!(both.iter().filter(|l| l.id == ids[1]).count(), 2);
+    assert_eq!(both.iter().filter(|l| l.incoming).count(), 2);
     assert_eq!(g.title, "A");
     let b = &g.neighbors[0];
     assert_eq!((b.id, b.incoming, b.outgoing), (ids[1], 1, 2));
@@ -53,6 +56,10 @@ fn duplicate_blocks_choose_source_notebook_and_ignore_other_workspaces() {
         )
         .unwrap();
     assert_eq!(db.graph(ids[1]).unwrap().neighbors[0].id, ids[0]);
+    let links = db.links(ids[1]).unwrap();
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].id, ids[0]);
+    assert!(db.links(a).unwrap().is_empty());
     assert_eq!(db.graph(a).unwrap().total, 0);
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("data/test/.siyuan");
@@ -63,6 +70,8 @@ fn duplicate_blocks_choose_source_notebook_and_ignore_other_workspaces() {
     let d = db.list(Some(book), false, "", 0).unwrap()[0].id;
     assert_eq!(db.graph(a).unwrap().total, 0);
     assert_eq!(db.graph(d).unwrap().total, 0);
+    assert!(db.links(d).unwrap().is_empty());
+    assert!(db.links(a).unwrap().is_empty());
 }
 
 #[test]

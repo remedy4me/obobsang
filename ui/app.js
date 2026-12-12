@@ -25,7 +25,17 @@ function updateWindowTitle() {
     win.setTitle(note ? (note.title || "无标题").slice(0,90) + " · obobsang" : "obobsang").catch(console.error);
 }
 const date = time => new Date(time * 1000).toLocaleString("zh-CN");
-const draft = () => ({title: $("title").value, body: $("body").value});
+// Native controls normalize line endings, and a one-line input removes
+// them altogether. Comparing their values directly to the SQLite source
+// would flatten structured notes when only the title was edited.
+const formValues = () => ({title:$("title").value, body:$("body").value});
+let displayed = null;
+function draft(values = formValues()) {
+    return {
+        title:values.title === displayed.title ? note.title : values.title,
+        body:values.body === displayed.body ? note.body : values.body
+    };
+}
 let note = null, books = [], trash = false, dirty = false, limit = 100;
 let treeMode = false;
 let timer, searchTimer, noticeTimer;
@@ -58,13 +68,15 @@ function queue(fn) {
 async function save() {
     clearTimeout(timer);
     while (dirty) {
-        const snapshot = draft();
+        const values = formValues();
+        const snapshot = draft(values);
         $("status").textContent = "保存中…";
         note.revision = await api("save", {...identity(), draft: snapshot});
         if (note.body !== snapshot.body) note.structured = false;
         Object.assign(note, snapshot);
         updateWindowTitle();
-        dirty = note.title !== $("title").value || note.body !== $("body").value;
+        displayed = values;
+        dirty = displayed.title !== $("title").value || displayed.body !== $("body").value;
         if (!dirty) {
             $("status").textContent = "已保存到本机";
             $("copy").hidden = true;
@@ -168,6 +180,7 @@ async function show(id) {
     $("actions").hidden = $("editor").hidden = !note;
     $("status").textContent = note ? "已保存到本机" : "本地工作区";
     if (!note) {
+        displayed = null;
         $("empty").querySelector("h1").textContent = trash ? "回收站为空" : $("search").value ? "没有找到笔记" : "从一条笔记开始";
         $("empty").querySelector("p").hidden = trash || !!$("search").value;
         $("begin").hidden = trash;
@@ -176,6 +189,7 @@ async function show(id) {
     }
     $("title").value = note.title;
     $("body").value = note.body;
+    displayed = formValues();
     $("body").scrollTop = 0;
     if (note.structured) {
         try {
