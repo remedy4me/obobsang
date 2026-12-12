@@ -1,239 +1,255 @@
 import {space} from "./spaces.js";
-const key = "obobsang.appearance.v1" + (space.current.id === "default" ? "" : "." + space.current.id);
-const defaults = {mode:"system", palette:"jade", size:17, line:1.9, width:800};
-const modes = {system:"跟随系统", light:"浅色", dark:"深色"};
-const palettes = {jade:"松绿", ocean:"海蓝", plum:"梅紫", amber:"琥珀", custom:"导入的配色"};
-const sliders = [
-    ["size", "正文字号", 14, 24, 1, " px"],
-    ["line", "行距", 1.4, 2.4, 0.1, " 倍"],
-    ["width", "正文最大宽度", 560, 1200, 20, " px"]
-];
-const root = document.documentElement;
-const system = matchMedia("(prefers-color-scheme: dark)");
-const channel = new BroadcastChannel("obobsang-appearance-" + space.channel);
-let preview = null;
-let storageError = false;
+import {highlightCode} from "./code-highlight.js";
+import {modes,sliders,codeChoices,paletteChoices,selected,normalize,importTheme,forget,render} from "./theme-library.js";
 
-// Only convert these literal colors. Theme files never enter a stylesheet.
-const variables = {
-    primary:"accent", background:"paper", surface:"side",
-    "on-background":"ink", "on-surface":"muted", "background-light":"line"
-};
-
-function color(value) {
-    if (typeof value !== "string" || !/^#(?:[a-f\d]{3}|[a-f\d]{6})$/i.test(value)) return null;
-    return value.length === 4 ? "#" + value.slice(1).split("").map(ch => ch + ch).join("") : value;
-}
-
-function luminance(value) {
-    return value.slice(1).match(/../g).reduce((sum,pair,i) => {
-        const v = parseInt(pair,16) / 255;
-        return sum + [0.2126,0.7152,0.0722][i] * (v <= 0.04045 ? v/12.92 : ((v+0.055)/1.055)**2.4);
-    },0);
-}
-
-function contrast(a,b) {
-    const x = luminance(a), y = luminance(b);
-    return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);
-}
-
-function colors(input) {
-    const result = {};
-    for (const name of Object.values(variables)) {
-        const hex = color(input?.[name]);
-        if (hex) result[name] = hex;
-    }
-    if (!result.accent) return null;
-    // Buttons use white text. Darken very light accents for readability.
-    while (contrast(result.accent, "#ffffff") < 4.5) {
-        result.accent = "#" + result.accent.slice(1).match(/../g)
-            .map(pair => Math.floor(parseInt(pair,16)*0.94).toString(16).padStart(2,"0")).join("");
-    }
-    if (!result.paper || !result.ink || contrast(result.paper,result.ink) < 4.5) return {accent:result.accent};
-    if (!result.side || contrast(result.side,result.ink) < 4.5) result.side = result.paper;
-    if (!result.muted || contrast(result.side,result.muted) < 4.5 || contrast(result.paper,result.muted) < 4.5) {
-        result.muted = result.ink;
-    }
-    return result;
-}
-
-function theme(text) {
-    const raw = {};
-    const source = text.replace(/\/\*[\s\S]*?(?:\*\/|$)/g,"");
-    const declarations = /--b3-theme-([a-z-]{1,28})\s*:\s*(#[a-f\d]{3}(?:[a-f\d]{3})?)\s*(?=[;}])/gi;
-    for (const [,variable,value] of source.matchAll(declarations)) {
-        if (Object.hasOwn(variables,variable)) raw[variables[variable]] = value;
-    }
-    return colors(raw);
-}
-
-function read() {
-    const state = {...defaults};
-    try {
-        const saved = JSON.parse(localStorage.getItem(key));
-        storageError = false;
-        if (!saved) return state;
-        state.custom = colors(saved.custom);
-        if (typeof saved.mode === "string" && Object.hasOwn(modes,saved.mode)) state.mode = saved.mode;
-        if (typeof saved.palette === "string" && Object.hasOwn(palettes,saved.palette) && (saved.palette !== "custom" || state.custom)) {
-            state.palette = saved.palette;
-        }
-        for (const [name,,min,max,step] of sliders) {
-            const num = saved[name];
-            if (Number.isFinite(num) && num >= min && num <= max) {
-                state[name] = Number((Math.round(num/step)*step).toFixed(1));
-            }
-        }
-    } catch {
-        storageError = true;
-    }
-    return state;
-}
-
-function render(state) {
-    const scheme = state.mode === "system" ? (system.matches ? "dark" : "light") : state.mode;
-    Object.assign(root.dataset,{mode:state.mode,palette:state.palette,scheme});
-    root.style.setProperty("--editor-size", state.size + "px");
-    root.style.setProperty("--editor-line", String(state.line));
-    root.style.setProperty("--editor-width", state.width + "px");
-    for (const name of Object.values(variables)) root.style.removeProperty("--"+name);
-    if (state.palette === "custom" && state.custom) {
-        const {paper,accent} = state.custom;
-        const matching = paper && ((luminance(paper) < 0.18) === (scheme === "dark"));
-        for (const [name,value] of Object.entries(matching ? state.custom : {accent})) {
-            root.style.setProperty("--"+name,value);
-        }
+const key="obobsang.appearance.v1"+(space.current.id==="default"?"":"."+space.current.id);
+const root=document.documentElement;
+const system=matchMedia("(prefers-color-scheme: dark)");
+const channel=new BroadcastChannel("obobsang-appearance-"+space.channel);
+let dialog=null;
+const scheme=s=>s.mode==="system"?(system.matches?"dark":"light"):s.mode;
+function read(){
+    let raw=null;
+    try{
+        raw=localStorage.getItem(key);
+        const data=JSON.parse(raw);
+        return {raw,state:normalize(data),last:data?.previous?normalize(data.previous):null};
+    }catch{
+        return {raw,state:normalize(),last:null,error:true};
     }
 }
-
-function sync() {
-    if (!preview) render(read());
-    else document.getElementById("appearanceStatus").textContent = "其他窗口已更新外观。取消可载入最新设置，保存将采用当前预览。";
+function refresh(){
+    const state=read().state;
+    render(root,state,scheme(state));
 }
-render(read());
-system.addEventListener("change", () => render(preview || read()));
-channel.onmessage = sync;
-window.addEventListener("storage", event => {
-    if (event.key === key || event.key === null) sync();
-});
+function sync(){
+    if(dialog)dialog.sync();
+    else refresh();
+}
+refresh();
+system.addEventListener("change",()=>dialog?dialog.update():refresh());
+channel.onmessage=sync;
+window.addEventListener("storage",e=>{if(e.key===key || e.key===null)sync();});
 
-function el(tag, id, text) {
-    const node = document.createElement(tag);
-    if (id) node.id = id;
-    if (text) node.textContent = text;
-    return node;
+function el(tag,id,text){
+    const n=document.createElement(tag);
+    if(id)n.id=id;
+    if(text)n.textContent=text;
+    return n;
+}
+function button(id,text){
+    const b=el("button",id,text);
+    b.type="button";
+    return b;
+}
+function options(control,items){
+    control.replaceChildren();
+    for(const [key,label] of Object.entries(items))control.add(new Option(label,key));
+}
+function api(op,args){
+    return window.__TAURI__.core.invoke("dispatch",{action:{op,...args}});
 }
 
-export function openAppearance() {
-    if (preview) return;
-    preview = read();
-    const panel = el("dialog","appearanceDialog");
+export function openAppearance(){
+    if(dialog)return;
+    let original=read();
+    let draft=normalize(original.state), previous=original.last;
+    let stale=false, busy=false;
+    const panel=el("dialog","appearanceDialog");
     panel.setAttribute("aria-labelledby","appearanceTitle");
     panel.append(el("h3","appearanceTitle","外观与排版"));
-    const form = el("form");
-    const controls = {};
-    const status = el("p","appearanceStatus");
-    status.setAttribute("role","status");
-
-    function add(name,label,control) {
-        const wrap = el("label");
-        wrap.append(el("span",null,label),control);
-        controls[name] = control;
-        control.oninput = control.onchange = () => {
-            preview[name] = control.type === "range" ? Number(control.value) : control.value;
-            update();
+    const form=el("form");
+    const fields=el("div","appearanceOptions");
+    function field(label,control){
+        const row=el("label");
+        row.append(el("span",null,label),control);
+        fields.append(row);
+        return row;
+    }
+    const mode=el("select","appearanceMode");
+    options(mode,modes);
+    field("显示模式",mode);
+    const palette=el("select","appearancePalette");
+    const paletteLabel=field("配色",palette).firstElementChild;
+    const code=el("select","appearanceCode");
+    options(code,codeChoices);
+    const codeLabel=field("代码配色",code).firstElementChild;
+    const summary=el("p","appearanceSummary");
+    const forgetButton=button("appearanceForget","移除此主题");
+    fields.append(summary,forgetButton);
+    const controls={};
+    for(const [name,title,min,max,step] of sliders){
+        const range=el("input","appearance"+name[0].toUpperCase()+name.slice(1));
+        Object.assign(range,{type:"range",min,max,step});
+        const output=el("output","appearance-"+name);
+        field(title,range).append(output);
+        controls[name]={range,output};
+        let start;
+        range.oninput=range.onchange=e=>{
+            if(Number(range.value)!==draft[name]){
+                start??=normalize(draft);
+                previous=start;
+                draft[name]=Number(range.value);
+                update();
+            }
+            if(e.type==="change")start=null;
         };
-        form.append(wrap);
-        return wrap;
     }
-    for (const [name,label,options] of [["mode","显示模式",modes],["palette","配色",palettes]]) {
-        const select = el("select",name === "mode" ? "appearanceMode" : "appearancePalette");
-        for (const [value,text] of Object.entries(options)) select.add(new Option(text,value));
-        add(name,label,select);
-    }
-    for (const [name,label,min,max,step] of sliders) {
-        const input = el("input","appearance"+name[0].toUpperCase()+name.slice(1));
-        Object.assign(input,{type:"range",min,max,step});
-        add(name,label,input).append(el("output","appearance-"+name));
-    }
-    const sample = el("p","appearanceSample","文字与留白\n春水初生，春林初盛。");
-    const file = el("input","appearanceThemeFile");
+    const wrap=el("input","appearanceCodeWrap");
+    wrap.type="checkbox";
+    field("代码自动换行",wrap);
+    const sample=el("p","appearanceSample");
+    sample.append("春水初生，",el("mark",null,"春林初盛"),"。 ",el("code",null,"theme.css"));
+    const block=el("pre","appearanceCodeSample");
+    const snippet=el("code",null,"const notes = 12; // 读书笔记\nreturn \"清晨\";");
+    block.append(snippet);
+    highlightCode(snippet,"js");
+    fields.append(sample,block);
+    const source=el("input","appearanceThemePath");
+    Object.assign(source,{type:"text",placeholder:"主题目录或 ZIP 的本地绝对路径",autocomplete:"off",spellcheck:false});
+    source.setAttribute("aria-label",source.placeholder);
+    const load=button("appearanceThemeLoad","预览主题");
+    const row=el("div","appearanceLoad");
+    row.append(source,load);
+    const file=el("input","appearanceThemeFile");
     Object.assign(file,{type:"file",accept:".css"});
-    const upload = el("label","appearanceUpload");
-    upload.append(el("span",null,"思源主题配色"),file);
-    const explanation = el("p","appearanceHelp",
-        "仅提取 theme.css 中的十六进制纯色。背景和文字仅在明暗模式匹配时使用。为保证可读性，部分颜色会自动调整。");
-    const actions = el("div");
-    actions.className = "row";
-    const reset = el("button","appearanceReset","恢复默认");
-    const cancel = el("button","appearanceCancel","取消");
-    const save = el("button","appearanceSave","保存");
-    cancel.type = reset.type = "button";
-    save.type = "submit";
-    actions.append(reset,cancel,save);
-    form.append(sample,upload,explanation,status,actions);
+    const upload=el("label","appearanceUpload");
+    upload.append(el("span",null,"单个 CSS 文件"),file);
+    const help=el("p","appearanceHelp",
+        "按明暗模式分别保存配色。导入只提取支持的思源颜色，不加载脚本、字体和外链。保存同名主题会替换原配色。部分颜色将按对比度调整。");
+    fields.append(row,upload,help);
+    const status=el("p","appearanceStatus");
+    status.setAttribute("role","status");
+    const reset=button("appearanceReset","恢复默认");
+    const undo=button("appearanceUndo","撤销更改");
+    const reload=button("appearanceReload","重载最新设置");
+    const cancel=button("appearanceCancel","取消");
+    const save=el("button","appearanceSave","保存");
+    save.type="submit";
+    const actions=el("div");
+    actions.className="row";
+    actions.append(reset,undo,reload,cancel,save);
+    form.append(fields,status,actions);
     panel.append(form);
     document.body.append(panel);
 
-    function update() {
-        render(preview);
-        controls.palette.querySelector('[value="custom"]').disabled = !preview.custom;
-        for (const [name,control] of Object.entries(controls)) control.value = String(preview[name]);
-        for (const [name,,,,,unit] of sliders) {
-            document.getElementById("appearance-"+name).value = preview[name]+unit;
+    function update(){
+        const active=scheme(draft);
+        render(root,draft,active);
+        mode.value=draft.mode;
+        paletteLabel.textContent=modes[active]+"配色";
+        codeLabel.textContent=modes[active]+"代码配色";
+        options(palette,paletteChoices(draft,active));
+        palette.value=draft.palettes[active];
+        code.value=draft.code[active];
+        wrap.checked=draft.wrap;
+        const current=selected(draft,active);
+        forgetButton.hidden=!current;
+        summary.textContent=["light","dark"].map(s=>modes[s]+" · "+paletteChoices(draft,s)[draft.palettes[s]]
+            +" / "+codeChoices[draft.code[s]]).join("\n");
+        for(const [name,,,,,unit] of sliders){
+            controls[name].range.value=String(draft[name]);
+            controls[name].output.value=draft[name]+unit;
         }
+        fields.inert=busy;
+        save.disabled=busy||stale;
+        undo.disabled=busy||!previous;
+        reset.disabled=busy;
+        reload.hidden=!stale;
+        reload.disabled=busy;
+        panel.setAttribute("aria-busy",String(busy));
+        if(stale)status.textContent="其他窗口已保存新设置。重载会放弃当前预览，取消也可查看最新外观。";
     }
-    file.onchange = async () => {
-        const selected = file.files[0];
-        file.value = "";
-        if (!selected) return;
-        if (selected.size > 1024*1024) {
-            status.textContent = "请选择不超过 1 MiB 的 theme.css。";
-            return;
-        }
-        const current = preview;
-        save.disabled = file.disabled = true;
-        try {
-            const imported = theme(await selected.text());
-            if (preview !== current) return;
-            if (!imported) {
-                status.textContent = "未找到有效的 --b3-theme-primary 纯色，请检查主题文件。";
-                return;
-            }
-            preview.custom = imported;
-            preview.palette = "custom";
-            status.textContent = "已预览配色，保存后在本机生效。";
-            update();
-        } catch {
-            status.textContent = "无法读取主题文件。";
-        } finally {
-            save.disabled = file.disabled = false;
-        }
-    };
-    reset.onclick = () => {
-        preview = {...defaults};
-        status.textContent = "保存将恢复默认外观并清除已导入的配色。";
+    function sync(){
+        stale=read().raw!==original.raw;
+        update();
+    }
+    dialog={sync,update};
+    function change(edit,message=""){
+        const prior=normalize(draft);
+        edit();
+        if(JSON.stringify(draft)!==JSON.stringify(prior))previous=prior;
+        status.textContent=message;
+        update();
+    }
+    mode.onchange=mode.oninput=()=>change(()=>{draft.mode=mode.value;});
+    palette.onchange=palette.oninput=()=>change(()=>{draft.palettes[scheme(draft)]=palette.value;});
+    code.onchange=code.oninput=()=>change(()=>{draft.code[scheme(draft)]=code.value;});
+    wrap.onchange=()=>change(()=>{draft.wrap=wrap.checked;});
+    forgetButton.onclick=()=>change(()=>forget(draft,scheme(draft)),"保存后从本机设置移除该主题，原文件保留。");
+    reset.onclick=()=>change(()=>{draft=normalize();},"保存后恢复默认外观并清除已导入的配色。");
+    undo.onclick=()=>{
+        if(!previous||busy)return;
+        [previous,draft]=[normalize(draft),previous];
+        status.textContent="已切换到上一次设置，保存后生效。再次点击可切回。";
         update();
     };
-    cancel.onclick = () => panel.close();
-    form.onsubmit = event => {
+    reload.onclick=()=>{
+        original=read();
+        stale=false;
+        draft=normalize(original.state);
+        previous=original.last;
+        status.textContent="已重载本机设置。";
+        update();
+    };
+    async function inspect(readTheme,custom){
+        if(busy)return;
+        busy=true;
+        status.textContent="正在提取配色…";
+        update();
+        try{
+            const theme=await readTheme();
+            if(!panel.open)return;
+            const active=scheme(draft);
+            change(()=>importTheme(draft,theme,active,custom),
+                (theme[active]?"":"已切换到此主题支持的明暗模式。")+"正在预览，保存后在本机生效。");
+        }catch(error){
+            status.textContent=String(error);
+        }finally{
+            busy=false;
+            if(panel.open)update();
+        }
+    }
+    load.onclick=()=>inspect(()=>api("inspect_theme",{path:source.value}),false);
+    source.onkeydown=event=>{
+        if(event.key==="Enter"&&!event.isComposing){event.preventDefault();load.click();}
+    };
+    file.onchange=()=>{
+        const picked=file.files[0];
+        file.value="";
+        if(!picked)return;
+        if(picked.size>1024*1024){
+            status.textContent="请选择不超过 1 MiB 的 theme.css。";
+            return;
+        }
+        return inspect(async()=>api("theme_colors",{css:await picked.text()}),true);
+    };
+    cancel.onclick=()=>panel.close();
+    form.onsubmit=event=>{
         event.preventDefault();
-        if (save.disabled) return;
-        try {
-            localStorage.setItem(key,JSON.stringify(preview));
-        } catch {
-            status.textContent = "本地存储不可用，外观尚未保存。";
+        if(busy||stale||!panel.open)return;
+        try{
+            if(localStorage.getItem(key)!==original.raw){
+                stale=true;
+                update();
+                return;
+            }
+            const state=normalize(draft);
+            const previous=JSON.stringify(state)===JSON.stringify(original.state)?original.last:original.state;
+            localStorage.setItem(key,JSON.stringify({...state,previous}));
+        }catch{
+            status.textContent="本地存储不可用，外观尚未保存。";
             return;
         }
         channel.postMessage("updated");
         panel.close();
     };
-    panel.onclose = () => {
-        preview = null;
+    panel.onclose=()=>{
+        dialog=null;
         panel.remove();
-        render(read());
+        refresh();
     };
     update();
-    if (storageError) status.textContent = "无法读取上次设置，已采用默认外观。";
+    if(original.error)status.textContent="无法读取上次设置，已采用默认外观。";
     panel.showModal();
 }

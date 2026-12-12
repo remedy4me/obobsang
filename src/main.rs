@@ -342,6 +342,12 @@ enum Action {
         name: String,
     },
     Plugins,
+    InspectTheme {
+        path: std::path::PathBuf,
+    },
+    ThemeColors {
+        css: String,
+    },
     InspectPluginPackage {
         path: std::path::PathBuf,
     },
@@ -853,6 +859,10 @@ fn run(
             app.state::<Sessions>().cancel(window, &receipt);
             return Ok(Value::Null);
         }
+        Action::InspectTheme { path } => {
+            return Ok(json!(obobsang::plugins::themes::inspect(&path)?));
+        }
+        Action::ThemeColors { css } => return Ok(json!(obobsang::plugins::themes::css(&css)?)),
         Action::InspectPluginPackage { path } => {
             let package = obobsang::plugins::Package::open(&path)?;
             return Ok(json!(lock()?.inspect_plugin_package(package)?));
@@ -1239,6 +1249,8 @@ fn run(
         | Action::PreviewEditorCommand { .. }
         | Action::ApplyEditorCommand { .. }
         | Action::CancelEditorCommand { .. }
+        | Action::InspectTheme { .. }
+        | Action::ThemeColors { .. }
         | Action::InspectPluginPackage { .. }
         | Action::ApplyPluginPackage { .. }
         | Action::PluginPanel { .. }
@@ -1967,6 +1979,17 @@ fn main() {
                             .unwrap();
                         window
                             .eval(include_str!("../tests/package_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_THEMES") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.themeFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/themes_desktop.js"))
                             .unwrap();
                     }
                     return;

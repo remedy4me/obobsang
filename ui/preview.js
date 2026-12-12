@@ -1,3 +1,4 @@
+import {highlightCode} from "./code-highlight.js";
 import {formula} from "./math.js";
 // The Rust side emits a small fixed vocabulary. Neither raw HTML nor link or
 // image destinations become DOM elements, attributes, or navigation requests.
@@ -9,6 +10,7 @@ const containers = new Set([
 function buildPreview(tokens) {
     const root = document.createDocumentFragment();
     const stack = [root];
+    const syntaxBudget={left:5000};
     let alignments = [];
     for (const [op, value, extra] of tokens) {
         const parent = stack.at(-1);
@@ -48,6 +50,7 @@ function buildPreview(tokens) {
             break;
         }
         case "close":
+            if (parent.tagName==="CODE") highlightCode(parent,parent.parentElement?.dataset.language,syntaxBudget);
             stack.pop();
             break;
         case "text":

@@ -1,3 +1,4 @@
+import {highlightCode} from "./code-highlight.js";
 import { tableGrid } from "./table-grid.js";
 import {pdfLink} from "./pdf.js";
 import {formula} from "./math.js";
@@ -180,6 +181,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf,
             return holder;
         }
         const tableCells = new WeakMap();
+        const syntaxBudget={left:5000};
         function build(node) {
             const kind = node.Type;
             if (playback && toggle) {
@@ -269,6 +271,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf,
                     const code = document.createElement("code");
                     code.textContent = node.Data || "";
                     el.append(code);
+                    highlightCode(code,lang,syntaxBudget);
                     return el;
                 }
             }
@@ -280,6 +283,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf,
                     el.append(childEl);
                 }
             } else if (node.Data && !["td","th","br","hr"].includes(tag)) el.textContent = node.Data;
+            if (kind === "NodeCodeBlock") highlightCode(el.querySelector(":scope > code"),el.dataset.language,syntaxBudget);
             if (kind === "NodeHeading" || kind === "NodeParagraph") hosts.set(node,el);
             if (kind === "NodeHeading") {
                 // Generated numbers stay outside the text copied or searched.

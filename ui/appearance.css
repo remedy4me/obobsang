@@ -14,13 +14,12 @@
 :root[data-scheme="dark"][data-palette="ocean"]{--active:#253d58;--link:#a5ceff}
 :root[data-scheme="dark"][data-palette="plum"]{--active:#46304e;--link:#e0afe8}
 :root[data-scheme="dark"][data-palette="amber"]{--active:#513522;--link:#fdc996}
-:root[data-palette="custom"]{--active:color-mix(in srgb,var(--accent) 16%,var(--paper));--link:var(--ink)}
 :root[data-scheme] input[type=range]{accent-color:var(--accent)}
 #reader .reference{color:var(--link)}
 #reader blockquote{border-left-color:var(--accent)}
 #editor{width:min(calc(100% - 48px),var(--editor-width,800px))}
 #body,#reader,#fields textarea,#appearanceSample{font-size:var(--editor-size,17px);line-height:var(--editor-line,1.9)}
-#appearanceDialog{width:min(94vw,520px);max-height:92vh;overflow:auto}
+#appearanceDialog{width:min(94vw,570px);max-height:92vh;overflow:auto;padding:14px 20px 18px}
 #appearanceDialog label{display:flex;align-items:center;gap:12px;margin:7px 0}
 #appearanceDialog label>span{flex:0 0 110px}
 #appearanceDialog select,#appearanceDialog input{width:100%;flex:1;background:var(--side);padding:8px}
@@ -33,3 +32,51 @@
 #appearanceSave{background:var(--accent);color:white;padding:9px 18px}
 :root[data-scheme="dark"] :is(#dialogError,#blockError,#tableError,#repoError){color:#f8a193}
 :root[data-scheme="light"] #repoError{color:#b04530}
+
+/* An isolated preview and a persistent action row keep cancellation visible. */
+#appearanceTitle{margin:2px 0 10px}
+#appearanceDialog form{display:flex;flex-direction:column;max-height:calc(92vh - 76px);gap:6px}
+#appearanceOptions{min-height:0;overflow:auto;padding-right:6px}
+#appearanceDialog #appearanceCodeWrap{width:auto;flex:none;accent-color:var(--accent)}
+#appearanceDialog select{min-width:0;text-overflow:ellipsis}
+#appearanceDialog option{background:var(--side);color:var(--ink)}
+#appearanceDialog form>.row{flex-wrap:wrap;gap:4px}
+#appearanceStatus{max-height:18vh;overflow:auto;margin:2px 0}
+#appearanceHelp,#appearanceSummary{font-size:12px;margin:6px 0;line-height:1.5;color:var(--muted)}
+#appearanceSummary{white-space:pre-line;unicode-bidi:plaintext}
+#appearanceForget{padding:3px 6px;color:var(--link);font-size:13px}
+#appearanceSample{margin:10px 0 0}
+#appearanceLoad{display:flex;gap:6px;margin-block:14px 6px;align-items:center}
+#appearanceLoad button{flex-shrink:0;background:var(--active)}
+#appearanceDialog button:disabled{opacity:.58;cursor:default}
+#appearanceCodeSample{margin:6px 0;border-radius:6px}
+#appearanceUndo,#appearanceReload{color:var(--link)}
+#appearanceOptions input[type=file]{font-size:12px}
+:is(#reader,#markdownPreview,#appearanceOptions) pre.themed-code{
+    background:var(--code-paper);color:var(--code-ink);
+    font-size:var(--code-size);line-height:1.6;overflow:auto;
+    padding:12px 16px;border:1px solid var(--line);white-space:pre;overflow-wrap:normal
+}
+:is(#reader,#markdownPreview,#appearanceOptions) pre.themed-code::before{color:var(--code-comment)}
+:is(#reader,#markdownPreview,#appearanceOptions) pre.themed-code>code{
+    font:inherit;color:inherit;padding:0;background:none;white-space:inherit;overflow-wrap:inherit;word-break:normal
+}
+:root[data-code-wrap="true"] :is(#reader,#markdownPreview,#appearanceOptions) pre.themed-code{
+    white-space:pre-wrap;overflow-wrap:anywhere
+}
+.themed-code .syntax-keyword{color:var(--code-keyword)}
+.themed-code .syntax-string{color:var(--code-string)}
+.themed-code .syntax-comment{color:var(--code-comment)}
+.themed-code .syntax-number{color:var(--code-number)}
+:is(#reader,#markdownPreview,#appearanceOptions) :not(pre)>code{background:var(--inline,var(--side));color:var(--ink)}
+:is(#reader,#appearanceOptions) mark{background-color:var(--mark,#fcd47e);color:var(--markInk,#202124)}
+:is(#reader,#markdownPreview) strong{color:var(--strong,inherit)}
+:is(#reader,#markdownPreview) em{color:var(--em,inherit)}
+:is(#reader,#markdownPreview) blockquote{border-left-color:var(--quote,var(--accent))}
+#reader .reference:not(.internal-link){color:var(--reference,var(--link))}
+#reader .attachment{color:var(--file,var(--link))}
+:root[data-scheme] :is(#editorCommandPreview,#editorCommand,#spaceEntries [aria-current],#assetMatches button,
+    #tableRenameDatabase,.sync-compare,#searchPages button,#searchCancel,#liveTools [aria-pressed=true],
+    #avFormulaDialog summary,.av-rendered,.gallery-choice,.av-grip:hover,.av-more){color:var(--link)}
+:root[data-scheme] #reader [contenteditable=true]{caret-color:var(--ink)}
+#reader mark :is(.reference,.attachment,strong,em,code){color:inherit;background:transparent}

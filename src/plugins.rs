@@ -2,6 +2,7 @@
 //! or evaluate scripts during installation or activation.
 mod archive;
 mod package;
+pub mod themes;
 pub use package::{Inspection, Package, Previous};
 
 use crate::{
@@ -173,7 +174,7 @@ impl Directory {
         };
         let info = statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
         if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile {
-            return Err(io::Error::other("插件文件不能是链接或特殊文件"));
+            return Err(io::Error::other("本地包不能包含链接或特殊文件"));
         }
         let flags =
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
@@ -189,12 +190,12 @@ impl Directory {
         #[cfg(windows)]
         if !matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
         {
-            return Err(io::Error::other("请选择本地插件目录"));
+            return Err(io::Error::other("请选择本地目录"));
         }
         for dir in path.ancestors().collect::<Vec<_>>().into_iter().rev() {
             let meta = std::fs::symlink_metadata(dir)?;
             if !meta.is_dir() || meta.is_symlink() {
-                return Err(io::Error::other("插件目录不能是链接"));
+                return Err(io::Error::other("本地包目录不能是链接"));
             }
         }
         Ok(Self(path.to_owned()))
@@ -207,7 +208,7 @@ impl Directory {
         };
         let path = parent.join(name);
         if !std::fs::symlink_metadata(&path)?.is_file() {
-            return Err(io::Error::other("插件文件不能是链接或特殊文件"));
+            return Err(io::Error::other("本地包不能包含链接或特殊文件"));
         }
         File::open(path)
     }
@@ -216,12 +217,12 @@ impl Directory {
 fn read(file: File, limit: u64) -> Result<String> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > limit {
-        return Err(Error::Invalid("插件文件过大或类型无效"));
+        return Err(Error::Invalid("本地包文件过大或类型无效"));
     }
     let mut raw = String::new();
     file.take(limit + 1).read_to_string(&mut raw)?;
     if raw.len() as u64 != meta.len() || raw.contains('\0') {
-        return Err(Error::Invalid("插件文件内容无效或读取时发生变化"));
+        return Err(Error::Invalid("本地包文件内容无效或读取时发生变化"));
     }
     Ok(raw)
 }

@@ -9,11 +9,10 @@ use std::{
 };
 use zip::{CompressionMethod, ZipArchive};
 
-const BAD: Error = Error::Invalid("插件 ZIP 损坏，或包含不支持的压缩方式、链接或路径");
-const TOO_LARGE: Error = Error::Invalid("插件压缩包内容过大或条目过多");
-const MANIFEST: Error = Error::Invalid(
-    "请在 ZIP 根目录或唯一的外层目录放置 plugin.json 与 index.js，不要混入其他集市清单",
-);
+const BAD: Error = Error::Invalid("ZIP 损坏，或包含不支持的压缩方式、链接或路径");
+const TOO_LARGE: Error = Error::Invalid("压缩包内容过大或条目过多");
+const MANIFEST: Error =
+    Error::Invalid("请在 ZIP 根目录或唯一的外层目录放置对应的清单和入口文件，不要混入其他集市清单");
 const MIB: u64 = 1024 * 1024;
 const MAX: u64 = 64 * MIB;
 const MANIFESTS: [&str; 5] = [
@@ -115,7 +114,7 @@ impl Members {
         }
         Ok(())
     }
-    fn source(&self) -> Result<String> {
+    fn source(&self, required: &str) -> Result<String> {
         let prefix = if MANIFESTS.iter().any(|&m| self.files.contains_key(m)) {
             String::new()
         } else if self.tops.len() == 1 {
@@ -123,10 +122,10 @@ impl Members {
         } else {
             return Err(MANIFEST);
         };
-        if !self.files.contains_key(&format!("{prefix}plugin.json"))
-            || MANIFESTS[1..]
+        if !self.files.contains_key(&format!("{prefix}{required}"))
+            || MANIFESTS
                 .iter()
-                .any(|m| self.files.contains_key(&format!("{prefix}{m}")))
+                .any(|&m| m != required && self.files.contains_key(&format!("{prefix}{m}")))
         {
             return Err(MANIFEST);
         }
@@ -201,7 +200,34 @@ fn validate(data: &[u8], zip: &mut Zip<'_>) -> Result<Members> {
     Ok(paths)
 }
 
+struct Sources {
+    manifest: String,
+    entry: String,
+    locale: String,
+    digest: String,
+}
 pub(super) fn load(file: File) -> Result<(Code, String)> {
+    let source = package(file, "plugin.json", "index.js", SCRIPT_LIMIT, &LOCALES)?;
+    Ok((
+        Code {
+            manifest: source.manifest,
+            js: source.entry,
+            locale: source.locale,
+        },
+        source.digest,
+    ))
+}
+pub(super) fn theme(file: File, limit: u64) -> Result<(String, String)> {
+    let source = package(file, "theme.json", "theme.css", limit, &[])?;
+    Ok((source.manifest, source.entry))
+}
+fn package(
+    file: File,
+    manifest_name: &str,
+    entry_name: &str,
+    limit: u64,
+    locales: &[&str],
+) -> Result<Sources> {
     let meta = file.metadata()?;
     if !meta.is_file() || meta.len() < 22 {
         return Err(BAD);
@@ -216,16 +242,17 @@ pub(super) fn load(file: File) -> Result<(Code, String)> {
     }
     let mut zip = open(&data)?;
     let paths = validate(&data, &mut zip)?;
-    let prefix = paths.source()?;
+    let prefix = paths.source(manifest_name)?;
     let index = |name: &str| paths.files.get(&format!("{prefix}{name}")).copied();
-    let manifest = index("plugin.json").ok_or(MANIFEST)?;
-    let script = index("index.js").ok_or(MANIFEST)?;
-    let language = LOCALES
+    let manifest = index(manifest_name).ok_or(MANIFEST)?;
+    let entry = index(entry_name).ok_or(MANIFEST)?;
+    let language = locales
         .iter()
         .find_map(|name| index(&format!("i18n/{name}")));
-    let mut code = Code {
+    let mut code = Sources {
+        digest: format!("{:x}", Sha256::digest(&data)),
         manifest: String::new(),
-        js: String::new(),
+        entry: String::new(),
         locale: String::new(),
     };
     for i in 0..zip.len() {
@@ -234,8 +261,8 @@ pub(super) fn load(file: File) -> Result<(Code, String)> {
         let mut reader = f.take(size + 1);
         let target = if i == manifest {
             Some((&mut code.manifest, MANIFEST_LIMIT))
-        } else if i == script {
-            Some((&mut code.js, SCRIPT_LIMIT))
+        } else if i == entry {
+            Some((&mut code.entry, limit))
         } else if Some(i) == language {
             Some((&mut code.locale, LOCALE_LIMIT))
         } else {
@@ -258,5 +285,5 @@ pub(super) fn load(file: File) -> Result<(Code, String)> {
     if language.is_none() {
         code.locale = "{}".into();
     }
-    Ok((code, format!("{:x}", Sha256::digest(&data))))
+    Ok(code)
 }
