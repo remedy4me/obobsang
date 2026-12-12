@@ -38,6 +38,10 @@ enum Action {
         version: String,
         edit: obobsang::pdf::Edit,
     },
+    FullSearch {
+        request: Value,
+    },
+    CancelSearch,
     OcrGet {
         id: i64,
         asset: i64,
@@ -745,6 +749,8 @@ fn run(
         }
         Action::PdfPage { .. }
         | Action::PdfSave { .. }
+        | Action::FullSearch { .. }
+        | Action::CancelSearch
         | Action::OcrRecognize { .. }
         | Action::RenderMath { .. }
         | Action::OcrLanguages
@@ -1089,6 +1095,26 @@ async fn dispatch(
     window: tauri::WebviewWindow,
     action: Action,
 ) -> Result<Value, String> {
+    match action {
+        Action::FullSearch { request } => {
+            let reader = app
+                .state::<obobsang::search::Sessions>()
+                .open(window.label())
+                .map_err(|e| e.to_string())?;
+            let path = profile(&app).join("notes.sqlite");
+            return tauri::async_runtime::spawn_blocking(move || {
+                reader.query(&path, &request).map_err(|e| e.to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        Action::CancelSearch => {
+            app.state::<obobsang::search::Sessions>()
+                .close(window.label());
+            return Ok(Value::Null);
+        }
+        _ => (),
+    }
     if window.label() != "main"
         && matches!(
             action,
@@ -1219,7 +1245,16 @@ fn main() {
         }
     };
     let startup = Launch::from_args(args).map_err(|e| e.to_string());
-    let builder = tauri::Builder::default().manage(Inbox::new(startup));
+    let builder = tauri::Builder::default()
+        .manage(Inbox::new(startup))
+        .manage(obobsang::search::Sessions::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                window
+                    .state::<obobsang::search::Sessions>()
+                    .close(window.label());
+            }
+        });
     #[cfg(feature = "smoke")]
     let builder = builder
         .manage(sync_smoke::fixture().expect("temporary sync workspace"))
@@ -1324,6 +1359,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/sync_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/search_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/paragraph_desktop.js"))

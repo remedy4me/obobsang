@@ -9,3 +9,25 @@
 #searchResults span{display:block;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
 #searchResults mark{background:#f7d598;color:#38280f}
 #searchMore{margin-top:8px;width:100%;background:var(--active)}
+#searchDialog #searchMode{flex:0 1 155px;margin-left:auto}
+#searchDialog form>*{min-width:0}
+#searchHint,#searchOptions{grid-column:1/-1}
+#searchHint{color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+#searchOptions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#searchOptions select{flex:1 0 112px;min-width:0}
+#searchOptions label{display:inline-flex;align-items:center;gap:5px;font-size:13px}
+#searchOptions input{width:auto;accent-color:var(--accent)}
+#searchPages{display:flex;justify-content:center;align-items:center;gap:16px;margin-top:10px}
+#searchPages span{color:var(--muted);font-variant-numeric:tabular-nums}
+#searchPages button,#searchCancel{background:var(--active);color:var(--accent)}
+#searchResults h4{margin:10px 0 0;padding:8px 12px;background:var(--active);overflow-wrap:anywhere}
+#searchResults b,#searchResults small{display:block;overflow-wrap:anywhere}
+#searchResults b{font-size:13px;color:var(--muted);font-weight:500}
+#searchResults small{margin:5px 0}
+#searchDialog{max-height:92vh;overflow:auto}
+@media(max-width:540px){
+ #searchDialog form{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ #searchText{grid-column:1/-1}
+ #searchDialog h3{font-size:15px}
+ #searchDialog #searchMode{flex-basis:120px}
+}

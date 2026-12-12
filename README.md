@@ -298,6 +298,10 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 
 「属性」可设置文档和子块的命名、别名、备注与部分 custom- 属性。Ctrl / ⌘ + Shift + F 打开「块搜索」，按笔记本、常见块类型及标签筛选。搜索结果保留前后文，点击可打开匹配文本所在的块，纯文本只能跳到文档。
 
+块搜索的「全文关键词」支持多个词跨块查找。「查询语法」支持 AND、OR、NOT、NEAR、双引号短语及 content、name、alias、tag 字段限定。「正则表达式」默认区分大小写，用 `(?i)` 忽略大小写，不支持反向引用和环视。可切换排序、按文档分组和分页。OCR 请使用「原文与 OCR」。
+
+全文模式初次使用时建立临时 SQLite 索引。关闭搜索或切回普通模式会释放桌面临时索引。搜索不会创建持久的全文库，后续查询可检测其他窗口对文档或笔记本的更改。SQL 和加密本内部检索尚未迁移。
+
 ### 原版加密笔记本转换（Linux）
 
 只处理停止写入后的可信静态副本。建议额外保存一份完整备份。请将目标指定为源目录外、父目录已存在的新目录。口令从受保护的标准输入首行读取，避免使用命令行参数。支持原版带认证信息的版本 1 密钥备份与匹配的两份 `boxCrypt`、Spec 2 至 7 文档、SYAE v2 附件和支持的数据库文件。需要 Linux 的 `/proc/self/fd`，拒绝硬链接、符号链接和特殊文件。
@@ -362,7 +366,7 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 52 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 55 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
@@ -371,6 +375,7 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 | `/api/bookmark/` | `getBookmark` |
 | `/api/outline/` | `getDocOutline`、`getDocHeadingNumbers` |
 | `/api/tag/` | `getTag` |
+| `/api/search/` | `fullTextSearchBlock`、`searchTag`、`listInvalidBlockRefs` |
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
 | `/api/filetree/` | `listDocsByPath`、`listDocTreeRange`、`locateDocTreeItem`、`searchDocs`、`getPinnedDocs` |
 | `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo` |

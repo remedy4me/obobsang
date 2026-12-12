@@ -11,6 +11,7 @@ mod children;
 mod counts;
 mod daily;
 mod docs;
+pub(crate) mod fulltext;
 mod labels;
 mod listing;
 mod navigation;
@@ -48,7 +49,14 @@ impl Store {
             .0
             .unchecked_transaction()
             .map_err(Error::from)
-            .and_then(|tx| route(&tx, path, body));
+            .and_then(|tx| match path {
+                "/api/search/fullTextSearchBlock" => {
+                    self.2.query(&tx, body, None, &Default::default())
+                }
+                "/api/search/searchTag" => self.2.labels(&tx, required_string(body, "k")?),
+                "/api/search/listInvalidBlockRefs" => self.2.invalid_refs(&tx, body),
+                _ => route(&tx, path, body),
+            });
         match result {
             Ok(data) => json!({"code":0,"msg":"","data":data}),
             Err(Error::Api { code, msg, data }) => json!({"code":code,"msg":msg,"data":data}),

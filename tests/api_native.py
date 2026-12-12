@@ -135,6 +135,11 @@ CASES = [
     ("filetree/getDocPaths", {"notebook": BOX, "ids": [DOC, CHILD, MISSING], "includeIcons": True}),
     ("block/getBlockTreeInfos", {"ids": [DOC, P1, H1, H2, H3, P5, CP, DOC, "?"]}),
     ("block/getRecentUpdatedBlocks", {}),
+    ("search/searchTag", {"k":""}),
+    ("search/listInvalidBlockRefs", {}),
+    ("search/fullTextSearchBlock", {"query":"段落"}),
+    ("search/fullTextSearchBlock", {"query":"折叠 OR 嵌套","method":1,"groupBy":1}),
+    ("search/fullTextSearchBlock", {"query":"^来源","method":3}),
     ("block/getBlockTreeInfos", {"ids": []}),
     ("block/getBlockTreeInfos", {"ids": [LIST, ITEM, LEAF]}),
     *by_id("block/getBlockBreadcrumb", LIST, ITEM, LEAF),
@@ -277,6 +282,14 @@ def seed(data):
                               "TextMarkTextContent": ANCHOR})
     write(box / CHILD_PATH[1:], document(CHILD, "子文档", [child]))
     write(box / GRAND_PATH[1:], document(GRAND, GRAND_TITLE, [block(GP, "第三层文档")]))
+
+
+def reader_blocks(rows):
+    for row in rows:
+        row["markdown"] = row["memo"] = ""
+        if row["ial"] is not None:
+            row["ial"].pop("memo", None)
+        reader_blocks(row["children"] or [])
 
 
 def align_file_times(data, db):
@@ -472,10 +485,9 @@ def compare(base, cli, db, request=None):
                 problems.extend(differences(served, result, "HTTP"))
             if endpoint == "block/getRecentUpdatedBlocks" and native["code"] == 0:
                 # kernel/api/contract_search_block.go: searchReaderBlockContracts.
-                for row in native["data"]:
-                    row["markdown"] = row["memo"] = ""
-                    if row["ial"] is not None:
-                        row["ial"].pop("memo", None)
+                reader_blocks(native["data"])
+            if endpoint in ("search/fullTextSearchBlock", "search/listInvalidBlockRefs") and native["code"] == 0:
+                reader_blocks(native["data"]["blocks"])
             if endpoint == "notebook/getNotebookConf" and native.get("code") == 0:
                 reader_conf(native)
             if endpoint in ("filetree/listDocTreeRange", "filetree/locateDocTreeItem") and native["code"] == 0:

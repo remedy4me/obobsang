@@ -1,3 +1,4 @@
+pub use crate::api::fulltext::Sessions;
 use crate::{Error, Result, Store};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};

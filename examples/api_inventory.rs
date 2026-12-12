@@ -99,6 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let body = match *path {
             "/api/notebook/lsNotebooks"
+            | "/api/search/listInvalidBlockRefs"
             | "/api/block/getRecentUpdatedBlocks"
             | "/api/filetree/getPinnedDocs"
             | "/api/tag/getTag"
@@ -111,7 +112,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/filetree/resolveDocPath" => {
                 json!({"notebook":book,"start":{"kind":"root"},"segments":["样本","子项"]})
             }
-            "/api/filetree/searchDocs" => json!({"k":"样本"}),
+            "/api/search/fullTextSearchBlock" => json!({"query":"样本"}),
+            "/api/filetree/searchDocs" | "/api/search/searchTag" => json!({"k":"样本"}),
             "/api/filetree/listDocTreeRange" => json!({"notebook":book,"parentID":"","offset":0}),
             "/api/filetree/locateDocTreeItem" => json!({"notebook":book,"id":root}),
             "/api/filetree/listDocsByPath" | "/api/filetree/listDocTree" => {

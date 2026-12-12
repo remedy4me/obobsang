@@ -298,6 +298,7 @@
             await wait("block hit", () => el("searchResults").querySelector(".search-hit")?.dataset.block);
             el("searchResults").querySelector(".search-hit").click();
             await wait("heading jump", () => !el("searchDialog")?.open && el("reader").querySelector("h2")?.textContent === "暮色笔记");
+            await window.runSearchSmoke(el,input,wait);
             el("repository").click();
             await wait("snapshot panel", () => el("repoDialog")?.open);
             const key = btoa("0123456789abcdef".repeat(2));

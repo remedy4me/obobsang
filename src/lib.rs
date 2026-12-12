@@ -74,7 +74,7 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
-pub struct Store(Connection, av::CoverCache);
+pub struct Store(Connection, av::CoverCache, api::fulltext::Cache);
 #[derive(Debug, Serialize)]
 pub struct Link {
     pub id: i64,
@@ -137,7 +137,7 @@ impl Store {
         backup::verify(&db)?;
         book_state::init(&db, true)?;
         db.execute_batch("PRAGMA query_only=ON;")?;
-        Ok(Self(db, Default::default()))
+        Ok(Self(db, Default::default(), Default::default()))
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -209,7 +209,7 @@ impl Store {
         plugins::init(&tx)?;
         book_state::init(&tx, false)?;
         tx.commit()?;
-        Ok(Self(db, Default::default()))
+        Ok(Self(db, Default::default(), Default::default()))
     }
     pub fn books(&self) -> Result<Vec<Book>> {
         let mut q = self
