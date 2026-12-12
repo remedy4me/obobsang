@@ -29,7 +29,7 @@ pub enum MathEdit {
 const INVALID: Error = Error::Invalid("公式结构或位置无效，无法安全修改");
 const MATH: &str = "TextMarkInlineMathContent";
 
-fn formula(source: &str, inline: bool) -> Result<String> {
+pub(crate) fn formula(source: &str, inline: bool) -> Result<String> {
     if source.len() > 32 * 1024
         || source.trim().is_empty()
         || source

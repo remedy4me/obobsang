@@ -1,0 +1,24 @@
+import {readFileSync} from "node:fs";
+import {collectRows,prepare,session} from "../ui/live-session.js";
+const doc=JSON.parse(readFileSync(new URL("fixtures/slash.sy",import.meta.url)));
+const host=()=>({dataset:{}});
+const model=session(collectRows(doc,{get:host}).map(prepare),{makeHost:host,render(){},changed(){}});
+const [first,anchor,quote,number,task,heading,nested]=model.rows;
+const pos=start=>({start,end:start});
+model.slash(first,pos(0),"h2");
+model.slash(anchor,pos(0),"code",{language:"rust",source:'let x = "<&>";\nprintln!("{x}");'});
+model.slash(anchor,pos(0),"math",{source:"x < y \\le 2"});
+model.slash(anchor,pos(0),"divider");
+model.type(anchor,pos(2),"正文");
+model.slash(quote,pos(0),"quote");
+model.slash(number,pos(0),"number");
+model.slash(task,pos(0),"task");
+model.slash(task,pos(0),"code",{source:"plain text"});
+model.slash(heading,pos(0),"paragraph");
+model.slash(nested,pos(0),"divider");
+const batches=[];
+await model.flush(request=>{
+    batches.push(request);
+    return {ids:request.lines.map(l=>l.id)};
+});
+console.log(JSON.stringify(batches));

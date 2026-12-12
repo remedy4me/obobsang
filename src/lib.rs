@@ -50,6 +50,7 @@ pub mod rich_table;
 pub mod rich_title;
 pub mod search;
 mod siyuan;
+pub mod slash;
 pub mod spaces;
 pub mod tab_heads;
 pub mod table_edit;

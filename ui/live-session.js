@@ -1,3 +1,4 @@
+import {slash} from "./live-slash.js";
 import {objectChange} from "./live-object.js";
 import {ancestry,bindContainer,describe,indexContainers,outline,spliceRows} from "./live-outline.js";
 import {format, join, prediction, replace, runs, split} from "./live-model.js";
@@ -27,9 +28,12 @@ export function collectRows(doc, hosts) {
             const host = hosts.get(node), nodes = node.Children ?? [];
             if (!host || !Array.isArray(nodes) || node.Properties?.fold === "1" || !nodes.length && node.Data ||
                 nodes.some(n => n.Type === "NodeKramdownBlockIAL" || basicBlock(n))) continue;
-            const extra = Object.keys(node).some(k => !["Type","ID","Properties","Children"].includes(k)) ||
+            const extra = Object.keys(node).some(k => !["Type","ID","Properties","Children"].includes(k)
+                && !(node.Type==="NodeHeading" && k==="HeadingLevel")) ||
                 Object.keys(node.Properties ?? {}).some(k => !["id","updated"].includes(k));
             rows.push({host,path:[...path,i],type:node.Type,id:node.ID,nodes,protected:extra,
+                hiddenHeading:node.Properties?.["heading-fold"]==="1",
+                legacyHeading:Object.keys(node).some(k=>k.startsWith("Heading") && (k!=="HeadingLevel" || node.Type!=="NodeHeading")),
                 level:node.Type==="NodeHeading" ? node.HeadingLevel : 0,
                 hasTags:!!node.Properties?.["custom-sy-tag-created"] ||
                     nodes.some(isTag)});
@@ -126,7 +130,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         const row = before[0];
         const after = result.after ?? [{row,nodes:result.nodes}];
         const frame = {
-            layout:result.layout,
+            layout:result.layout,inserted:result.inserted,
             before:before.map(row => ({row,nodes:row.nodes,level:row.level || 0})),after,edits:result.edits,
             start:{row:sel.first ?? before.at(-1),path:(sel.first ?? before.at(-1)).path,offset:sel.start,bias:sel.bias},
             end:{row:after.at(-1).row,offset:result.offset,bias:result.bias}
@@ -231,6 +235,9 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
             parents.forEach((scope,i)=>{lines[i].scope=scope.map(describe);});
             const saved = await send({edits,lines});
             pending.splice(0,sent);
+            let index=0;
+            for (const frame of batch) if (frame.inserted)
+                bindContainer(frame.inserted,saved.inserted?.[index++],bindScope);
             targets.forEach((row,i) => {
                 row.id = saved.ids[i];
                 parents[i]?.forEach((s,j)=>bindContainer(s,saved.parents?.[i]?.[j],bindScope));
@@ -243,6 +250,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     }
     return {
         rows,type,combine,flush,replay,paste,textRange,structure,
+        slash:(row,sel,action,fields)=>submit([row],slash(row,sel,action,fields,makeScope),sel,false),
         object:(row,sel,value,old)=>submit([row],objectChange(row,sel,value,old),sel,false),
         styleRange:(group,sel,style)=>submit(group,styledRange(group,sel,style),{...sel,first:group[0]},false),
         style:(row,sel,style) => submit([row],format(row,sel,style),sel,false),

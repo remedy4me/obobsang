@@ -123,7 +123,10 @@ function plan(line,change,newLine,make) {
     const parent=line.parent;
     const p=parent.children.indexOf(line);
     const owner=parent.parent;
-    if (change.action==="wrap") {
+    if (change.action==="insertBefore") {
+        if (p<0 || list(parent)) invalid();
+        edit(parent).splice(p,0,newLine);
+    } else if (change.action==="wrap") {
         if (item(parent)) invalid();
         const t=change.style==="number"?1:change.style==="bullet"?0:3;
         edit(parent)[p]=change.style==="quote"
@@ -234,6 +237,15 @@ function plan(line,change,newLine,make) {
 }
 
 const shortcuts=new Map([["-","bullet"],["*","bullet"],["+","bullet"],["1.","number"],["[ ]","task"],["[x]","done"],["[X]","done"],[">","quote"]]);
+// Non-editable siblings still occupy native paths. Include them in the
+// same layout undo plan as list wrappers, without adding a fake text row.
+export function beforeRow(row,raw,make) {
+    const part=slot(row);
+    if (!part.parent) invalid();
+    const inserted={raw,host:make?.(raw),generated:true};
+    const layout=plan(part,{action:"insertBefore"},inserted,make);
+    return {layout,inserted};
+}
 export function context(row) {
     const parent=slot(row).parent;
     return item(parent)?"item":kind(parent)==="NodeBlockquote"?"quote":"plain";

@@ -22,6 +22,8 @@ pub struct Saved {
     pub body: String,
     pub ids: Vec<Option<String>>,
     pub parents: Vec<Vec<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inserted: Vec<String>,
 }
 
 fn mismatch() -> Error {
@@ -182,7 +184,7 @@ pub(crate) fn check(root: &Value, edit: &Edit) -> Result<()> {
         Edit::InlineObject { patch } => {
             paragraph_at(root, &patch.parent)?;
         }
-        Edit::Outline { path, .. } => {
+        Edit::Outline { path, .. } | Edit::Slash { path, .. } => {
             paragraph_at(root, path)?;
         }
         Edit::PasteRich { insertion } => {
@@ -209,7 +211,7 @@ impl Store {
         if lines.is_empty() || lines.len() > 4096 {
             return Err(mismatch());
         }
-        let (revision, (ids, body, parents)) =
+        let (revision, (ids, body, parents), inserted) =
             self.edit_with(id, revision, edits, true, |root, body| {
                 let ids = lines
                     .iter()
@@ -226,6 +228,7 @@ impl Store {
             body,
             ids,
             parents,
+            inserted,
         })
     }
 }

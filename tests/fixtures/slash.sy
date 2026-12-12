@@ -1,0 +1,138 @@
+{
+  "Type": "NodeDocument",
+  "ID": "20261227000000-slsh000",
+  "Properties": {
+    "id": "20261227000000-slsh000",
+    "updated": "20261227000000",
+    "title": "正文斜线命令验证"
+  },
+  "Children": [
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261227000001-slsh001",
+      "Properties": {
+        "id": "20261227000001-slsh001",
+        "updated": "20261227000001",
+        "custom-safe": "保留"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "保留"
+        },
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "strong",
+          "TextMarkTextContent": "格式"
+        },
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "block-ref",
+          "TextMarkBlockRefID": "20261227000002-slsh002",
+          "TextMarkBlockRefSubtype": "s",
+          "TextMarkTextContent": "链接"
+        }
+      ]
+    },
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261227000002-slsh002",
+      "Properties": {
+        "id": "20261227000002-slsh002",
+        "updated": "20261227000002"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "继续"
+        }
+      ]
+    },
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261227000003-slsh003",
+      "Properties": {
+        "id": "20261227000003-slsh003",
+        "updated": "20261227000003"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "引用"
+        }
+      ]
+    },
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261227000004-slsh004",
+      "Properties": {
+        "id": "20261227000004-slsh004",
+        "updated": "20261227000004"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "清单"
+        }
+      ]
+    },
+    {
+      "Type": "NodeParagraph",
+      "ID": "20261227000005-slsh005",
+      "Properties": {
+        "id": "20261227000005-slsh005",
+        "updated": "20261227000005"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "任务"
+        }
+      ]
+    },
+    {
+      "Type": "NodeHeading",
+      "ID": "20261227000006-slsh006",
+      "Properties": {
+        "id": "20261227000006-slsh006",
+        "updated": "20261227000006"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "小结"
+        }
+      ],
+      "HeadingLevel": 3
+    },
+    {
+      "Type": "NodeBlockquote",
+      "ID": "20261227000007-slsh007",
+      "Properties": {
+        "id": "20261227000007-slsh007",
+        "updated": "20261227000007"
+      },
+      "Children": [
+        {
+          "Type": "NodeBlockquoteMarker",
+          "Data": ">"
+        },
+        {
+          "Type": "NodeParagraph",
+          "ID": "20261227000008-slsh008",
+          "Properties": {
+            "id": "20261227000008-slsh008",
+            "updated": "20261227000008"
+          },
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "末尾"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "Spec": "2"
+}

@@ -44,6 +44,10 @@ pub(crate) fn is_block(n: &Value) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    Slash {
+        path: Vec<usize>,
+        command: crate::slash::Command,
+    },
     InlineObject {
         patch: crate::inline_object::Patch,
     },
@@ -154,7 +158,7 @@ pub(crate) fn new_id(db: &Connection, now: &str) -> Result<String> {
     })?;
     Ok(format!("{now}-{suffix}"))
 }
-fn level(block: &mut Value, n: u8) -> Result<()> {
+pub(crate) fn level(block: &mut Value, n: u8) -> Result<()> {
     if n > 6
         || !matches!(
             block["Type"].as_str(),
@@ -419,7 +423,7 @@ impl Store {
     }
     pub fn edit(&self, id: i64, revision: i64, edits: Vec<Edit>) -> Result<i64> {
         self.edit_with(id, revision, edits, false, |_, _| Ok(()))
-            .map(|(version, _)| version)
+            .map(|(version, _, _)| version)
     }
     pub(crate) fn edit_with<T>(
         &self,
@@ -428,14 +432,25 @@ impl Store {
         edits: Vec<Edit>,
         live: bool,
         verify: impl FnOnce(&Value, &str) -> Result<T>,
-    ) -> Result<(i64, T)> {
+    ) -> Result<(i64, T, Vec<String>)> {
         if edits.is_empty() || edits.len() > 4096 {
             return Err(invalid());
         }
         // Cap all preallocated cells, even when a batch requests thousands
         // of small tables. Reject before document() materializes plain text.
         let mut remaining = 50_000usize;
+        let mut source_budget = siyuan::MAX_DOCUMENT_BYTES;
         for edit in &edits {
+            if let Edit::Slash {
+                command:
+                    crate::slash::Command::Code { source, .. } | crate::slash::Command::Math { source },
+                ..
+            } = edit
+            {
+                source_budget = source_budget
+                    .checked_sub(source.len())
+                    .ok_or(Error::Invalid("本批代码和公式超过文档大小上限"))?;
+            }
             if let Edit::Table {
                 edit: crate::table_edit::TableEdit::Create { rows, columns, .. },
             } = edit
@@ -467,6 +482,7 @@ impl Store {
         // references must succeed or roll back as a single edit.
         let tx = self.0.unchecked_transaction()?;
         let mut joined = Vec::new();
+        let mut inserted = Vec::new();
         let mut root = self.document(id, revision)?;
         // Table commands validate the physical grid and any changed source
         // against its projection. A bookmark only affects a top-level block.
@@ -487,6 +503,12 @@ impl Store {
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::Slash { path, command } if live => {
+                    if let Some(key) = command.apply(&tx, &mut root, &path, &now)? {
+                        inserted.push(key);
+                    }
+                }
+                Edit::Slash { .. } => return Err(invalid()),
                 Edit::InlineObject { patch } if live => patch.apply(&tx, id, &mut root, &now)?,
                 Edit::InlineObject { .. } => return Err(invalid()),
                 Edit::Outline { path, change } if live => {
@@ -666,7 +688,7 @@ impl Store {
         let next = self.write_revision(id, revision, draft, Some(raw))?;
         check_unlinked(&tx, id, &joined)?;
         tx.commit()?;
-        Ok((next, verified))
+        Ok((next, verified, inserted))
     }
     pub(crate) fn write_revision(
         &self,

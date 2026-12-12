@@ -1,0 +1,13 @@
+#liveSlashDialog{width:min(460px,92vw);max-height:88vh;overflow:auto;padding:16px}
+#liveSlashDialog h3{margin:0 0 10px;font-size:16px}
+#liveSlashDialog input:not([type=checkbox]),#liveSlashDialog textarea{display:block;width:100%;border:1px solid var(--line);background:var(--side);margin-bottom:8px}
+#liveSlashDialog textarea{resize:vertical;font:14px/1.6 monospace}
+#liveSlashList{max-height:40vh;overflow:auto;margin-bottom:8px}
+#liveSlashList button{display:flex;align-items:center;gap:8px;justify-content:space-between;width:100%;text-align:left}
+#liveSlashList button[aria-selected=true]{background:var(--active);color:var(--accent)}
+#liveSlashDialog small{color:var(--muted);font-size:12px}
+#liveSlashError{color:#c26b48;overflow-wrap:anywhere}
+#liveSlashDialog footer{display:flex;flex-wrap:wrap;gap:4px;margin-top:10px}
+#liveSlashCancel{margin-left:auto}
+#liveSlashApply{color:white;background:var(--accent)}
+#liveSlashWarning{display:flex;align-items:center;gap:6px;margin-top:8px}

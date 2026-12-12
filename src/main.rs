@@ -2263,6 +2263,15 @@ fn main() {
                     .eval(include_str!("../tests/inline_object_desktop.js"))
                     .unwrap();
                 window
+                    .eval(format!(
+                        "window.testSlash={};",
+                        include_str!("../tests/fixtures/slash.sy")
+                    ))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/slash_desktop.js"))
+                    .unwrap();
+                window
                     .eval(include_str!("../tests/table_spans_desktop.js"))
                     .unwrap();
                 window

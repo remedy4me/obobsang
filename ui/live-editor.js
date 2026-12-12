@@ -1,3 +1,5 @@
+import {slashTrigger} from "./live-slash.js";
+import {openSlashMenu} from "./live-slash-menu.js";
 import {objectValue,selectedText,trigger} from "./live-object.js";
 import {openPicker} from "./live-picker.js";
 import {readRange,replaceRange,transfer} from "./live-transfer.js";
@@ -43,6 +45,29 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         model.structure(current,sel,button.dataset.outline);
         layoutMenu(false);
     });
+    function blockCommand(prefix="",sel=read(current)) {
+        if (!active() || composition || selecting) return;
+        const row=current, version=generation, id=note().id;
+        if (sel.start!==sel.end || row.hiddenHeading || !row.id && !row.created)
+            throw Error("请在未折叠的普通段落或标题中放置光标。");
+        clipboard.cancel();
+        armed=null;
+        layoutMenu(false);
+        openSlashMenu({row,prefix,
+            apply:(action,fields)=>{
+                if (note()?.id!==id || version!==generation || row!==current || composition || reader.closest("[inert]"))
+                    throw Error("正文已变化，请保留输入后重新选择。");
+                if (action==="literal") model.type(row,sel,fields.text);
+                else model.slash(row,sel,action,fields);
+            },
+            resume:done=>{
+                if (row!==current || note()?.id!==id || composition || reader.closest("[inert]")) return;
+                if (done) activate(row,lastPoint.offset,lastPoint.bias);
+                else if (version===generation) place(row,sel.start,sel.bias);
+            }
+        });
+    }
+    $("liveSlash").onclick=()=>safe(()=>blockCommand());
     function openMark(kind,sel,part,typed=false) {
         if (!active() || composition || selecting) return;
         const row=current, version=generation, id=note().id;
@@ -92,6 +117,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     },true);
     function rangeMode(on) {
         selecting=on;
+        $("liveSlash").disabled=on;
         for (const button of objectButtons) button.disabled=on;
         layoutMenu(false);
         reader.classList.toggle("liveSelecting",on);
@@ -186,7 +212,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         }
         // A replacement dialog temporarily makes the editor inert. Restore
         // its caret after close, once WebKit can focus the new host.
-        if (!$("liveReplacement")?.open && !$("liveObjectDialog")?.open) place(row,offset,bias);
+        if (!$("liveReplacement")?.open && !$("liveObjectDialog")?.open && !$("liveSlashDialog")?.open) place(row,offset,bias);
         lastPoint = {path:row.path,offset,bias};
     }
     function render(from,to,point) {
@@ -362,6 +388,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (!model.structure(current,sel,"enter")) model.type(current,sel,"\n",true);
     }
     function write(sel,value) {
+        if (!armed && slashTrigger(current,sel,value)) return blockCommand(value,sel);
         if (value===" " && !armed && model.structure(current,sel,"shortcut")) return;
         const changes = typingAt(sel) ? armed.changes : [];
         armed = null;
@@ -404,10 +431,10 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         const key = event.key.toLowerCase(), combo = event.ctrlKey || event.metaKey;
         if (event.altKey) {
             const kind={r:"reference",t:"tag",k:"link"}[/^Key[RTK]$/.test(event.code)?event.code[3].toLowerCase():key];
-            if (combo && kind && !selecting && !event.getModifierState?.("AltGraph")) {
+            if (combo && (kind || key==="/" || event.code==="Slash") && !selecting && !event.getModifierState?.("AltGraph")) {
                 event.preventDefault();
                 event.stopPropagation();
-                safe(()=>openMark(kind));
+                safe(()=>kind ? openMark(kind) : blockCommand());
             }
             return;
         }

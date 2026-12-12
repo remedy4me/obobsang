@@ -892,6 +892,10 @@ queue(async () => {
             $("tableError").textContent = "请先关闭数据库编辑器。";
             return;
         }
+        if ($("liveSlashDialog")?.open) {
+            $("liveSlashError").textContent = "请先完成或取消块命令。";
+            return;
+        }
         if ($("liveObjectDialog")?.open) {
             $("liveObjectError").textContent = "请先应用或取消行内对象编辑。";
             return;
