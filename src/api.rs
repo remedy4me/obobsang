@@ -4,6 +4,14 @@ use crate::{Error, Result, Store, markdown};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 
+mod children;
+mod counts;
+mod docs;
+mod labels;
+mod order;
+mod paths;
+pub mod refs;
+
 const BOOKS: &str = "/api/notebook/lsNotebooks";
 const EXISTS: &str = "/api/block/checkBlockExist";
 const EXIST_MANY: &str = "/api/block/checkBlocksExist";
@@ -28,6 +36,7 @@ impl Store {
             .and_then(|tx| route(&tx, path, body));
         match result {
             Ok(data) => json!({"code":0,"msg":"","data":data}),
+            Err(Error::Api { code, msg, data }) => json!({"code":code,"msg":msg,"data":data}),
             Err(error) => {
                 let msg = match error {
                     Error::Invalid(msg) => msg.to_owned(),
@@ -55,6 +64,28 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     }
     match path {
         BOOKS => return notebooks(db, body),
+        "/api/block/getRefIDs" => return refs::ids(db, body),
+        "/api/block/getRefText" => return refs::text(db, body),
+        "/api/block/getBlockDefIDsByRefText" => return labels::query(db, body),
+        "/api/filetree/getHPathByPath"
+        | "/api/filetree/getHPathsByPaths"
+        | "/api/filetree/getIDsByHPath"
+        | "/api/filetree/getDocPaths" => return paths::query(db, path, body),
+        "/api/block/getBlockIndex"
+        | "/api/block/getBlocksIndexes"
+        | "/api/block/getDocBlocksOrders"
+        | "/api/block/getBlockSiblingID"
+        | "/api/block/getHeadingChildrenIDs" => return order::query(db, path, body),
+        "/api/block/getChildBlocks"
+        | "/api/block/getTailChildBlocks"
+        | "/api/block/getUnfoldedParentID"
+        | "/api/block/checkBlockFold" => return children::query(db, path, body),
+        "/api/block/getDocInfo" | "/api/block/getDocsInfo" | "/api/block/getDocTitle" => {
+            return docs::query(db, path, body);
+        }
+        "/api/block/getContentWordCount"
+        | "/api/block/getBlocksWordCount"
+        | "/api/block/getTreeStat" => return counts::query(db, path, body),
         FULL if body["id"].is_null() => return Ok(Value::Null),
         BLOCK | PATH | HPATH | FULL | ATTR | EXISTS | EXIST_MANY | MD | MD_MANY => (),
         _ => return Err(Error::Invalid("暂不支持此接口")),
@@ -362,8 +393,10 @@ fn kramdown(node: &Value) -> Result<String> {
                     } else {
                         '"'
                     };
-                    let label =
-                        crate::siyuan::mark_text(inline).replace(quote, &format!("\\{quote}"));
+                    let label = inline["TextMarkTextContent"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .replace(quote, &format!("\\{quote}"));
                     text.push_str(&format!("(({target} {quote}{label}{quote}))"));
                 } else {
                     text.push_str(&markdown::render(inline));

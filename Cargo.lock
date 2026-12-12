@@ -2382,6 +2382,7 @@ dependencies = [
  "aes-gcm",
  "axum",
  "base64 0.23.1",
+ "html5ever",
  "math-core",
  "pulldown-cmark",
  "regex",

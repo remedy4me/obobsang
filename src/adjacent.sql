@@ -5,7 +5,7 @@ WITH candidates AS (
    SELECT r.note,r.target FROM source_blocks b
     JOIN source_refs r ON r.target=b.block WHERE b.note=?1
 ), ranked AS (
-   SELECT r.note AS src,b.note AS dst,
+   SELECT r.note AS src,b.note AS dst,r.target AS target,
      row_number() OVER (
        PARTITION BY r.note,r.target
        ORDER BY b.note=r.note DESC, dest.book=origin.book DESC,b.note

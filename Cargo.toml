@@ -12,6 +12,7 @@ default = ["desktop"]
 desktop = ["dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
+html5ever = "0.40"
 web_atoms = "0.3"
 url = "2.5"
 rquickjs = "0.15"

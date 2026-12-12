@@ -37,15 +37,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("未找到原版 API 路由".into());
     }
     let mut store = Store::open(":memory:")?;
+    let root = "20261212000000-test001";
     let block = "20261212000000-test002";
+    let heading = "20261212000000-test003";
     let doc = json!({
-        "ID":"20261212000000-test001","Type":"NodeDocument","Spec":"2",
+        "ID":root,"Type":"NodeDocument","Spec":"2",
         "Properties":{"title":"样本"},
-        "Children":[{"ID":block,"Type":"NodeParagraph",
+        "Children":[{"ID":heading,"Type":"NodeHeading","HeadingLevel":1,
+            "Children":[{"Type":"NodeText","Data":"小节"}]},
+            {"ID":block,"Type":"NodeParagraph",
             "Children":[{"Type":"NodeText","Data":"测试段落"}]}]
     });
     store.import(1, vec![doc.to_string()])?;
-    let body = json!({"id":block, "ids":[block]});
+    let book =
+        store.api("/api/notebook/lsNotebooks", &json!({}))["data"]["notebooks"][0]["id"].clone();
+    let doc_path = format!("/{root}.sy");
     let mut output = std::io::stdout().lock();
     writeln!(
         output,
@@ -64,6 +70,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|(_, line)| line.to_string())
             .collect::<Vec<_>>()
             .join(" / ");
+        let body = match *path {
+            "/api/notebook/lsNotebooks" => json!({}),
+            "/api/filetree/getDocPaths" => json!({"notebook":book,"ids":[root]}),
+            "/api/filetree/getHPathByPath" => json!({"notebook":book,"path":doc_path}),
+            "/api/filetree/getHPathsByPaths" => json!({"paths":[doc_path]}),
+            "/api/filetree/getIDsByHPath" => json!({"notebook":book,"path":"/样本"}),
+            "/api/block/getDocInfo"
+            | "/api/block/getDocTitle"
+            | "/api/block/getDocBlocksOrders"
+            | "/api/block/getChildBlocks"
+            | "/api/block/getTailChildBlocks"
+            | "/api/block/getTreeStat" => json!({"id":root}),
+            "/api/block/getHeadingChildrenIDs" => json!({"id":heading}),
+            "/api/block/getDocsInfo" => json!({"ids":[root],"refCount":true,"av":false}),
+            "/api/block/getBlockDefIDsByRefText" => json!({"anchor":"样本"}),
+            "/api/block/getContentWordCount" => json!({"content":"测试段落"}),
+            _ => json!({"id":block, "ids":[block]}),
+        };
         let reply = store.api(path, &body);
         let index = if reply["code"] == 0 {
             0

@@ -51,6 +51,12 @@ pub enum Error {
     File(String),
     #[error("笔记已在其他窗口更改，请另存副本以保留当前编辑")]
     Conflict,
+    #[error("{msg}")]
+    Api {
+        code: i64,
+        msg: String,
+        data: serde_json::Value,
+    },
     #[error("{0}")]
     Invalid(&'static str),
 }
