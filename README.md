@@ -96,6 +96,12 @@ python3 -B tests/notebook_compat.py --app ../siyuanVIP/app --kernel /path/to/SiY
 python3 -B tests/notebook_title_compat.py --app ../siyuanVIP/app --kernel /path/to/SiYuan-Kernel --report /tmp/notebook-title-cases.json
 ```
 
+### 恢复原版文件历史（Linux）
+
+导入思源笔记本后，在「资源与导出」选择「思源文件历史」，输入原始工作空间或 `history` 目录的绝对路径。可限定日期导入，按文档筛选并对比正文，再恢复到本地副本。原有文档会留下本地修订记录，找回已缺失的文档时会在当前本中创建新条目。原始目录和导入时的快照保持不变。
+
+历史记录包含明文，保存在本地数据库中。当前仅恢复单篇文档内容，历史附件、数据库、父目录、加密内容和整本恢复的限制见[文件历史说明](docs/native-history.md)。
+
 ### 关闭、排序和回收笔记本
 
 笔记本下拉框旁的「管理」可关闭或重新打开笔记本，在同一组内移动顺序，置顶常用笔记本，或者回收和还原整本。关闭后笔记会从搜索和列表隐藏，其他窗口无法继续写入。还原后保留原有的开关状态和各篇历史。置顶仅在本地生效。

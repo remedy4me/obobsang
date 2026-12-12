@@ -23,7 +23,7 @@ const FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::NONBLOCK)
     .union(OFlags::NOCTTY);
 
-pub(super) fn directory(path: &Path) -> Result<File> {
+pub(crate) fn directory(path: &Path) -> Result<File> {
     let flags = FLAGS | OFlags::DIRECTORY;
     let base = if path.is_absolute() { "/" } else { "." };
     let mut dir = rfs::openat(CWD, base, flags, Mode::empty()).map_err(std::io::Error::from)?;
@@ -36,7 +36,7 @@ pub(super) fn directory(path: &Path) -> Result<File> {
     Ok(dir.into())
 }
 
-pub(super) fn child(parent: &File, name: &str, dir: bool) -> Result<File> {
+pub(crate) fn child(parent: &File, name: &str, dir: bool) -> Result<File> {
     if name.is_empty()
         || name == "."
         || name == ".."

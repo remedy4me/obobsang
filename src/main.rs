@@ -513,6 +513,25 @@ enum Action {
         book: i64,
         files: Vec<String>,
     },
+    ImportNativeHistory {
+        book: i64,
+        path: std::path::PathBuf,
+        from: String,
+        to: String,
+    },
+    NativeHistory {
+        book: i64,
+        query: obobsang::native_history::Query,
+    },
+    CompareNativeHistory {
+        book: i64,
+        entry: i64,
+    },
+    RestoreNativeHistory {
+        book: i64,
+        entry: i64,
+        token: String,
+    },
     History {
         id: i64,
     },
@@ -541,6 +560,17 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
+        Action::ImportNativeHistory {
+            book,
+            path,
+            from,
+            to,
+        } => {
+            let source = lock()?.history_source(book)?;
+            // Never block the database mutex on filesystem traversal or parsing.
+            let batch = source.read(&path, &from, &to)?;
+            return Ok(json!(lock()?.import_native_history(batch)?));
+        }
         Action::SpaceList => return Ok(json!(app.state::<Space>().catalog()?)),
         Action::OpenSpace { id, name, path } => {
             desktop_spaces::launch(&app.state::<Space>(), id, name, path)?;
@@ -832,7 +862,8 @@ fn run(
             store.ocr_save(id, asset, &version, &text)?;
             Value::Null
         }
-        Action::PdfPage { .. }
+        Action::ImportNativeHistory { .. }
+        | Action::PdfPage { .. }
         | Action::PdfSave { .. }
         | Action::FullSearch { .. }
         | Action::CancelSearch
@@ -1110,6 +1141,13 @@ fn run(
             Value::Null
         }
         Action::Import { book, files } => json!(store.import(book, files)?),
+        Action::NativeHistory { book, query } => json!(store.native_history(book, query)?),
+        Action::CompareNativeHistory { book, entry } => {
+            json!(store.compare_native_history(book, entry)?)
+        }
+        Action::RestoreNativeHistory { book, entry, token } => {
+            json!(store.restore_native_history(book, entry, &token)?)
+        }
         Action::History { id } => json!(store.history(id)?),
         Action::Restore {
             id,
@@ -1451,6 +1489,15 @@ fn main() {
                         .unwrap();
                     window
                         .eval(include_str!("../tests/cardedit_desktop.js"))
+                        .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_NATIVE_HISTORY") {
+                    window
+                        .eval(format!("window.testNativeHistory={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/native_history_desktop.js"))
                         .unwrap();
                     return;
                 }

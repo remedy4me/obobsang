@@ -24,6 +24,7 @@ pub mod math;
 pub mod math_edit;
 pub mod mcp;
 pub mod md_import;
+pub mod native_history;
 pub mod navigation;
 mod notebook;
 mod notebook_document;
@@ -223,6 +224,7 @@ impl Store {
         ocr::init(&tx)?;
         pdf::init(&tx)?;
         local_sync::init(&tx)?;
+        native_history::init(&tx)?;
         tags::init(&tx)?;
         plugins::init(&tx)?;
         book_state::init(&tx, false)?;

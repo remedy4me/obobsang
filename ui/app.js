@@ -16,6 +16,7 @@ import {openSearch} from "./search.js";
 import {titleEditor} from "./title-edit.js";
 import {attributeEditor} from "./attributes.js";
 import {openRepository} from "./repository.js";
+import {openNativeHistory} from "./native-history.js";
 import {openReferences} from "./references.js";
 import {openGraph} from "./graph.js";
 import {ocrDialog} from "./ocr.js";
@@ -34,14 +35,14 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
 const bookChanges = new Set(["change_book","workspace","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
         (op === "edit_title" || op === "restore" || (op === "save" && args.draft.title !== note.title));
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({
-        id:op === "rename_book" || op === "ensure_notebook_document" ? result : args.id,
+        id:op === "rename_book" || op === "ensure_notebook_document" || op === "restore_native_history" ? result : args.id,
         subtree:["move","apply_tags","undo_tags"].includes(op), books:bookChanges.has(op) || !!rootTitle
     });
     if (rootTitle) {
@@ -645,6 +646,8 @@ function bookDialog(mode) {
 }
 async function reconcileBooks() {
     await loadBooks();
+    const archive=$("nativeHistoryDialog");
+    if (archive?.open && !books.some(book=>String(book.id)===archive.dataset.book)) archive.close();
     if (inactiveNote()) {
         if (dirty || live.dirty || live.composing || document.querySelector('dialog[open]:not(#bookManager)')) {
             clearTimeout(timer);
@@ -672,10 +675,30 @@ $("links").onclick = () => transition(async () => {
     const result = await api("references", identity());
     openReferences(result, jumpToBlock);
 });
+function historyArchive(book,id) {
+    const target=books.find(b=>b.id===book);
+    if (!target?.workspace) return;
+    const button=item("思源文件历史",id ? "按当前文档查找，或浏览整本历史" : "只读导入原版历史，找回缺失文档",()=>{
+        panel.close();
+        transition(()=>{
+            if (!books.some(b=>b.id===book)) throw Error("请先打开笔记本。");
+            openNativeHistory(api,target,id,()=>!dirty && !live.dirty && !live.composing,
+                restored=>transition(async ()=>{
+                    resetView();
+                    $("book").value=book;
+                    await show(restored);
+                    await refresh();
+                }));
+        });
+    });
+    button.id=id?"nativeHistoryNote":"nativeHistoryBook";
+    $("versions").append(button);
+}
 $("history").onclick = () => transition(async () => {
     const key = identity();
     const versions = await api("history", key);
-    if (!versions.length) return notify("还没有历史版本");
+    const native=note.imported && !note.notebook_document && books.find(b=>b.id===note.book)?.workspace;
+    if (!versions.length && !native) return notify("还没有历史版本");
     if (!dialog(true)) return;
     for (const v of versions) {
         $("versions").append(item(v.title, date(v.updated) + " · #" + v.revision, () => {
@@ -687,6 +710,7 @@ $("history").onclick = () => transition(async () => {
             });
         }));
     }
+    if (native) historyArchive(note.book,key.id);
 });
 $("import").onclick = () => $("files").click();
 $("files").onchange = () => {
@@ -1008,6 +1032,7 @@ $("resources").onclick = () => transition(async () => {
         })));
     inspect.id = "inspectAssets";
     $("versions").append(inspect);
+    historyArchive(book,null);
     const views = files.filter(file => /(^|\/)storage\/av\/[^/]+\.json$/.test(file.path));
     for (const file of views) {
         $("versions").append(item("打开数据库 · " + file.path.split("/").at(-1), file.path, () => {

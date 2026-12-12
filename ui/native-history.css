@@ -1,0 +1,28 @@
+#nativeHistoryDialog { width:min(980px,94vw); max-height:93vh; overflow:auto; padding:14px 20px }
+#nativeHistoryDialog[aria-busy=true] { cursor:progress }
+#nativeHistoryDialog .row { justify-content:space-between; flex-wrap:wrap }
+#nativeHistoryDialog h3 { margin:6px 0; overflow-wrap:anywhere }
+#nativeHistoryDialog p { overflow-wrap:anywhere; unicode-bidi:isolate }
+#nativeHistoryDialog p:empty { display:none }
+#nativeHistoryDialog button:disabled { opacity:.45; cursor:default }
+#nativeHistoryImportBox { background:var(--side); padding:10px; border-radius:8px; margin:12px 0 }
+#nativeHistoryImportBox summary { cursor:pointer }
+#nativeHistoryDialog input:not([type=checkbox]),#nativeHistoryDialog select { border:1px solid var(--line) }
+#nativeHistoryPath { flex:1; min-width:150px; background:var(--paper) }
+#nativeHistoryFilters { display:flex; flex-wrap:wrap; align-items:center; gap:7px }
+#nativeHistoryQuery { flex:1; min-width:145px }
+#nativeHistoryDialog label,#nativeHistoryPage,#nativeHistoryReport,#nativeHistorySummary,#nativeHistorySource,
+#nativeHistoryWarning,#nativeHistoryImportBox p { color:var(--muted); font-size:13px }
+#nativeHistoryList { margin:10px 0; overflow:auto; max-height:41vh; display:grid; gap:5px }
+#nativeHistoryList button { display:grid; text-align:left; gap:5px; overflow-wrap:anywhere }
+#nativeHistoryList small { color:var(--muted) }
+#nativeHistoryPair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+#nativeHistoryPair p { font-weight:600; margin:7px 0; max-height:5em; overflow:auto }
+#nativeHistoryPair textarea { background:var(--side); width:100%; line-height:22px; min-height:30vh; resize:vertical; white-space:pre; overflow:auto }
+#nativeHistoryRestore,#nativeHistoryConfirm,#nativeHistorySearch { color:var(--paper); background:var(--accent) }
+#nativeHistoryDecision { border-left:3px solid #c68042; padding:8px 12px; background:var(--side) }
+#nativeHistoryError { color:#bd553b }
+@media(max-width:580px) {
+    #nativeHistoryPair { grid-template-columns:1fr }
+    #nativeHistoryPair textarea { min-height:18vh }
+}

@@ -7,7 +7,7 @@
 mod assets;
 mod index;
 mod keys;
-mod paths;
+pub(crate) mod paths;
 
 use crate::{Error, Result, api::valid, notebook, siyuan, unique_json};
 use keys::{BoxCrypt, Keys};
