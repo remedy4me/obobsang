@@ -40,6 +40,7 @@ pub(super) struct Database<'a> {
     pub doc: Value,
     pub carriers: &'a [Carrier],
     pub revision: i64,
+    pub file: i64,
 }
 
 impl Catalog {
@@ -147,7 +148,7 @@ impl Catalog {
         }
         let path = format!("storage/av/{key}.json");
         let mut stmt = db.prepare_cached(
-            "SELECT path,revision,coalesce(edited,data) FROM accessible_resources
+            "SELECT path,revision,coalesce(edited,data),id FROM accessible_resources
             WHERE workspace=?1 AND (path=?2 OR path IN
              (SELECT b.source_path||'/'||?2 FROM books b WHERE b.workspace=?1))",
         )?;
@@ -187,6 +188,7 @@ impl Catalog {
                 doc,
                 carriers,
                 revision: row.get(1)?,
+                file: row.get(3)?,
             };
             result.check(db)?;
             file = Some(result);

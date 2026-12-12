@@ -26,7 +26,12 @@ fn title(raw: &str) -> Result<&str> {
     Ok(text)
 }
 
-fn sibling(db: &Connection, book: i64, parent: Option<i64>, title: &str) -> Result<Option<i64>> {
+pub(super) fn sibling(
+    db: &Connection,
+    book: i64,
+    parent: Option<i64>,
+    title: &str,
+) -> Result<Option<i64>> {
     let mut q = db.prepare_cached(
         "SELECT id FROM notes WHERE book=? AND parent IS ? AND title=? AND trash=0 LIMIT 2",
     )?;
@@ -54,7 +59,7 @@ pub(super) fn doc(db: &Connection, id: &str) -> Result<Target> {
     Ok(found)
 }
 
-fn by_path(db: &Connection, path: &str, book: Option<i64>) -> Result<Target> {
+pub(super) fn by_path(db: &Connection, path: &str, book: Option<i64>) -> Result<Target> {
     let id = path
         .strip_suffix(".sy")
         .and_then(|p| p.rsplit_once('/'))
@@ -182,7 +187,7 @@ fn insert_document(db: &Connection, book: i64, parent: Option<i64>, root: &Value
     Ok(row)
 }
 
-fn move_docs(tx: &Transaction<'_>, body: &Value, by_id: bool) -> Result<()> {
+pub(super) fn move_docs(tx: &Transaction<'_>, body: &Value, by_id: bool) -> Result<()> {
     let (book, parent, sources) = if by_id {
         keys(body, &["fromIDs", "toID", "ifRevision"])?;
         let dest = native(required_string(body, "toID")?)?;

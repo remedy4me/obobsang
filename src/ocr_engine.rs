@@ -43,7 +43,7 @@ fn be32(data: &[u8]) -> Result<u32> {
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 
-fn png(data: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn png(data: &[u8]) -> Result<Vec<u8>> {
     let mut rest = data.strip_prefix(PNG).ok_or_else(bad_image)?;
     let mut clean = Vec::with_capacity(data.len());
     clean.extend_from_slice(PNG);
@@ -90,7 +90,7 @@ fn png(data: &[u8]) -> Result<Vec<u8>> {
 
 // Accept a single 8-bit baseline/extended/progressive frame. Walk scans as
 // well as headers so a later frame or a DNL marker cannot change dimensions.
-fn jpeg(data: &[u8]) -> Result<()> {
+pub(crate) fn jpeg(data: &[u8]) -> Result<()> {
     let mut rest = data.strip_prefix(&[0xff, 0xd8]).ok_or_else(bad_image)?;
     let mut frame = false;
     let mut scan = false;

@@ -1,3 +1,5 @@
+#[path = "av_renderer.rs"]
+mod renderer;
 #[path = "av_rows.rs"]
 mod rows;
 pub use rows::{RowActions, RowChange, RowOperation, RowPlan};
@@ -979,6 +981,10 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
+        self.apply_table_edits(&mut doc, edits)?;
+        self.write_table(id, revision, &doc)
+    }
+    fn apply_table_edits(&self, doc: &mut Value, edits: Vec<CellEdit>) -> Result<i64> {
         let mut unique = HashSet::new();
         if edits.is_empty()
             || edits.len() > 4096
@@ -994,14 +1000,12 @@ impl Store {
             |r| r.get(0),
         )?;
         let changed: HashSet<_> = edits.iter().map(|edit| edit.column.clone()).collect();
-        fields::insert_missing(&self.0, &mut doc, &edits, now)?;
+        fields::insert_missing(&self.0, doc, &edits, now)?;
         for edit in edits {
             if edit.text.contains('\0') || edit.text.len() > 1024 * 1024 {
                 return Err(invalid());
             }
-            if choices::apply(&self.0, &mut doc, &edit, now)?
-                || date::apply(&self.0, &mut doc, &edit, now)?
-            {
+            if choices::apply(&self.0, doc, &edit, now)? || date::apply(&self.0, doc, &edit, now)? {
                 continue;
             }
             let field = doc["keyValues"]
@@ -1054,8 +1058,8 @@ impl Store {
         }
         // Update every dependent group in the same in-memory document.
         // The revision-checked UPDATE persists both cells and membership.
-        group_write::refresh(&self.0, &mut doc, &changed)?;
-        self.write_table(id, revision, &doc)
+        group_write::refresh(&self.0, doc, &changed)?;
+        Ok(now)
     }
     pub fn add_table_row(&self, id: i64, revision: i64, title: &str) -> Result<String> {
         self.insert_card(id, revision, title, None, None, &HashMap::new())

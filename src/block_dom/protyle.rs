@@ -67,7 +67,7 @@ pub(super) fn property(n: &Value, k: &str, v: &str) -> bool {
     }
 }
 
-fn local_image(path: &str) -> bool {
+pub(crate) fn local_image(path: &str) -> bool {
     path.starts_with("assets/")
         && path.len() <= 2048
         && path.split('/').all(|part| {

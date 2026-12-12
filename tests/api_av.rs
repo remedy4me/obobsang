@@ -520,3 +520,172 @@ fn render_rejects_duplicate_column_placement_and_unauthorized_relation_targets()
     doc["views"][0]["filters"] = json!([]);
     assert_ne!(response(&doc)["code"], 0);
 }
+
+fn batch(ops: Value) -> Value {
+    json!({"reqId":1234,"session":"protyle","app":"desktop","transactions":[{"doOperations":ops}]})
+}
+
+fn editable_av() -> Value {
+    let mut doc = av();
+    doc["views"][0]["filters"] = json!([]);
+    doc
+}
+
+fn change_author(s: &str) -> Value {
+    json!({"action":"updateAttrViewCell","avID":AV,"blockID":CARRIER,"keyID":TEXT,"rowID":FIRST,
+        "id":"20240208155932-xyjs1nc","data":{"type":"text","text":{"content":s}}})
+}
+
+#[test]
+fn renderer_av_atomic_batch_has_the_go_receipt_and_rejects_stale_or_cross_scope_changes() {
+    let db = fixture(&editable_av());
+    let read_view = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+    };
+    let (_, rev) = read_view();
+    let payload = json!({"reqId":1234,"transactions":[{"doOperations":[change_author("A"),
+        {"action":"doUpdateUpdated","id":CARRIER,"data":"20261212123456"}],
+        "undoOperations":[change_author("刘慈欣")]}]});
+    let (ack, next) = db.renderer_av_transactions_for(AV, &payload, rev).unwrap();
+    assert_eq!(ack["code"], 0);
+    assert_eq!(ack["data"][0]["timestamp"], 1234);
+    assert_eq!(ack["data"][0]["doOperations"][0]["rootID"], "");
+    assert_eq!(
+        ack["data"][0]["undoOperations"][0]["data"]["text"]["content"],
+        "刘慈欣"
+    );
+    assert_eq!(next, rev + 1);
+    assert!(db.renderer_av_transactions_for(AV, &payload, rev).is_err());
+    assert!(
+        db.renderer_av_transactions_for(DOC, &payload, next)
+            .is_err()
+    );
+    let before = read(&db, "getAttributeView", json!({"id":AV}));
+    assert_eq!(
+        before["av"]["keyValues"][1]["values"][0]["text"]["content"],
+        "A"
+    );
+    for invalid in [
+        json!({"action":"setAttrViewName","id":DOC,"data":"wrong"}),
+        json!({"action":"update","id":CARRIER,"data":"text"}),
+        json!({"action":"doUpdateUpdated","id":BOUND,"data":"20261212123456"}),
+        json!({"action":"setAttrViewColHidden","blockID":BOUND,"avID":AV,"id":TEXT,"data":false}),
+        json!({"action":"setAttrViewColHidden","viewID":DOC,"avID":AV,"id":TEXT,"data":false}),
+        json!({"action":"removeAttrViewCol","avID":AV,"id":KEY}),
+        json!({"action":"removeAttrViewBlock","avID":AV,"srcIDs":[SECOND]}),
+        json!({"action":"updateAttrViewCell","avID":AV,"rowID":SECOND,"keyID":KEY,"data":{"type":"block","block":{"content":"bad"}}}),
+        json!({"action":"updateAttrViewCell","avID":AV,"rowID":FIRST,"keyID":TEXT,"id":DOC,"data":{"type":"text","text":{"content":"bad"}}}),
+        json!({"action":"updateAttrViewCell","avID":AV,"rowID":FIRST,"keyID":TEXT,"data":{"type":"text","text":{"content":"bad","rich":[]}}}),
+    ] {
+        let tx = batch(json!([change_author("must roll back"), invalid]));
+        assert!(
+            db.renderer_av_transactions_for(AV, &tx, next).is_err(),
+            "{invalid}"
+        );
+        assert_eq!(read_view().1, next);
+        assert_eq!(read(&db, "getAttributeView", json!({"id":AV})), before);
+    }
+}
+
+#[test]
+fn renderer_av_roundtrip_changes_in_current_export_only() {
+    let temp = tempdir().unwrap();
+    let data = temp.path().join("data");
+    let source = editable_av();
+    seed(&data, &source);
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(&data).unwrap().books[0];
+    let row = "20261212123456-newrow1";
+    let col = "20261212123456-column1";
+    let read_view = || {
+        db.renderer_av_render(&json!({"id":AV,"blockID":CARRIER}))
+            .unwrap()
+    };
+    let (_, rev) = read_view();
+    let ops = json!([
+        {"action":"addAttrViewCol","avID":AV,"id":col,"name":"进度","type":"number","previousID":KEY},
+        {"action":"insertAttrViewBlock","avID":AV,"blockID":CARRIER,"viewID":VIEW,"previousID":FIRST,
+            "srcs":[{"id":"20261212123456-source1","itemID":row,"isDetached":true,"content":""}]},
+        {"action":"updateAttrViewCells","avID":AV,"cellUpdates":[
+            {"rowID":row,"keyID":KEY,"data":{"type":"block","block":{"content":"计划"}}},
+            {"rowID":row,"keyID":col,"data":{"type":"number","number":{"content":123.5,"isNotEmpty":true}}}]},
+        {"action":"setAttrViewColsWidth","avID":AV,"data":{(col):"219px"}},
+        {"action":"setAttrViewColHidden","avID":AV,"id":TEXT,"data":false},
+        {"action":"sortAttrViewRow","avID":AV,"id":row,"viewID":VIEW,"previousID":SECOND},
+        {"action":"setAttrViewName","id":AV,"data":"记录册"}]);
+    let (receipt, next) = db
+        .renderer_av_transactions_for(AV, &batch(ops), rev)
+        .unwrap();
+    assert_eq!(
+        receipt["data"][0]["doOperations"][1]["retData"]["insertedItemIDs"],
+        json!([row])
+    );
+    let (rendered, version) = read_view();
+    assert_eq!(version, next);
+    let view = &rendered["data"]["view"];
+    assert_eq!(view["rows"][2]["id"], row);
+    assert_eq!(
+        view["rows"][2]["cells"][1]["value"]["number"]["content"],
+        123.5
+    );
+    assert_eq!(view["columns"][1]["width"], "219px");
+    assert_eq!(view["columns"][2]["hidden"], false);
+    let current = temp.path().join("current");
+    db.export_current(book, &current).unwrap();
+    let path = format!("storage/av/{AV}.json");
+    let read_json = |file| serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap();
+    let updated = read_json(current.join(&path));
+    assert_eq!(updated["name"], "记录册");
+    assert_eq!(updated["extension"], "private");
+    assert_eq!(updated["keyValues"][0]["key"]["extra"], "private");
+    assert_eq!(read_json(data.join(&path)), source);
+    let snapshot = temp.path().join("snapshot");
+    db.export_snapshot(book, &snapshot).unwrap();
+    assert_eq!(read_json(snapshot.join(&path)), source);
+    let remove = batch(
+        json!([{"action":"removeAttrViewBlock","avID":AV,"srcIDs":[row]},
+        {"action":"removeAttrViewCol","avID":AV,"id":col}]),
+    );
+    let (_, rev) = db.renderer_av_transactions_for(AV, &remove, next).unwrap();
+    let (after, version) = read_view();
+    assert_eq!(version, rev);
+    assert_eq!(after["data"]["view"]["rowCount"], 2);
+    assert_eq!(
+        after["data"]["view"]["columns"].as_array().unwrap().len(),
+        2
+    );
+}
+
+#[test]
+fn renderer_av_switch_is_per_carrier_and_batch_scope_binds_following_layout_edits() {
+    let mut doc = editable_av();
+    let other = "20261212123456-second1";
+    let mut second = doc["views"][0].clone();
+    second["id"] = other.into();
+    second["table"]["id"] = "20261212123456-second2".into();
+    doc["views"].as_array_mut().unwrap().push(second);
+    let db = fixture(&doc);
+    let (_, rev) = db.renderer_av_render(&json!({"id":AV})).unwrap();
+    let switch = json!({"action":"setAttrViewBlockView","avID":AV,"id":other,"blockID":CARRIER});
+    let change =
+        json!({"action":"setAttrViewColHidden","avID":AV,"blockID":CARRIER,"id":TEXT,"data":false});
+    let (_, next) = db
+        .renderer_av_transactions_for(AV, &batch(json!([switch])), rev)
+        .unwrap();
+    assert_eq!(next, rev);
+    let (_, next) = db
+        .renderer_av_transactions_for(AV, &batch(json!([switch, change])), next)
+        .unwrap();
+    let current = read(&db, "getAttributeView", json!({"id":AV}));
+    let views = &current["av"]["views"];
+    assert_eq!(views[0]["table"]["columns"][1]["hidden"], true);
+    assert_eq!(views[1]["table"]["columns"][1]["hidden"], false);
+    for (block, view) in [(BOUND, other), (CARRIER, DOC)] {
+        let op = json!({"action":"setAttrViewBlockView","avID":AV,"id":view,"blockID":block});
+        assert!(
+            db.renderer_av_transactions_for(AV, &batch(json!([op])), next)
+                .is_err()
+        );
+    }
+}

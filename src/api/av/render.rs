@@ -357,7 +357,7 @@ impl Render<'_> {
     }
 }
 
-pub(super) fn render(db: &Connection, v: &Value) -> Result<Value> {
+pub(super) fn render(db: &Connection, v: &Value) -> Result<(Value, i64)> {
     let key = required_string(v, "id")?;
     let block = field(v, "blockID")?;
     let view_id = field(v, "viewID")?;
@@ -546,5 +546,5 @@ pub(super) fn render(db: &Connection, v: &Value) -> Result<Value> {
     if !render.target.is_null() {
         data["target"] = render.target
     }
-    Ok(data)
+    Ok((data, av.revision))
 }

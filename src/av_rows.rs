@@ -33,7 +33,7 @@ fn primary(doc: &Value) -> Result<&Value> {
         .ok_or(LOCKED)
 }
 
-fn orders_ok(doc: &Value) -> Result<()> {
+pub(super) fn orders_ok(doc: &Value) -> Result<()> {
     let rows: HashSet<_> = array(&primary(doc)?["values"])
         .iter()
         .map(|v| text(&v["blockID"]))
@@ -341,7 +341,7 @@ fn plain(key: &Value, cell: &Value) -> Result<()> {
     if ok { Ok(()) } else { Err(UNSAFE) }
 }
 
-fn replace_order(v: &mut Value, order: Vec<Value>, spec: u64) -> Result<()> {
+pub(super) fn replace_order(v: &mut Value, order: Vec<Value>, spec: u64) -> Result<()> {
     let (kind, legacy) = layout(v);
     let layout_key = kind.to_owned();
     let legacy_key = legacy.to_owned();
@@ -424,7 +424,6 @@ impl Store {
         req: RowChange,
         token: Option<[u8; 32]>,
     ) -> Result<RowPlan> {
-        use sha2::{Digest, Sha256};
         let tx = Transaction::new_unchecked(
             &self.0,
             if token.is_some() {
@@ -433,6 +432,33 @@ impl Store {
                 TransactionBehavior::Deferred
             },
         )?;
+        let plan = self.change_row_in_batch(id, revision, req, token)?;
+        if token.is_some() {
+            tx.commit()?;
+        }
+        Ok(plan)
+    }
+    pub(super) fn renderer_change_row(
+        &self,
+        id: i64,
+        revision: i64,
+        request: RowChange,
+    ) -> Result<()> {
+        debug_assert!(!self.0.is_autocommit());
+        let plan = self.change_row_in_batch(id, revision, request.clone(), None)?;
+        let token = plan.token;
+        self.change_row_in_batch(id, revision, request, Some(token))?;
+        Ok(())
+    }
+
+    fn change_row_in_batch(
+        &self,
+        id: i64,
+        revision: i64,
+        req: RowChange,
+        token: Option<[u8; 32]>,
+    ) -> Result<RowPlan> {
+        use sha2::{Digest, Sha256};
         let (workspace, current, mut doc) = self.av(id)?;
         if revision != current {
             return Err(Error::Conflict);
@@ -574,7 +600,6 @@ impl Store {
         }
         if token.is_some() {
             self.write_table(id, revision, &doc)?;
-            tx.commit()?;
         }
         Ok(plan)
     }

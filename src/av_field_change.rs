@@ -562,6 +562,34 @@ impl Store {
                 TransactionBehavior::Deferred
             },
         )?;
+        let plan = self.change_field_in_batch(id, revision, request, token)?;
+        if token.is_some() {
+            transaction.commit()?;
+        }
+        Ok(plan)
+    }
+    pub(super) fn renderer_change_field(
+        &self,
+        id: i64,
+        revision: i64,
+        request: FieldChange,
+    ) -> Result<()> {
+        debug_assert!(!self.0.is_autocommit());
+        let plan = self.change_field_in_batch(id, revision, request.clone(), None)?;
+        let token = plan
+            .token
+            .ok_or(crate::Error::Invalid("字段可能仍被引用，无法删除"))?;
+        self.change_field_in_batch(id, revision, request, Some(token))?;
+        Ok(())
+    }
+
+    fn change_field_in_batch(
+        &self,
+        id: i64,
+        revision: i64,
+        request: FieldChange,
+        token: Option<[u8; 32]>,
+    ) -> Result<FieldPlan> {
         let (workspace, mut doc) = self.field_source(id, revision)?;
         check_schema(&doc)?;
         let target = text(&doc["id"]).to_owned();
@@ -629,7 +657,7 @@ impl Store {
             }
             if plan.cells > 0 || change.remove_old || !affected.is_empty() {
                 group_write::option_changed(
-                    &transaction,
+                    &self.0,
                     &mut doc,
                     field,
                     change.remove_old.then_some(change.old),
@@ -640,7 +668,7 @@ impl Store {
         } else if let FieldChange::Convert { into, .. } = &request {
             convert(&mut doc, index, field, into, &mut plan)?;
         } else {
-            drop_field(&transaction, &mut doc, index, field, &mut plan)?;
+            drop_field(&self.0, &mut doc, index, field, &mut plan)?;
         }
         for (peer, key) in self.option_sources(workspace, id, &target, true)? {
             let (_, version, mut related) = self.av(peer).map_err(|_| RELATED)?;
@@ -690,7 +718,6 @@ impl Store {
                 self.write_table(file, version, &peer)?;
             }
             self.write_table(id, revision, &doc)?;
-            transaction.commit()?;
         }
         Ok(plan)
     }

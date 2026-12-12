@@ -2,6 +2,7 @@
 //! not general HTML: no scripts, embedded queries, external loads or WebView.
 pub(crate) mod dates;
 mod protyle;
+pub(crate) use protyle::local_image;
 pub(crate) mod read;
 pub(crate) mod write;
 

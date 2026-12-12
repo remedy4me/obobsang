@@ -11,6 +11,7 @@ mod blocks;
 mod docs;
 pub(crate) mod markdown;
 mod renderer_books;
+pub(crate) mod renderer_nav;
 mod replace;
 mod tags;
 mod transactions;

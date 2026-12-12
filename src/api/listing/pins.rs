@@ -1,7 +1,7 @@
 //! Global pins belong to the imported workspace. Resolve a moved ID there
 //! first and consult its saved notebook only for unavailable placeholders.
 use super::{Book, Cache, Entry, MAX, TOO_LARGE, paths, stamp, valid};
-use crate::{Error, Result, workspace::PINS};
+use crate::{Error, Result};
 use chrono::Local;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Deserialize;
@@ -31,10 +31,8 @@ fn invalid(msg: String) -> Error {
 }
 
 pub(in crate::api) fn pinned(db: &Connection) -> Result<Value> {
-    let mut read = db.prepare_cached(
-        "SELECT workspace,coalesce(edited,data) FROM resources WHERE path=? ORDER BY workspace",
-    )?;
-    let mut rows = read.query([PINS])?;
+    let mut read = db.prepare_cached("SELECT scope,content FROM renderer_pins ORDER BY scope")?;
+    let mut rows = read.query([])?;
     let mut out = Vec::new();
     let mut cache = Cache::default();
     let mut bytes = 0;
@@ -88,7 +86,7 @@ impl Pin {
             json_extract(ltrim(n.structure,char(65279)),'$.Properties.updated'),
             json_extract(ltrim(n.structure,char(65279)),'$.Properties.custom-hidden') IS 'true'
             FROM source_blocks s JOIN main.notes n ON n.id=s.note JOIN available_books b ON b.id=n.book
-            WHERE s.block=? AND n.trash=0 AND b.workspace=? AND
+            WHERE s.block=? AND n.trash=0 AND coalesce(b.workspace,0)=? AND
             coalesce(n.source_id,json_extract(ltrim(n.structure,char(65279)),'$.ID'))=s.block LIMIT 2")?;
         let mut rows = select.query((&self.id, workspace))?;
         let row = rows.next()?;
@@ -99,10 +97,10 @@ impl Pin {
         let book: Option<(i64, String, bool, bool)> = db
             .prepare_cached(
                 "SELECT b.id,b.name,
-            coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.closed'),0),
+            coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.closed'),b.closed),
             coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.encrypted'),0)
             FROM available_books b LEFT JOIN resources r ON r.workspace=b.workspace
-            AND r.path=b.source_path||'/.siyuan/conf.json' WHERE b.workspace=? AND b.source_path=?",
+            AND r.path=b.source_path||'/.siyuan/conf.json' WHERE coalesce(b.workspace,0)=? AND b.source_path=?",
             )?
             .query_row((workspace, &owner), |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))

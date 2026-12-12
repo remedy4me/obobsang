@@ -450,3 +450,11 @@ pub(super) fn manual_siblings(
         .collect();
     Ok((dir.path, rows))
 }
+
+pub(super) fn child_mode(db: &Connection, book: &Book, row: i64) -> Result<i64> {
+    let mut dir = Directory::root(db, book)?;
+    for part in Cache::default().chain(db, book, row)? {
+        dir.descend(db, book, &part.id, false)?;
+    }
+    Ok(dir.sort)
+}

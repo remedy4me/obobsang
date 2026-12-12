@@ -210,7 +210,7 @@ fn verify(a: &Value, b: &Value) -> Result<()> {
     }
     if matches!(a["Type"].as_str(), Some("NodeParagraph" | "NodeHeading")) {
         let projection = |node: &Value| -> Result<Value> {
-            let mut p = block_dom::read::renderer_block(&block_dom::render(node)?)?;
+            let mut p = block_dom::read::renderer_block(&super::renderer_image::render(node)?)?;
             p["Properties"]
                 .as_object_mut()
                 .ok_or(BAD)?

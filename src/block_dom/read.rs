@@ -1,3 +1,4 @@
+pub(crate) mod renderer_image;
 use super::{INVALID, JOINER, LARGE, LIMIT, MAX_DEPTH, ZW, joined, property, render_many};
 use crate::{Result, siyuan};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -69,6 +70,7 @@ impl Tree {
                     self.stack.last_mut().ok_or(INVALID)?.push("\n");
                     return Ok(());
                 }
+                let image = self.renderer && name == "img";
                 let allowed = if self.html {
                     matches!(
                         name,
@@ -96,10 +98,10 @@ impl Tree {
                             | "a"
                     )
                 } else {
-                    matches!(name, "div" | "span" | "svg" | "use")
+                    image || matches!(name, "div" | "span" | "svg" | "use")
                 };
                 if !allowed
-                    || tag.self_closing
+                    || tag.self_closing && !image
                     || tag.attrs.len() > 80
                     || self.stack.len() > MAX_DEPTH + 12
                 {
@@ -115,7 +117,11 @@ impl Tree {
                         return Err(INVALID);
                     }
                 }
-                self.stack.push(e);
+                if image {
+                    self.stack.last_mut().ok_or(INVALID)?.children.push(e);
+                } else {
+                    self.stack.push(e);
+                }
             }
             Token::TagToken(tag) => {
                 let mut el = self.stack.pop().ok_or(INVALID)?;
@@ -248,6 +254,10 @@ fn inline(e: &Element) -> Result<Vec<Value>> {
             return Err(INVALID);
         }
         let t = child.get("data-type")?;
+        if t == "img" {
+            renderer_image::parse(child, &mut nodes)?;
+            continue;
+        }
         let mut part = json!({"Type":"NodeTextMark","TextMarkType":t});
         let has = |k: &str| t.split_whitespace().any(|s| s == k);
         if has("block-ref") {
@@ -443,6 +453,7 @@ pub(crate) fn renderer_block(dom: &str) -> Result<Value> {
         return Err(INVALID);
     }
     if let Some(editable) = e.children.first_mut() {
+        renderer_image::normalize(editable)?;
         if let Some(s) = editable.attrs.get_mut("spellcheck")
             && s == "true"
         {
@@ -481,7 +492,14 @@ pub(crate) fn renderer_block(dom: &str) -> Result<Value> {
         }
     }
     let node = block(e, 0)?;
-    if tokenize(&super::render(&node)?)? != roots {
+    let mut renderer = super::Renderer {
+        view: super::children(&node)?
+            .iter()
+            .any(|v| v["Type"] == "NodeImage"),
+        ..Default::default()
+    };
+    renderer.block(&node, Some(1), 0, None)?;
+    if tokens(&renderer.html, false, true)? != roots {
         return Err(INVALID);
     }
     Ok(node)

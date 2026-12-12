@@ -15,6 +15,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
+use block_dom::read::renderer_image;
 mod history;
 mod title;
 const UNSUPPORTED: Error = Error::Invalid("不支持此编辑操作，请保留块属性和文档结构");
@@ -132,9 +133,7 @@ fn update(old: &mut Value, mut incoming: Value, now: &str) -> Result<bool> {
     if protected(old) || old["Type"] != incoming["Type"] {
         return Err(UNSUPPORTED);
     }
-    let before = block_dom::parse(&block_dom::render(old)?)?
-        .pop()
-        .ok_or(BAD)?;
+    let before = block_dom::read::renderer_block(&renderer_image::render(old)?)?;
     // Compare the payload without a renderer timestamp. Only actual edits
     // update it. All other block properties must agree with the projection.
     let properties = incoming["Properties"].as_object_mut().ok_or(BAD)?;
@@ -168,7 +167,7 @@ fn deletable(node: &Value) -> Result<()> {
     {
         return Err(UNSUPPORTED);
     }
-    block_dom::render(node)?;
+    renderer_image::render(node)?;
     Ok(())
 }
 
@@ -222,6 +221,9 @@ fn apply(
     mut op: Operation<'_>,
     known: &mut HashSet<String>,
 ) -> Result<(Value, bool)> {
+    if let Some(node) = op.node.as_ref() {
+        crate::renderer_media::check_images(db, row, node)?;
+    }
     let indices = parent_path(db, root, row, &op)?;
     let mut parent = &mut *root;
     for &index in &indices {
@@ -230,7 +232,7 @@ fn apply(
     let doc = id(parent);
     if op.action == "insert" {
         op.response["parentID"] = json!(doc);
-        op.response["data"] = json!(block_dom::render(op.node.as_ref().ok_or(BAD)?)?);
+        op.response["data"] = json!(renderer_image::render(op.node.as_ref().ok_or(BAD)?)?);
     }
     if !op.parent.is_empty() && op.parent != doc {
         return Err(UNSUPPORTED);

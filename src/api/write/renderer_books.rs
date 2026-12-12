@@ -202,6 +202,7 @@ impl Store {
                 {
                     return Err(Error::Invalid("请保留至少一个打开的笔记本"));
                 }
+                super::renderer_nav::remove_book(tx, b.workspace.unwrap_or(0), id)?;
                 self.change_book_in(tx, b.id, &self.book_catalog()?.stamp, Change::Trash)?;
                 // A path is an opaque, version-bound token. It is never
                 // interpreted as an OS path, including during rollback.

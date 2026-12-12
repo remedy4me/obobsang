@@ -48,6 +48,7 @@ const FIELDS: &str = "(book INTEGER PRIMARY KEY,closed INTEGER NOT NULL CHECK(cl
 
 pub(crate) fn init(db: &Connection, reader: bool) -> Result<()> {
     crate::assets::init(db, reader)?;
+    crate::api::write::renderer_nav::init(db, reader)?;
     // A read-only connection to an older v6 database can still honour native
     // closed flags without migrating or touching any persistent files.
     if !db

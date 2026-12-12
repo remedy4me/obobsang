@@ -44,16 +44,33 @@ impl Store {
             [] => (),
             _ => return Err(Error::Invalid("当天存在多份日记，请从目录选择")),
         }
+        let clock: i64 = tx.query_row("SELECT unixepoch(?1,'utc')", [date], |r| r.get(0))?;
+        let id = self.daily_at(&tx, book, clock, &day, false)?;
+        tx.commit()?;
+        Ok(id)
+    }
+
+    pub(crate) fn daily_at(
+        &self,
+        tx: &rusqlite::Connection,
+        book: i64,
+        clock: i64,
+        day: &str,
+        renderer: bool,
+    ) -> Result<i64> {
+        let key = format!("custom-dailynote-{day}");
         let folder: String =
             tx.query_row("SELECT source_path FROM books WHERE id=?", [book], |r| {
                 r.get(0)
             })?;
-        let clock: i64 = tx.query_row("SELECT unixepoch(?1,'utc')", [date], |r| r.get(0))?;
-        let plan = crate::templates::daily::plan(&tx, book, &folder, clock)?;
+        let plan = crate::templates::daily::plan(tx, book, &folder, clock)?;
         let parts = plan.parts;
         let mut created = false;
         let mut parent = None;
         let depth = parts.len();
+        if renderer && depth > 7 {
+            return Err(Error::Invalid("日记路径层级过深"));
+        }
         for (level, title) in parts.into_iter().enumerate() {
             let mut stmt = tx.prepare(
                 "SELECT id FROM notes WHERE book=? AND parent IS ? AND title=? AND trash=0 LIMIT 2",
@@ -62,7 +79,15 @@ impl Store {
                 .query_map(params![book, parent, title], |r| r.get::<_, i64>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             parent = Some(match found.as_slice() {
-                [existing] => *existing,
+                [existing] => {
+                    if renderer {
+                        let root = crate::api::write::renderer_nav::ordinary(tx, *existing)?;
+                        if root["Properties"][&key] == day && level + 1 == depth {
+                            return Ok(*existing);
+                        }
+                    }
+                    *existing
+                }
                 [] => {
                     if level + 1 < depth && plan.require_parents {
                         return Err(Error::Invalid("日记目标的父文档不存在"));
@@ -91,7 +116,7 @@ impl Store {
         let mut root = self.document(id, note.revision)?;
         // Only a newly created leaf receives the template. When the path
         // already exists SiYuan stamps the day but leaves its body intact.
-        let stamp = blocks::stamp(&tx)?;
+        let stamp = blocks::stamp(tx)?;
         if created {
             let path = match &plan.template {
                 Value::Null => "",
@@ -99,8 +124,8 @@ impl Store {
                 _ => return Err(Error::Invalid("日记正文模板路径无效")),
             };
             if !path.is_empty() {
-                let md = crate::templates::daily_body(&tx, book, id, path, clock)?;
-                crate::md_import::set_markdown(&tx, &mut root, &stamp, &md)?;
+                let md = crate::templates::daily_body(tx, book, id, path, clock)?;
+                crate::md_import::set_markdown(tx, &mut root, &stamp, &md)?;
             }
         }
         root["Properties"][key] = json!(day);
@@ -112,7 +137,7 @@ impl Store {
         }
         draft.title = note.title;
         self.write_revision(id, note.revision, draft, Some(raw))?;
-        tx.commit()?;
+
         Ok(id)
     }
 

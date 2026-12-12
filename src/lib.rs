@@ -48,6 +48,7 @@ pub mod plugin_runtime;
 pub mod plugins;
 pub mod preview;
 pub mod renderer_config;
+mod renderer_media;
 pub mod renderer_recent;
 pub mod renderer_styles;
 pub mod repository;

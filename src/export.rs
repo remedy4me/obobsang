@@ -213,6 +213,7 @@ impl Store {
         let mut moved = HashMap::new();
         let mut sorts = HashSet::new();
         let order = crate::tags::order::overlay(tx, book)?;
+        let pins = crate::api::write::renderer_nav::overlay(tx, workspace, dir.as_deref())?;
         let ocr = crate::ocr::export(tx, workspace, book)?;
         if let Some(workspace) = workspace {
             let mut stmt =
@@ -243,6 +244,9 @@ impl Store {
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;
                 if sorts.contains(&path) || retained.contains(&r.get::<_, i64>(3)?) {
+                    continue;
+                }
+                if path == crate::workspace::PINS && pins.is_some() {
                     continue;
                 }
                 if path == crate::tags::order::PATH && order.is_some() {
@@ -324,6 +328,9 @@ impl Store {
             if let Some(meta) = crate::notebook_document::local_metadata(tx, book, &folder)? {
                 output.write(&format!("{folder}/.siyuan/boxDoc.json"), &meta)?;
             }
+        }
+        if let Some(bytes) = pins {
+            output.write(crate::workspace::PINS, &bytes)?;
         }
         if let Some(bytes) = order {
             output.write(crate::tags::order::PATH, &bytes)?;

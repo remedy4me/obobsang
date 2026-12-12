@@ -1,7 +1,7 @@
 //! Trusted desktop renderer only. Nothing here is registered on HTTP, CLI,
 //! MCP or the plugin dispatcher. Document plans are optimistic, not capabilities.
 use super::{
-    BAD, CONFLICT, SCOPE, active, api, blocks, by_path, check_links, doc, expect_revision,
+    BAD, CONFLICT, active, api, blocks, by_path, check_links, doc, expect_revision,
     insert_document, keys, md_import, native, raw_document, required_string, sibling, siyuan,
     title,
 };
@@ -37,6 +37,7 @@ impl Store {
             | "/api/filetree/locateDocTreeItem"
             | "/api/filetree/listDocTree"
             | "/api/filetree/getPinnedDocs"
+            | "/api/filetree/getDailyNoteInfo"
             | "/api/filetree/searchDocs"
             | "/api/filetree/getDocCreateTarget"
             | "/api/filetree/getDocCreateSavePath"
@@ -63,7 +64,11 @@ impl Store {
             | "/api/history/rollbackNotebookHistory" => true,
             "/api/filetree/moveDocs"
             | "/api/filetree/removeDoc"
-            | "/api/notebook/renameNotebook"
+            | "/api/filetree/createDailyNote"
+            | "/api/filetree/setDocSortMode"
+            | "/api/filetree/updatePinnedDocs"
+            | "/api/history/rollbackDocHistory" => true,
+            "/api/notebook/renameNotebook"
             | "/api/notebook/openNotebook"
             | "/api/notebook/reorder"
             | "/api/notebook/changeSortNotebook" => false,
@@ -89,10 +94,24 @@ impl Store {
                 CREATE => create(&tx, body)?,
                 REORDER => reorder(&tx, body)?,
                 "/api/filetree/renameDoc" => rename(self, &tx, body)?,
-                "/api/filetree/removeDocs" => remove_many(self, &tx, body)?,
+                "/api/filetree/removeDocs"
+                | "/api/filetree/removeDoc"
+                | "/api/filetree/createDailyNote"
+                | "/api/filetree/setDocSortMode"
+                | "/api/filetree/updatePinnedDocs"
+                | "/api/filetree/moveDocs"
+                | "/api/history/rollbackDocHistory" => {
+                    super::super::renderer_nav::write(self, &tx, path, body)?
+                }
                 _ => self.renderer_books_write(&tx, path, body)?,
             };
-            tx.commit()?;
+            if path == REORDER && body["preview"] == true {
+                // Run all hierarchy, attachment and order-file guards under the
+                // same transaction as the actual gesture, then discard it.
+                tx.rollback()?;
+            } else {
+                tx.commit()?;
+            }
             Ok(data)
         })();
         Some(match result {
@@ -175,31 +194,6 @@ fn rename(store: &Store, db: &Connection, body: &Value) -> Result<Value> {
         draft.title = "Untitled".into();
     }
     store.write_revision(found.row, found.revision, draft, Some(root.to_string()))?;
-    Ok(Value::Null)
-}
-
-fn remove_many(store: &Store, tx: &Transaction<'_>, body: &Value) -> Result<Value> {
-    keys(body, &["paths"])?;
-    let paths = api::string_array(body, "paths", true)?;
-    if paths.is_empty() || paths.len() > 64 {
-        return Err(BAD);
-    }
-    let mut scope = None;
-    for path in paths {
-        let found = by_path(tx, path, None)?;
-        if scope
-            .replace(found.book.workspace)
-            .is_some_and(|old| old != found.book.workspace)
-        {
-            return Err(SCOPE);
-        }
-        super::write(
-            store,
-            tx,
-            "/api/filetree/removeDocByID",
-            &json!({"id":found.root,"ifRevision":found.revision}),
-        )?;
-    }
     Ok(Value::Null)
 }
 
@@ -327,7 +321,7 @@ fn create(db: &Connection, body: &Value) -> Result<Value> {
     Ok(json!({"id":id,"document":document}))
 }
 
-fn reorder(db: &Connection, body: &Value) -> Result<Value> {
+fn reorder(db: &Transaction<'_>, body: &Value) -> Result<Value> {
     keys(
         body,
         &[
@@ -345,12 +339,39 @@ fn reorder(db: &Connection, body: &Value) -> Result<Value> {
     {
         return Err(BAD);
     }
+    let sources = api::string_array(body, "sourceIDs", true)?;
+    if sources.is_empty() || sources.len() > 64 {
+        return Err(BAD);
+    }
+    let anchor = required_string(body, "targetID")?;
+    let dest = doc(db, anchor)?;
+    let mut paths = Vec::new();
+    let mut moved = false;
+    for id in &sources {
+        let item = doc(db, id)?;
+        moved |= item.parent != dest.parent || item.book.id != dest.book.id;
+        paths.push(api::load(db, id)?.ok_or(BAD)?.path(db, false)?);
+    }
+    if moved {
+        let target = api::load(db, anchor)?.ok_or(BAD)?;
+        let path = target.path(db, false)?;
+        let dir = path.rsplit_once('/').ok_or(BAD)?.0;
+        let parent = if dir.is_empty() {
+            "/".to_owned()
+        } else {
+            format!("{dir}.sy")
+        };
+        super::super::renderer_nav::move_docs(
+            db,
+            &json!({"fromPaths":paths,"toNotebook":target.book,"toPath":parent}),
+        )?;
+    }
     place(
         db,
-        &api::string_array(body, "sourceIDs", true)?,
-        required_string(body, "targetID")?,
+        &sources,
+        anchor,
         required_string(body, "position")?,
-        body["preview"] == true,
+        moved,
     )
 }
 
@@ -359,7 +380,7 @@ fn place(
     sources: &[&str],
     anchor: &str,
     position: &str,
-    preview: bool,
+    force: bool,
 ) -> Result<Value> {
     if sources.is_empty() || sources.len() > 64 || !matches!(position, "before" | "after") {
         return Err(BAD);
@@ -395,8 +416,8 @@ fn place(
     let at =
         order.iter().position(|id| *id == dest.row).ok_or(BAD)? + usize::from(position == "after");
     order.splice(at..at, moving);
-    let changed = order != current;
-    if changed && !preview {
+    let changed = force || order != current;
+    if changed {
         // Same export overlay as document duplication, original sort.json
         // remains intact and no body revisions or history are manufactured.
         crate::duplicate::source_order(db, book.row, &format!("{folder}/.siyuan/sort.json"))?;

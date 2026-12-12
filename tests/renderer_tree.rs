@@ -135,7 +135,11 @@ fn unchanged_original_rollback_stale_paths_and_recoverable_removal() {
     ok(&db, CREATE, create(book, B, Some(A), "子项"));
     ok(&db, CREATE, create(book, C, None, "独立"));
     let batch = json!({"paths":[format!("/{C}.sy"),path]});
-    reject(&db, "filetree/removeDocs", batch.clone());
+    reject(
+        &db,
+        "filetree/removeDocs",
+        json!({"paths":[format!("/{C}.sy"),path,format!("/{A}/{B}.sy")]}),
+    );
     assert_eq!(db.tree(row).unwrap().len(), 3);
     let old = format!("/{A}/{B}.sy");
     ok(
@@ -231,7 +235,11 @@ fn relative_insertion_and_drag_preview_use_full_sibling_order() {
     ok(&db, CREATE, request);
     let query = |ids: Value, preview: bool| json!({"sourceIDs":ids,"position":"before","targetID":A,"respectSort":true,"preview":preview});
     let route = "filetree/reorderDocs";
-    reject(&db, route, query(json!([B]), false));
+    reject(
+        &db,
+        route,
+        json!({"sourceIDs":[A],"targetID":B,"position":"before","respectSort":true}),
+    );
     reject(&db, route, query(json!([C, C]), false));
     let first = || range(&db, &book, "")["files"][0]["id"].clone();
     assert_eq!(first(), A);

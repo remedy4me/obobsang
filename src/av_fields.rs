@@ -242,7 +242,7 @@ fn checked(name: &str) -> Result<&str> {
     Ok(name.trim())
 }
 
-fn apply_layout(
+pub(super) fn apply_layout(
     doc: &mut Value,
     view: usize,
     fields: Vec<Placement>,

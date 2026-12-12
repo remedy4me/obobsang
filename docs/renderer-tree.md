@@ -19,8 +19,8 @@
 - `createDocByParent` 接受原版 documentCreateRequest 或 planDocCreate 返回的普通标题步骤。支持 listDocTree 标志和相邻定位。单个请求最多 64 KiB，Markdown 走本地解析器及链接检查。空标题按原版英文内核写入 Untitled 和 custom-sy-title-empty 标记。保留请求 ID，在当前、已关闭、回收站文档与块和笔记本中查重。非空同名、无效父节点、超过七层、模板、富标题写入及其他未实现参数显式拒绝。
 - 每个创建步骤独立提交，写入前在同一事务复验 expectedParentRevision、expectedTarget 及祖先 nameConditions。后续步骤使用上个成功响应的 document.revision。单步失败全部回滚，返回 commitState=none，不删除此前成功创建的父文档。
 - `renameDoc` 支持空标题与字面斜线，保留正文、历史和原件，拒绝覆盖富标题。原版未传 ifRevision 时按当前精确路径定位，不推断窗口是否存在未提交标题。原版存在未保存更改时应先排空编辑队列。
-- `moveDocs` 使用既有安全写入校验。`removeDoc`、`removeDocs` 仅将无子文档的普通文档移入可恢复回收站。批量请求最多 64 项，失败整批回滚。原版删除前由前端调用 checkBlockRef 确认引用，后端不会改写反链。
-- `reorderDocs` 支持手动排序目录中的同级相对排序，要求 respectSort=true，支持 preview。新增文档可同时传 sortTargetID 和 sortPosition。排序覆盖层与复制文档共用，原始 sort.json 不变。拒绝自动取消已有排序规则、跨层拖放排序和切换排序模式。跨层移动使用 moveDocs。
+- `moveDocs` 使用既有安全写入校验。`removeDoc`、`removeDocs` 将选定普通文档及其可验证的子树移入可恢复回收站。批量请求最多 64 项，失败整批回滚。原版删除前由前端调用 checkBlockRef 确认引用，后端不会改写反链。
+- `reorderDocs` 支持向手动排序目录进行同级和跨目录相对排序，要求 respectSort=true，支持 preview。新增文档可同时传 sortTargetID 和 sortPosition。排序覆盖层与复制文档共用，原始 sort.json 不变。拒绝自动取消已有排序规则。setDocSortMode 可设置或清除某个文档的子级排序模式。详见[文档导航](renderer-nav.md)。
 - 笔记本支持 createNotebook、renameNotebook、openNotebook、closeNotebook、reorder、changeSortNotebook、setNotebookIcon 和 removeNotebook。回收与还原仅作用于本地副本。详见 [笔记本协议](renderer-books.md)。
 
 ## 自动核验
