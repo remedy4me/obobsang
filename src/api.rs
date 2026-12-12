@@ -11,6 +11,7 @@ mod labels;
 mod order;
 mod paths;
 pub mod refs;
+mod tags;
 
 const BOOKS: &str = "/api/notebook/lsNotebooks";
 const EXISTS: &str = "/api/block/checkBlockExist";
@@ -64,6 +65,7 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     }
     match path {
         BOOKS => return notebooks(db, body),
+        "/api/tag/getTag" => return tags::get(db, body),
         "/api/block/getRefIDs" => return refs::ids(db, body),
         "/api/block/getRefText" => return refs::text(db, body),
         "/api/block/getBlockDefIDsByRefText" => return labels::query(db, body),

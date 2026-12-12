@@ -118,6 +118,17 @@ python3 tests/av_choices_compat.py ../siyuanVIP/app /path/to/SiYuan-Kernel
 
 「块编辑」可填写或清空文档书签与顶层块书签，也可给段落或标题追加标签。在侧栏点「书签」或「标签」可按当前笔记本浏览并跳转。转成纯文本再修改正文会重建子块，保留文档 ID、日期和文档书签。块书签、标签和原有子块 ID 可通过历史版本恢复。
 
+### 批量管理标签
+
+在侧栏选择一个笔记本或「全部笔记」，点「标签管理」。列表显示文档属性和普通正文中的标签，同名标签在多个位置出现时可以逐个跳转。块搜索的标签条件也可匹配文档属性。回收站中的笔记不参与。
+
+- 选择一个标签并输入新的完整路径，点「预览重命名」。例如，把 `项目` 改为 `工作/项目` 会同时改名 `项目/进度`，保留 `项目组`。即使只有子标签被实际使用，也可以选择它们共同的父级。
+- 勾选一项或多项，预览移除。只会删除明确勾选的标签及标签文字，未选中的子标签仍保留。正文里手工输入的普通井号文本不参与。最多同时移除 500 个标签，每个标签最长 1024 字节，不能含空层级、逗号、井号或控制字符。
+- 预览显示范围、文档和出现次数。确认后所有修改作为一批提交。若预览后匹配文档或版本变化，请刷新后重新预览。关闭窗口或提交下一批之前，可用「撤销本批」一起恢复。若其中一篇发生新修改，整批撤销会取消，仍可查看每篇文档的历史版本。
+- 此操作只修改本地副本。富标题、富表格单元格、旧式 `NodeTag`、自动生成和自定义块中的标签尚不参与。遇到不能安全移除的扩展字段和关联内容时会拒绝写入。原版收藏集的关联移除、全局自定义排序和标签拖放仍待支持。
+
+可使用 `python3 tests/tag_compat.py` 在隔离目录对照原版思源的标签树、创建时间、重命名、移除和撤销结果。
+
 ### 备份与独立恢复
 
 点击「备份」在当前应用数据目录的 backups 下新建一个未加密的 SQLite 文件。它包含所有笔记本、已提交的历史、回收站、资源及附件。请先保存其他窗口的草稿并把备份另存到安全位置。同一磁盘上的副本无法防范磁盘损坏。
@@ -203,12 +214,13 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 32 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 33 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
 | `/api/notebook/` | `lsNotebooks` |
 | `/api/attr/` | `getBlockAttrs` |
+| `/api/tag/` | `getTag` |
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
 | `/api/block/` | `checkBlockExist`、`checkBlocksExist`、`getBlockInfo`、`getBlockKramdown`、`getBlockKramdowns` |
 | `/api/block/` | `getDocInfo`、`getDocsInfo`、`getDocTitle`、`getBlockIndex`、`getBlocksIndexes`、`getDocBlocksOrders`、`getBlockSiblingID` |
@@ -219,6 +231,7 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 
 - 单个块或文档通常传 `id`，批量传 `ids`。`getDocsInfo` 还需要布尔值 `refCount` 和 `av`。`getDocPaths` 需要 `notebook` 和 1 到 128 个文档 ID。常规批量查询最多 500 个 ID，Kramdown 批量最多 50 个，支持常见块的 md 模式。
 - `getBlockDefIDsByRefText` 传 `anchor`，按已保存的锚文本、名称、别名和文档标题精确匹配。默认忽略 ASCII 大小写，空值不返回匹配。名称和别名没有专用索引，大库查询可能耗时。多重归属、复杂容器和跨层标题的引用合并可能与原版有差异。
+- `getTag` 查询全部活动笔记的标签树。支持传入 `sort` 选择名称、自然顺序、出现次数或创建时间排序，`ignoreMaxListHint` 设为 true 可取消默认 512 项的提示限制。默认保留越界时的整个顶层分支。父级次数只计直接标记。自定义排序使用原版未配置时的自然顺序，不保存调用方的排序偏好。
 - `getContentWordCount` 传 `content`，接受文本或 BlockDOM。只读统计不执行嵌入查询。`getTreeStat` 只返回正文统计，即使传入 `includeEmbed: true`。复杂 HTML、图片文字识别内容和部分货币格式尚未完全对齐。
 
 有对应版本的思源内核与 app 资源时，可运行以下对照。测试创建临时工作空间及 SQLite 库，使用一次性令牌对照本机服务。笔记本列表只比较双方都导入的样本笔记本，批量路径按内容排序后比对，详情见 [迁移清单](MIGRATION.md)。

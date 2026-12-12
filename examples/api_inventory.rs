@@ -71,7 +71,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect::<Vec<_>>()
             .join(" / ");
         let body = match *path {
-            "/api/notebook/lsNotebooks" => json!({}),
+            "/api/notebook/lsNotebooks" | "/api/tag/getTag" => json!({}),
             "/api/filetree/getDocPaths" => json!({"notebook":book,"ids":[root]}),
             "/api/filetree/getHPathByPath" => json!({"notebook":book,"path":doc_path}),
             "/api/filetree/getHPathsByPaths" => json!({"paths":[doc_path]}),

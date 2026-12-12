@@ -205,6 +205,18 @@ enum Action {
         book: i64,
         date: String,
     },
+    PreviewTags {
+        book: Option<i64>,
+        change: obobsang::tags::TagChange,
+    },
+    ApplyTags {
+        book: Option<i64>,
+        change: obobsang::tags::TagChange,
+        token: String,
+    },
+    UndoTags {
+        token: String,
+    },
     Markers {
         book: Option<i64>,
         tags: bool,
@@ -608,6 +620,13 @@ fn run(
             json!(path)
         }
         Action::Daily { book, date } => json!(store.daily(book, &date)?),
+        Action::PreviewTags { book, change } => json!(store.preview_tags(book, &change)?),
+        Action::ApplyTags {
+            book,
+            change,
+            token,
+        } => json!(store.apply_tags(book, &change, &token)?),
+        Action::UndoTags { token } => json!(store.undo_tags(&token)?),
         Action::Markers { book, tags } => json!(store.markers(book, tags)?),
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),
@@ -847,6 +866,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/paragraph_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/tag_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

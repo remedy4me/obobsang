@@ -36,6 +36,7 @@ serde = {version = "1", features = ["derive"]}
 serde_json = {version="1", features=["raw_value"]}
 thiserror = "2"
 math-core = "0.9.1"
+encoding_rs = "0.8"
 
 [build-dependencies]
 tauri-build = {version = "2", optional = true}

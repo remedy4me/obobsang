@@ -64,6 +64,7 @@ def by_id(endpoint, *ids):
 
 CASES = [
     ("notebook/lsNotebooks", {}),
+    ("tag/getTag", {"sort": 4, "ignoreMaxListHint": True}),
     ("filetree/getHPathByPath", {"notebook": BOX, "path": PATH}),
     ("filetree/getHPathByPath", {"notebook": BOX, "path": CHILD_PATH}),
     ("filetree/getHPathsByPaths", {"paths": [PATH, CHILD_PATH, PATH]}),

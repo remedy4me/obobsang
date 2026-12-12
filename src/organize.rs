@@ -159,14 +159,14 @@ impl Store {
     }
 
     pub fn markers(&self, book: Option<i64>, tags: bool) -> Result<Vec<Marker>> {
+        if tags {
+            return crate::tags::markers(&self.0, book);
+        }
         let mut stmt = self.0.prepare(
             "SELECT id,title,structure FROM notes WHERE (?1 IS NULL OR book=?1) AND trash=0
-       AND instr(structure,?2)>0 ORDER BY updated DESC,id DESC",
+             AND instr(structure,'bookmark')>0 ORDER BY updated DESC,id DESC",
         )?;
-        let mut rows = stmt.query(params![
-            book,
-            if tags { "TextMarkType" } else { "bookmark" }
-        ])?;
+        let mut rows = stmt.query([book])?;
         let mut markers = Vec::new();
         while let Some(row) = rows.next()? {
             let raw: String = row.get(2)?;
@@ -175,24 +175,13 @@ impl Store {
             let mut stack = vec![(&root, "")];
             while let Some((node, ancestor)) = stack.pop() {
                 let block = node["ID"].as_str().unwrap_or(ancestor);
-                let label = if tags {
-                    node["TextMarkType"]
-                        .as_str()
-                        .filter(|s| s.split_whitespace().any(|t| t == "tag"))
-                        .and_then(|_| node["TextMarkTextContent"].as_str())
-                } else {
-                    node["Properties"]["bookmark"].as_str()
-                };
+                let label = node["Properties"]["bookmark"].as_str();
                 if let Some(label) = label.filter(|v| !v.is_empty()) {
                     markers.push(Marker {
                         note: row.get(0)?,
                         title: row.get(1)?,
                         block: block.into(),
-                        label: if tags {
-                            crate::siyuan::decode_entities(label)
-                        } else {
-                            crate::attributes::decode(label)
-                        },
+                        label: crate::attributes::decode(label),
                     });
                 }
                 if let Some(children) = node["Children"].as_array() {

@@ -1,3 +1,4 @@
+import {openTagManager} from "./tag-manager.js";
 import {documentFind} from "./find.js";
 import {installPreview} from "./preview.js";
 import {assetReport} from "./asset-report.js";
@@ -19,10 +20,10 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
-    if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
+    if (mutations.has(op)) changes.postMessage({id:args.id, subtree:["move","apply_tags","undo_tags"].includes(op), books:op === "workspace" || op === "add_book"});
     return result;
 }
 function updateWindowTitle() {
@@ -478,6 +479,10 @@ queue(async () => {
     await win.onCloseRequested(event => {
         event.preventDefault();
         if (document.querySelector('dialog[aria-busy="true"]')) return;
+        if ($("tagManager")?.open) {
+            $("tagError").textContent = "请先关闭标签管理。";
+            return;
+        }
         if ($("mathDialog")?.open) {
             $("mathError").textContent = "请先插入并保存公式，或取消编辑";
             return;
@@ -803,6 +808,21 @@ $("daily").onclick = () => transition(async () => {
     resetView();
     await show(id);
     await refresh();
+});
+$("manageTags").onclick = () => transition(async () => {
+    const book = selectedBook();
+    const scope = books.find(b => b.id === book)?.name ?? "全部笔记本";
+    const rows = await api("markers", {book, tags:true});
+    await openTagManager({
+        api, book, scope, rows, jump:jumpToBlock,
+        refresh:async () => {
+            if (note && !dirty) {
+                const current = await api("get", {id:note.id});
+                if (current.revision !== note.revision) await show(note.id);
+            }
+            await refresh();
+        }
+    });
 });
 for (const key of ["bookmarks", "tags"]) {
     $(key).onclick = () => transition(async () => {

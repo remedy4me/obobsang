@@ -176,11 +176,8 @@ impl Store {
         {
             return Err(Error::Invalid("请输入搜索词、标签或选择块类型"));
         }
-        let needle = if term.chars().count() >= 3 || tag.chars().count() < 3 && !term.is_empty() {
-            &term
-        } else {
-            &tag
-        };
+        let use_term = term.chars().count() >= 3 || tag.chars().count() < 3 && !term.is_empty();
+        let needle = if use_term { &term } else { &tag };
         // FTS5 trigram cannot match shorter literals. Use the same fallback
         // as the document list for one- and two-character searches.
         let (condition, needle) = if needle.chars().count() >= 3 {
@@ -210,6 +207,13 @@ impl Store {
             None
         };
         let mut condition = condition.to_owned();
+        // Document tags live in Properties, outside the FTS title and body.
+        // Keep them as candidates when a tag was the only index predicate.
+        if !use_term && !tag.is_empty() && (kind.is_empty() || kind == "NodeDocument") {
+            condition = format!(
+                r#"({condition} OR instr(n.structure,'"tags"') OR instr(n.structure,'\u'))"#
+            );
+        }
         // A tag alone must already match the owner's ordinary block, so
         // there is no need to add every note with OCR to that candidate set.
         let mut image_needle = None;
@@ -284,7 +288,8 @@ impl Store {
             }];
             if let Some(root) = &root {
                 collect(root, blocks[0].id, &tag, &mut blocks);
-                blocks[0].tagged = blocks.iter().any(|b| b.tagged);
+                blocks[0].tagged =
+                    blocks.iter().any(|b| b.tagged) || crate::tags::document_matches(root, &tag);
             } else {
                 blocks.push(Block {
                     id: "",

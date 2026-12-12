@@ -33,6 +33,7 @@ pub mod rich_title;
 pub mod search;
 mod siyuan;
 pub mod table_edit;
+pub mod tags;
 pub mod templates;
 pub mod title_edit;
 mod unique_json;
@@ -189,6 +190,7 @@ impl Store {
         }
         ocr::init(&tx)?;
         local_sync::init(&tx)?;
+        tags::init(&tx)?;
         plugins::init(&tx)?;
         tx.commit()?;
         Ok(Self(db, Default::default()))
@@ -405,7 +407,13 @@ impl Store {
     }
     pub fn restore(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
         let tx = self.0.unchecked_transaction()?;
-        let (mut d, structure): (Draft, Option<String>) = tx.query_row(
+        let next = self.restore_revision(id, revision, version)?;
+        tx.commit()?;
+        Ok(next)
+    }
+    // A tag batch may restore several notes in the same outer transaction.
+    fn restore_revision(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
+        let (mut d, structure): (Draft, Option<String>) = self.0.query_row(
             "SELECT title,body,structure FROM history WHERE note=? AND revision=?",
             params![id, version],
             |r| {
@@ -423,10 +431,9 @@ impl Store {
         {
             d.body = body;
         }
-        let removed = blocks::removed_ids(&tx, id, structure.as_deref().unwrap_or("{}"))?;
+        let removed = blocks::removed_ids(&self.0, id, structure.as_deref().unwrap_or("{}"))?;
         let next = self.write_revision(id, revision, d, structure)?;
-        blocks::check_unlinked(&tx, id, &removed)?;
-        tx.commit()?;
+        blocks::check_unlinked(&self.0, id, &removed)?;
         Ok(next)
     }
 }
