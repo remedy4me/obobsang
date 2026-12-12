@@ -515,7 +515,7 @@ fn can_insert(doc: &Value, visual: Option<&str>) -> bool {
 
 // Rendering indexes cells by (key ID, row ID) while edits locate them in
 // the original arrays. Reject ambiguous addresses before either path runs.
-fn validate_addresses(doc: &Value) -> Result<()> {
+pub(crate) fn validate_addresses(doc: &Value) -> Result<()> {
     let mut columns = HashSet::new();
     for field in doc["keyValues"].as_array().ok_or_else(invalid)? {
         let column = text(&field["key"]["id"]);
@@ -1159,4 +1159,20 @@ impl Store {
         }
         Ok(())
     }
+}
+
+// The read-only API already holds a snapshot. Reuse the stored-value
+// readers without starting a nested transaction or materializing a UI table.
+pub(crate) fn api_members(
+    doc: &Value,
+    view: &Value,
+    order: &[&str],
+) -> Result<(std::collections::HashSet<String>, Option<Grouping>)> {
+    let mask = filter::evaluate(doc, view)?;
+    let ordered = order
+        .iter()
+        .copied()
+        .filter(|id| mask.contains(*id))
+        .collect::<Vec<_>>();
+    Ok((mask, groups::build(doc, view, &ordered)?))
 }

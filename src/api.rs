@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 
 mod address;
 mod attr;
+mod av;
 mod bookmarks;
 mod children;
 mod counts;
@@ -235,6 +236,7 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     }
     match path {
         BOOKS => return notebooks(db, body),
+        route if route.starts_with("/api/av/") => return av::query(db, &route[8..], body),
         "/api/filetree/getDoc" => return page::query(db, body),
         "/api/block/getBlockDOM"
         | "/api/block/getBlockDOMs"

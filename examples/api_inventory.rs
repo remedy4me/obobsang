@@ -40,6 +40,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = "20261212000000-test001";
     let block = "20261212000000-test002";
     let heading = "20261212000000-test003";
+    let av = "20261212000000-test005";
+    let carrier = "20261212000000-test006";
+    let key = "20261212000000-test007";
+    let view = "20261212000000-test008";
+    let item = "20261212000000-test009";
+    let bound = "20261212000000-test012";
     let doc = json!({
         "ID":root,"Type":"NodeDocument","Spec":"2",
         "Properties":{"title":"样本"},
@@ -50,7 +56,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let child = json!({
         "ID":"20261212000000-test004","Type":"NodeDocument","Spec":"2",
-        "Properties":{"title":"子项","bookmark":"书签"},"Children":[]
+        "Properties":{"title":"子项","bookmark":"书签"},"Children":[
+            {"ID":bound,"Type":"NodeParagraph","Properties":{"custom-avs":av},
+             "Children":[{"Type":"NodeText","Data":"测试段落"}]},
+            {"ID":carrier,"Type":"NodeAttributeView","AttributeViewID":av,
+             "AttributeViewType":"table","Properties":{"custom-sy-av-view":view}}
+        ]
     });
     // Use real native notebook and document IDs even for the directory
     // endpoints. The built-in "local-1" is not a SiYuan notebook ID.
@@ -64,6 +75,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(
         dir.join(root).join("20261212000000-test004.sy"),
         child.to_string(),
+    )?;
+    let storage = data.path().join("storage/av");
+    fs::create_dir_all(&storage)?;
+    fs::write(
+        storage.join(format!("{av}.json")),
+        json!({
+            "spec":17,"id":av,"name":"样本库","keyIDs":[key],
+            "keyValues":[{"key":{"id":key,"type":"block","name":"名称"},"values":[{
+             "id":"20261212000000-test010","keyID":key,"blockID":item,"type":"block",
+             "block":{"id":bound,"content":"测试段落","refSubtype":"d"}}]}],
+            "viewID":view,"views":[{"id":view,"type":"table","name":"表格","itemIds":[item],
+             "table":{"id":"20261212000000-test011","columns":[{"id":key}]}}]
+        })
+        .to_string(),
     )?;
     store.import_workspace(data.path())?;
     let doc_path = format!("/{root}.sy");
@@ -108,6 +133,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let body = match *path {
+            "/api/av/getAttributeView" | "/api/av/getAttributeViewPrimaryKeyValues" => {
+                json!({"id":av})
+            }
+            "/api/av/getAttributeViewKeysByAvID" | "/api/av/getMirrorDatabaseBlocks" => {
+                json!({"avID":av})
+            }
+            "/api/av/getAttributeViewKeysByID" => json!({"avID":av,"keyIDs":[key]}),
+            "/api/av/getAttributeViewFieldViews" => json!({"avID":av,"keyID":key}),
+            "/api/av/getAttributeViewItemIDsByBoundIDs" => json!({"avID":av,"blockIDs":[bound]}),
+            "/api/av/getAttributeViewBoundBlockIDsByItemIDs" => json!({"avID":av,"itemIDs":[item]}),
+            "/api/av/getAttributeViewKeys" | "/api/av/getAttributeViewBacklinks" => {
+                json!({"id":bound})
+            }
+            "/api/av/getAttributeViewItemStatuses" => json!({"id":av,"itemIDs":[item]}),
+            "/api/av/getAttributeViewFilterSort" => json!({"id":av,"blockID":carrier}),
+            "/api/av/searchAttributeView" => json!({"keyword":"样本库"}),
+            "/api/av/searchAttributeViewRelationKey"
+            | "/api/av/searchAttributeViewRollupDestKeys" => json!({"avID":av,"keyword":""}),
+            "/api/av/getAttributeViewSearchTarget" => json!({"id":carrier,"keywords":["测试"]}),
             "/api/notebook/lsNotebooks"
             | "/api/search/listInvalidBlockRefs"
             | "/api/block/getRecentUpdatedBlocks"

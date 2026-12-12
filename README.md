@@ -434,10 +434,13 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 70 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 86 条只读路径。接口名共用第一列中的前缀。数据库接口限于已授权的本地普通库，详见[读取思源数据库](docs/api-av.md)。
 
 | 前缀 | 接口名 |
 |---|---|
+| `/api/av/` | `getAttributeView`、`getAttributeViewKeysByAvID`、`getAttributeViewKeysByID`、`getAttributeViewFieldViews`、`getAttributeViewFilterSort`、`getMirrorDatabaseBlocks` |
+| `/api/av/` | `getAttributeViewItemIDsByBoundIDs`、`getAttributeViewBoundBlockIDsByItemIDs`、`getAttributeViewPrimaryKeyValues`、`getAttributeViewItemStatuses`、`getAttributeViewKeys` |
+| `/api/av/` | `getAttributeViewBacklinks`、`getAttributeViewSearchTarget`、`searchAttributeView`、`searchAttributeViewRelationKey`、`searchAttributeViewRollupDestKeys` |
 | `/api/notebook/` | `lsNotebooks`、`getNotebookInfo`、`getNotebookConf` |
 | `/api/attr/` | `getBlockAttrs`、`batchGetBlockAttrs`、`getBookmarkLabels` |
 | `/api/bookmark/` | `getBookmark` |
