@@ -1,5 +1,9 @@
 //! Explicit transfer of a single verified DejaVu snapshot. Never silently
 //! overwrite a local repository, merge a workspace or publish a stale fork.
+#[cfg(target_os = "linux")]
+mod first;
+#[cfg(target_os = "linux")]
+pub use first::FirstUpload;
 pub(super) mod graph;
 mod http;
 mod lease;
@@ -21,6 +25,7 @@ const INVALID: Error = Error::Invalid("远端仓库响应不完整、无效或�
 const CONFLICT_TEXT: &str = "远端仓库已变化或被其他设备占用，请重新核对版本";
 const CONFLICT: Error = Error::Invalid(CONFLICT_TEXT);
 const UNCERTAIN: Error = Error::Invalid("未能确认远端主引用是否已发布，请先重新查询远端版本");
+pub const FIRST_OCCUPIED: &str = "远端已有主引用、索引目录或同步锁，不支持首次发布。";
 const LATEST: &str = "refs/latest";
 const CATALOG: &str = "indexes-v2.json";
 
@@ -102,13 +107,28 @@ fn condition(value: Option<&Resource>) -> Result<Guard<'_>> {
 
 impl Session<'_> {
     fn state(&self) -> Result<State> {
+        self.read_state(false)
+    }
+
+    fn read_state(&self, first_only: bool) -> Result<State> {
+        if first_only && self.remote.signer().is_some() {
+            return Err(INVALID);
+        }
         let reference = self.get(LATEST, 40)?;
+        if first_only && reference.is_some() {
+            return Err(Error::Invalid(FIRST_OCCUPIED));
+        }
         let mut latest = reference
             .as_ref()
             .map(|r| graph::reference(&r.data).map(str::to_string))
             .transpose()?;
         let sequence = self.sequence(reference.as_ref(), &mut latest)?;
         let catalog = self.get(CATALOG, INDEX_MAX)?;
+        // A present but empty catalog has the same historical "empty"
+        // token as two 404s. It must never be overwritten by a first upload.
+        if first_only && catalog.is_some() {
+            return Err(Error::Invalid(FIRST_OCCUPIED));
+        }
         let entries: Catalog = if let Some(raw) = &catalog {
             parse(&decompress(&raw.data, INDEX_MAX)?)?
         } else {
@@ -158,7 +178,11 @@ impl Session<'_> {
     }
 
     fn expected(&self, token: &str) -> Result<State> {
-        let state = self.state()?;
+        self.upload_expected(token, false)
+    }
+
+    fn upload_expected(&self, token: &str, first_only: bool) -> Result<State> {
+        let state = self.read_state(first_only)?;
         if state.head.token != token {
             return Err(CONFLICT);
         }
@@ -394,10 +418,14 @@ impl Remote {
     /// Publish the local tip. For a new remote, pass "empty"; otherwise use
     /// the token from the pull of the base snapshot. No automatic rebase.
     pub fn push(&self, repo: &Path, secret: &str, expected: &str) -> Result<Published> {
-        self.push_inner(repo, secret, expected, None, &|| Ok(()))
+        self.push_inner(Origin::Path(repo), secret, expected, None, &|| Ok(()))
     }
 
     pub fn review_upload(&self, repo: &Path, secret: &str, expected: &str) -> Result<UploadReview> {
+        self.review_inner(Origin::Path(repo), secret, expected)
+    }
+
+    fn review_inner(&self, repo: Origin<'_>, secret: &str, expected: &str) -> Result<UploadReview> {
         let cipher = key(secret)?;
         let local = Source::read(repo, &cipher, self)?;
         let remote = self.review_base(&self.session(), expected, &local, &cipher)?;
@@ -417,7 +445,13 @@ impl Remote {
         expected: &str,
         confirmation: &str,
     ) -> Result<Published> {
-        self.push_inner(repo, secret, expected, Some(confirmation), &|| Ok(()))
+        self.push_inner(
+            Origin::Path(repo),
+            secret,
+            expected,
+            Some(confirmation),
+            &|| Ok(()),
+        )
     }
 
     #[cfg(target_os = "linux")]
@@ -429,7 +463,13 @@ impl Remote {
         confirmation: &str,
         guard: &dyn Fn() -> Result<()>,
     ) -> Result<Published> {
-        self.push_inner(repo, secret, expected, Some(confirmation), guard)
+        self.push_inner(
+            Origin::Path(repo),
+            secret,
+            expected,
+            Some(confirmation),
+            guard,
+        )
     }
 
     fn confirmation(&self, local: &Source<'_>, expected: &str) -> String {
@@ -450,7 +490,7 @@ impl Remote {
         local: &Source<'_>,
         cipher: &Aes256Gcm,
     ) -> Result<Head> {
-        let state = dav.expected(expected)?;
+        let state = dav.upload_expected(expected, local.root.first_only())?;
         condition(state.reference.as_ref())?;
         condition(state.catalog.as_ref())?;
         if let Some(seq) = &state.sequence {
@@ -464,13 +504,13 @@ impl Remote {
             }
             local.verify_base(dav, base, cipher)?;
         }
-        dav.available()?;
+        dav.available_for_upload(local.root.first_only())?;
         Ok(state.head)
     }
 
     fn push_inner(
         &self,
-        repo: &Path,
+        repo: Origin<'_>,
         secret: &str,
         expected: &str,
         confirmation: Option<&str>,
@@ -490,7 +530,7 @@ impl Remote {
         self.checkpoint()?;
         dav.probe()?;
         self.checkpoint()?;
-        let mut lease = dav.acquire()?;
+        let mut lease = dav.acquire(local.root.first_only())?;
         let published = local.publish(&dav, &mut lease, &cipher, expected, guard);
         let released = lease.release(&dav).is_ok();
         published.map(|mut report| {
@@ -528,21 +568,63 @@ pub(super) fn publish_directory(_stage: tempfile::TempDir, _target: &Path) -> Re
     Err(Error::Invalid("此平台暂不支持无覆盖原子发布仓库目录"))
 }
 
+// The native first-upload path owns an open folder, not a path that a
+// WebView or a later dialog could replace. Legacy CLI/sync keep their API.
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    Path(&'a Path),
+    #[cfg(target_os = "linux")]
+    First(&'a super::offline::Folder),
+}
+
+impl Origin<'_> {
+    fn first_only(self) -> bool {
+        !matches!(self, Self::Path(_))
+    }
+
+    fn head(self) -> Result<String> {
+        match self {
+            Self::Path(path) => graph::local_head(path),
+            #[cfg(target_os = "linux")]
+            Self::First(folder) => {
+                folder.validate()?;
+                folder.head()
+            }
+        }
+    }
+
+    fn index(self, id: &str) -> Result<Vec<u8>> {
+        match self {
+            Self::Path(path) => graph::local_index(path, id),
+            #[cfg(target_os = "linux")]
+            Self::First(folder) => folder.index(id),
+        }
+    }
+
+    fn object(self, id: &str) -> Result<Vec<u8>> {
+        match self {
+            Self::Path(path) => graph::local_object(path, id),
+            #[cfg(target_os = "linux")]
+            Self::First(folder) => folder.object(id),
+        }
+    }
+}
+
 struct Source<'a> {
-    root: &'a Path,
+    root: Origin<'a>,
     index: Index,
     packed: Vec<u8>,
     objects: Vec<graph::Object>,
 }
 
 impl<'a> Source<'a> {
-    fn read(root: &'a Path, cipher: &Aes256Gcm, remote: &Remote) -> Result<Self> {
-        let id = graph::local_head(root)?;
-        let packed = graph::local_index(root, &id)?;
+    fn read(root: Origin<'a>, cipher: &Aes256Gcm, remote: &Remote) -> Result<Self> {
+        let id = root.head()?;
+        let packed = root.index(&id)?;
         let index = graph::index(cipher, &id, &packed)?;
         let objects = graph::verify(&index, cipher, |id| {
             remote.checkpoint()?;
-            graph::local_object(root, id)
+            root.object(id)
         })?;
         Ok(Self {
             root,
@@ -553,7 +635,7 @@ impl<'a> Source<'a> {
     }
 
     fn verify_base(&self, dav: &Session<'_>, base: &str, cipher: &Aes256Gcm) -> Result<()> {
-        let previous = graph::local_index(self.root, base).map_err(|_| CONFLICT)?;
+        let previous = self.root.index(base).map_err(|_| CONFLICT)?;
         let remote = dav.required(&format!("indexes/{base}"), INDEX_MAX)?;
         let old = graph::index(cipher, base, &remote.data)?;
         if json(&old)? != json(&graph::index(cipher, base, &previous)?)? {
@@ -570,7 +652,7 @@ impl<'a> Source<'a> {
         expected: &str,
         guard: &dyn Fn() -> Result<()>,
     ) -> Result<Published> {
-        dav.expected(expected)?;
+        dav.upload_expected(expected, self.root.first_only())?;
         let id = &self.index.id;
         let mut uploaded = 0usize;
         let mut folders = HashSet::new();
@@ -592,7 +674,7 @@ impl<'a> Source<'a> {
                 lease.tick(dav, false)?;
                 dav.mkdir(parent)?;
             }
-            let data = graph::local_object(self.root, &obj.id)?;
+            let data = self.root.object(&obj.id)?;
             if digest(&data) != obj.encoded {
                 return Err(CONFLICT);
             }
@@ -609,7 +691,9 @@ impl<'a> Source<'a> {
         let name = format!("indexes/{id}");
         match dav.get(&name, INDEX_MAX)? {
             Some(existing) => {
-                if json(&graph::index(cipher, id, &existing.data)?)? != json(&self.index)? {
+                if (self.root.first_only() && existing.data != self.packed)
+                    || json(&graph::index(cipher, id, &existing.data)?)? != json(&self.index)?
+                {
                     return Err(CONFLICT);
                 }
             }
@@ -620,12 +704,21 @@ impl<'a> Source<'a> {
                 }
             }
         }
-        if graph::local_head(self.root)? != *id || graph::local_index(self.root, id)? != self.packed
-        {
+        // A local change during a large transfer (including a reused
+        // object) must not commit the tip from an obsolete review.
+        if self.root.first_only() {
+            for object in &self.objects {
+                lease.tick(dav, false)?;
+                if digest(&self.root.object(&object.id)?) != object.encoded {
+                    return Err(CONFLICT);
+                }
+            }
+        }
+        if self.root.head()? != *id || self.root.index(id)? != self.packed {
             return Err(CONFLICT);
         }
         lease.tick(dav, true)?;
-        let mut state = dav.expected(expected)?;
+        let mut state = dav.upload_expected(expected, self.root.first_only())?;
         if let Some(seq) = &state.sequence {
             seq.allow(id, state.head.latest.as_deref())?;
         }

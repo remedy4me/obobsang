@@ -18,14 +18,15 @@ const ui = {
     openInputDialog(){ edits++; },
     confirmDialog(){ edits++; }
 };
-const menu = (webdav, webdavPull, webdavRestore)=>workspaceItems({
-    entries:[], backup:true, export:true, webdav, webdavPull, webdavRestore
+const menu = (webdav, webdavPull, webdavRestore, webdavPublish)=>workspaceItems({
+    entries:[], backup:true, export:true, webdav, webdavPull, webdavRestore, webdavPublish
 }, ui);
 const head = {id:"webdavLocal", command:"renderer_webdav_head"};
 const pull = {id:"webdavPullLocal", command:"renderer_webdav_pull"};
 const restore = {id:"webdavRestoreLocal", command:"renderer_webdav_restore"};
-const operations = [head, pull, restore];
-const action = op=>menu(true, true, true).find(item=>item.id===op.id);
+const publish = {id:"webdavPublishLocal", command:"renderer_webdav_publish"};
+const operations = [head, pull, restore, publish];
+const action = op=>menu(true, true, true, true).find(item=>item.id===op.id);
 
 async function run(op, reply) {
     const before = calls.length;
@@ -37,8 +38,13 @@ async function run(op, reply) {
     assert.equal(messages[start].timeout, -1);
     assert.equal(hidden.length, before + 1);
     assert.equal(hidden.at(-1), start + 1);
-    assert.match(messages.at(-1).text, /未执行同步/);
-    if (op!==head) assert.match(messages.at(-1).text, /未导入笔记/);
+    if (op===publish) {
+        assert.match(messages[start].text, /只读预览.*再次确认/);
+        assert.match(messages.at(-1).text, /未启用自动同步/);
+    } else {
+        assert.match(messages.at(-1).text, /未执行同步/);
+        if (op!==head) assert.match(messages.at(-1).text, /未导入笔记/);
+    }
     return messages.at(-1);
 }
 
@@ -47,6 +53,7 @@ async function run(op, reply) {
         assert(!menu(flag, true).some(item=>item.id===head.id || item.id===pull.id));
         assert(!menu(true, flag).some(item=>item.id===pull.id));
         assert(!menu(true, true, flag).some(item=>item.id===restore.id));
+        assert(!menu(true, true, true, flag).some(item=>item.id===publish.id));
     }
     assert.deepEqual(menu(true).map(item=>item.id).slice(-4),
         ["backupLocal", "exportLocal", head.id, "separator_1"]);
@@ -54,6 +61,9 @@ async function run(op, reply) {
         ["backupLocal", "exportLocal", head.id, pull.id, "separator_1"]);
     assert.deepEqual(menu(true, true, true).map(item=>item.id).slice(-6),
         ["backupLocal", "exportLocal", head.id, pull.id, restore.id, "separator_1"]);
+    assert.deepEqual(menu(true, true, true, true).map(item=>item.id).slice(-7),
+        ["backupLocal", "exportLocal", head.id, pull.id, restore.id, publish.id, "separator_1"]);
+    assert.equal(action(publish).label, "首次发布 WebDAV 加密快照…");
     assert(menu(false, false, true).some(item=>item.id===restore.id));
     assert.equal(action(restore).label, "离线恢复加密快照…");
     assert.equal(action(head).label, "自托管 WebDAV…");
@@ -74,7 +84,7 @@ async function run(op, reply) {
         finish(null);
         await Promise.all([first, ...repeated]);
         assert.equal(messages.length, start + 2);
-        assert.match(messages.at(-1).text, /取消.*未执行同步/);
+        assert.match(messages.at(-1).text, op===publish ? /取消.*未写入远端.*未启用自动同步/ : /取消.*未执行同步/);
         assert.equal(hidden.at(-1), start + 1);
     }
 
@@ -135,7 +145,34 @@ async function run(op, reply) {
         assert(saved.text.includes(result.files + " 个文件"));
         assert(saved.text.includes(result.bytes.toLocaleString("zh-CN") + " 字节"));
     }
+
+    const committed = {files:2, bytes:89, catalog_current:true, lease_released:true};
+    const blocked = "远端已有主引用、索引目录或同步锁，不支持首次发布。";
+    const conflict = await run(publish, ()=>Promise.reject(blocked));
+    assert.match(conflict.text, /不支持首次发布.*只读核对/);
+    assert.equal(conflict.type, "error");
+    for (const reply of [...failures, ()=>Promise.reject(blocked+untrusted),
+        ...[{files:0}, {files:100001}, {bytes:68719476737}, {bytes:-1},
+            {catalog_current:1}, {lease_released:"true"}, {other:untrusted}]
+            .map(fields=>()=>({...committed, ...fields}))]) {
+        const failed = await run(publish, reply);
+        assert.match(failed.text, /无法确认首次发布结果.*只读核对远端.*勿直接重试/);
+        assert.doesNotMatch(failed.text, /主引用已切换|未写入远端|已首次发布/);
+        assert.equal(failed.type, "error");
+        assert.equal(failed.timeout, 0);
+    }
+    for (const [catalog_current, lease_released] of [[false,true], [true,false], [false,false]]) {
+        const partial = await run(publish, ()=>({...committed, catalog_current, lease_released}));
+        assert.match(partial.text, /主引用已切换.*只读核对远端.*勿直接重试/);
+        assert.equal(partial.text.includes("索引目录待核对"), !catalog_current);
+        assert.equal(partial.text.includes("未确认同步锁已释放"), !lease_released);
+        assert.equal(partial.type, "error");
+        assert.equal(partial.timeout, 0);
+    }
+    const success = await run(publish, ()=>committed);
+    assert.match(success.text, /已首次发布所选 WebDAV 加密快照.*2 个文件.*89 字节/);
+    assert.notEqual(success.type, "error");
     assert(!messages.some(message=>message.text.includes(untrusted)));
     assert.equal(edits, 0);
-    console.log("WebDAV check, download and offline restore menus, native calls, cancellation, retries and safe results passed");
+    console.log("WebDAV check, download, offline restore and first publication menus, native calls, cancellation, retries and safe results passed");
 })().catch(error=>{console.error(error);process.exitCode=1;});

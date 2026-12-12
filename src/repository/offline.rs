@@ -61,7 +61,7 @@ impl Folder {
         Ok(folder)
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(super) fn validate(&self) -> Result<()> {
         let info = self.dir.metadata()?;
         let current = self.path.symlink_metadata()?;
         if !current.is_dir()
@@ -89,19 +89,19 @@ impl Folder {
         Ok(data)
     }
 
-    fn head(&self) -> Result<String> {
+    pub(super) fn head(&self) -> Result<String> {
         let id =
             String::from_utf8(self.read(Path::new("refs/latest"), 40)?).map_err(|_| invalid())?;
         valid_id(&id)?;
         Ok(id)
     }
 
-    fn index(&self, id: &str) -> Result<Vec<u8>> {
+    pub(super) fn index(&self, id: &str) -> Result<Vec<u8>> {
         valid_id(id)?;
         self.read(&Path::new("indexes").join(id), INDEX_MAX)
     }
 
-    fn object(&self, id: &str) -> Result<Vec<u8>> {
+    pub(super) fn object(&self, id: &str) -> Result<Vec<u8>> {
         self.read(&object(Path::new(""), id)?, OBJECT_MAX)
     }
 }

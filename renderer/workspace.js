@@ -1,7 +1,7 @@
 "use strict";
 // Original SiYuan MenuItem, input/confirmation dialogs and progress messages
 // are supplied by the desktop renderer. Never request or display a source path.
-const {checkWebDAV, pullWebDAV, restoreWebDAV} = require("./webdav.js");
+const {checkWebDAV, pullWebDAV, restoreWebDAV, publishWebDAV} = require("./webdav.js");
 const invoke = request => window.__TAURI__.core.invoke("renderer_workspace", {request});
 let currentName = "", warned = false;
 exports.workspaceName = () => currentName;
@@ -118,6 +118,8 @@ exports.workspaceItems = (list, {openInputDialog, confirmDialog, showMessage, hi
             icon:"iconDownload",click(){return pullWebDAV(showMessage, hideMessage);}}] : []),
         ...(list.webdavRestore === true ? [{id:"webdavRestoreLocal",label:"离线恢复加密快照…",
             icon:"iconRestore",click(){return restoreWebDAV(showMessage, hideMessage);}}] : []),
+        ...(list.webdavPublish === true ? [{id:"webdavPublishLocal",label:"首次发布 WebDAV 加密快照…",
+            icon:"iconUpload",click(){return publishWebDAV(showMessage, hideMessage);}}] : []),
         {id:"separator_1", type:"separator"},
         ...entries.map(item=>({
             label: '<div class="fn__ellipsis" style="max-width:256px">' + escapeHtml(item.name) + '</div>',

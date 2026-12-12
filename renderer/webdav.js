@@ -42,16 +42,23 @@ function pullFailure(error) {
     return "无法确认 WebDAV 下载成功，请检查连接设置并核对目标目录。";
 }
 
+function validSize(files, bytes) {
+    return Number.isInteger(files) && files >= 1 && files <= 100000 &&
+        Number.isInteger(bytes) && bytes >= 0 && bytes <= 64 * 1024 ** 3;
+}
+
+function snapshotSize(files, bytes) {
+    return "（" + files + " 个文件，" + bytes.toLocaleString("zh-CN") + " 字节）";
+}
+
 function reportRestore(result, showMessage) {
     const {name, files, bytes} = result;
     if (Object.keys(result).length !== 3 || typeof name !== "string" ||
-        !/^obobsang-restored-[0-9a-f]{32}$/.test(name) ||
-        !Number.isInteger(files) || files < 1 || files > 100000 ||
-        !Number.isInteger(bytes) || bytes < 0 || bytes > 64 * 1024 ** 3) {
+        !/^obobsang-restored-[0-9a-f]{32}$/.test(name) || !validSize(files, bytes)) {
         throw Error("Invalid offline restore result");
     }
-    showMessage("已离线恢复到独立明文目录：" + name + "（" + files + " 个文件，" +
-        bytes.toLocaleString("zh-CN") + " 字节）。未导入笔记，未执行同步。", 10000);
+    showMessage("已离线恢复到独立明文目录：" + name + snapshotSize(files, bytes) +
+        "。未导入笔记，未执行同步。", 10000);
 }
 
 function restoreFailure(error) {
@@ -61,7 +68,33 @@ function restoreFailure(error) {
     return "无法确认明文副本已恢复，请检查仓库密钥、文件及目标目录。";
 }
 
-function action({command, progress, cancelled, report, failure}) {
+function reportPublish(result, showMessage) {
+    const {files, bytes, catalog_current, lease_released} = result;
+    if (Object.keys(result).length !== 4 || !validSize(files, bytes) ||
+        typeof catalog_current !== "boolean" || typeof lease_released !== "boolean") {
+        throw Error("Invalid WebDAV publication result");
+    }
+    // Once the remote head has moved, a catalog or lock problem is not a
+    // rollback. Keep the warning visible until the user dismisses it.
+    if (!catalog_current || !lease_released) {
+        showMessage("远端主引用已切换到所选快照。" + (catalog_current ? "" : "索引目录待核对。") +
+            (lease_released ? "" : "未确认同步锁已释放。") +
+            "请先只读核对远端，勿直接重试。本次未启用自动同步。", 0, "error");
+        return;
+    }
+    showMessage("已首次发布所选 WebDAV 加密快照" + snapshotSize(files, bytes) +
+        "。本次未启用自动同步。", 10000);
+}
+
+function publishFailure(error) {
+    if (error === "远端已有主引用、索引目录或同步锁，不支持首次发布。") {
+        return "远端已有主引用、索引目录或同步锁，不支持首次发布。请先只读核对远端。本次未启用自动同步。";
+    }
+    // A lost response or malformed result cannot establish whether writes occurred.
+    return "无法确认首次发布结果，请先只读核对远端，勿直接重试。本次未启用自动同步。";
+}
+
+function action({command, progress, cancelled, report, failure, failureTimeout = 8000}) {
     return async (showMessage, hideMessage) => {
         if (busy) return;
         busy = true;
@@ -75,7 +108,7 @@ function action({command, progress, cancelled, report, failure}) {
             }
             report(result, showMessage);
         } catch (error) {
-            showMessage(failure(error), 8000, "error");
+            showMessage(failure(error), failureTimeout, "error");
         } finally {
             busy = false;
             if (message) hideMessage(message);
@@ -105,4 +138,13 @@ exports.restoreWebDAV = action({
     cancelled:"已取消离线恢复，未导入笔记，未执行同步。",
     report:reportRestore,
     failure:error=>restoreFailure(error) + "未导入笔记，未执行同步。"
+});
+
+exports.publishWebDAV = action({
+    command:"renderer_webdav_publish",
+    progress:"首次发布：先只读预览，再次确认后才会写入 WebDAV。",
+    cancelled:"已取消首次发布，未写入远端，未启用自动同步。",
+    report:reportPublish,
+    failure:publishFailure,
+    failureTimeout:0
 });

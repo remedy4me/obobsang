@@ -1,5 +1,6 @@
-//! User-initiated, read-only WebDAV requests. Downloads create independent
-//! encrypted repositories; there is no workspace import, push or write-back.
+//! User-initiated WebDAV transfers. Check and download remain read-only.
+//! First publication needs its own reviewed, explicit native confirmation.
+//! No automatic synchronization or import into the current workspace.
 //! An explicit offline restore creates a separate plaintext copy only.
 //! No endpoint, credentials, paths or repository key are accepted from JS.
 use serde_json::Value;
@@ -34,6 +35,22 @@ pub(super) async fn renderer_webdav_restore(window: WebviewWindow) -> Result<Val
     Err("本平台暂不支持离线恢复".into())
 }
 
+#[tauri::command]
+pub(super) async fn renderer_webdav_publish(window: WebviewWindow) -> Result<Value, String> {
+    if !local(&window) {
+        return Err("窗口不可用".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(move || linux::publish(&window))
+            .await
+            .map_err(|_| "无法确认首次发布结果，请先只读核对远端，勿直接重试。")?
+            .map_err(String::from)
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("本平台暂不支持首次发布 WebDAV 快照".into())
+}
+
 async fn execute(window: WebviewWindow, download: bool) -> Result<Value, String> {
     if !local(&window) {
         return Err("窗口不可用".into());
@@ -63,7 +80,7 @@ mod linux {
         Error,
         repository::{
             offline,
-            webdav::{Head, Remote},
+            webdav::{FIRST_OCCUPIED, FirstUpload, Head, Remote},
         },
     };
     use serde_json::json;
@@ -88,9 +105,20 @@ mod linux {
     const MISSING: &str = "未发现可下载的最新快照，请检查目录和权限";
     const UNCERTAIN: &str = "已下载加密副本，但无法确认目录已写入磁盘。请在目标目录核对。";
 
+    const REVIEW_FAILED: &str = "首次发布预检失败，请核对加密仓库、服务地址和凭据。";
+    const PUBLISH_UNCERTAIN: &str = "无法确认首次发布结果，请先只读核对远端，勿直接重试。";
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Purpose {
+        Inspect,
+        Download,
+        FirstUpload,
+    }
+
     struct Access {
         remote: Remote,
         key: Option<Zeroizing<String>>,
+        prefix: Option<Zeroizing<String>>,
     }
 
     // Never forward a URI, server response, transport error or credentials.
@@ -135,20 +163,24 @@ mod linux {
 
     fn prompt(
         parent: &gtk::ApplicationWindow,
-        download: bool,
+        purpose: Purpose,
     ) -> Result<Option<Access>, &'static str> {
-        let (title, accept, explanation) = if download {
-            (
+        let (title, accept, explanation) = match purpose {
+            Purpose::FirstUpload => (
+                "首次发布 WebDAV 加密快照",
+                "只读预览",
+                "请确认服务器可信，并指定专用目录。预览时仅向下方服务器发送 WebDAV 账号和密码，检查主引用、索引目录和同步锁。仓库密钥只在本机使用。再次明确确认后才会写入远端。",
+            ),
+            Purpose::Download => (
                 "下载 WebDAV 加密快照",
                 "选择保存目录…",
                 "请确认服务器可信。选择目录并确认后，将从相对目录下的 siyuan/repo 下载最新快照，另存为独立加密仓库。索引元数据可能未加密。只向服务器发送 WebDAV 账号和密码，仓库密钥仅供本机校验。不修改远端或当前笔记。",
-            )
-        } else {
-            (
+            ),
+            Purpose::Inspect => (
                 "只读检查 WebDAV 快照",
                 "只读检查",
                 "只向下方服务器发送 WebDAV 账号和密码，请确认地址可信。仅读取相对目录下 siyuan/repo 的最新快照引用和历史索引，不写入、不传输笔记正文，也不需要仓库密钥。",
-            )
+            ),
         };
         let dialog = Dialog::with_buttons(
             Some(title),
@@ -173,7 +205,8 @@ mod linux {
         let directory = field(&content, "相对目录", "例如：同步/笔记", 1024);
         let username = field(&content, "用户名", "WebDAV 用户名", 1024);
         let password = masked(&content, "密码", "WebDAV 专用密码，不是仓库密钥");
-        let key = download.then(|| masked(&content, "仓库密钥或口令", "仅用于本机验证加密快照"));
+        let key = (purpose != Purpose::Inspect)
+            .then(|| masked(&content, "仓库密钥或口令", "仅用于本机验证加密快照"));
         key.as_ref()
             .unwrap_or(&password)
             .set_activates_default(true);
@@ -194,6 +227,7 @@ mod linux {
                 Some(Access {
                     remote,
                     key: key.as_ref().map(input),
+                    prefix: (purpose == Purpose::FirstUpload).then(|| input(&directory)),
                 })
             })
             .map_err(message)
@@ -304,7 +338,7 @@ mod linux {
         destination: impl FnOnce() -> Result<Option<Destination>, &'static str>,
     ) -> Result<Value, &'static str> {
         let _guard = gate.try_lock().map_err(|_| BUSY)?;
-        let Some(Access { remote, key }) = form()? else {
+        let Some(Access { remote, key, .. }) = form()? else {
             return Ok(Value::Null);
         };
         let Some(key) = key else {
@@ -345,7 +379,18 @@ mod linux {
     pub(super) fn check(window: &WebviewWindow, download: bool) -> Result<Value, &'static str> {
         run(
             &GATE,
-            || modal(window, move |parent| prompt(parent, download)),
+            || {
+                modal(window, move |parent| {
+                    prompt(
+                        parent,
+                        if download {
+                            Purpose::Download
+                        } else {
+                            Purpose::Inspect
+                        },
+                    )
+                })
+            },
             || {
                 let Some(parent) =
                     workspace::choose(window, "选择 WebDAV 加密副本的保存目录", "下载副本", true)
@@ -479,6 +524,144 @@ mod linux {
         })
     }
 
+    // Native-only summary: no secret, username, authentication token, or
+    // server-supplied message goes into the confirmation or its IPC response.
+    struct Preview {
+        path: String,
+        target: String,
+        prefix: String,
+        snapshot: String,
+        files: usize,
+        bytes: u64,
+    }
+
+    fn confirm_first(parent: &gtk::ApplicationWindow, preview: Preview) -> bool {
+        let dialog = Dialog::with_buttons(
+            Some("确认首次发布 WebDAV 加密快照"),
+            Some(parent),
+            DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
+            &[
+                ("取消", ResponseType::Cancel),
+                ("首次发布", ResponseType::Accept),
+            ],
+        );
+        dialog.set_default_size(600, -1);
+        let content = dialog.content_area();
+        content.set_border_width(16);
+        content.set_spacing(8);
+        label(
+            &content,
+            "未读到主引用、索引目录或同步锁。这不证明目录为空或身份验证已通过。请核对以下目标，只在可信的专用目录首次发布。",
+        );
+        let scroll = gtk::ScrolledWindow::new(None::<&gtk::Adjustment>, None::<&gtk::Adjustment>);
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroll.set_min_content_height(200);
+        scroll.set_can_focus(false);
+        let fields = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        label(&fields, &format!("目标：{}", preview.target));
+        label(
+            &fields,
+            &format!("相对前缀：{}/siyuan/repo", preview.prefix),
+        );
+        label(&fields, &format!("本地加密仓库：{}", preview.path));
+        label(&fields, &format!("最新快照：{}", preview.snapshot));
+        label(
+            &fields,
+            &format!(
+                "{} 个文件，解密后共 {} 字节。上限：10 万个对象、64 GiB。",
+                preview.files, preview.bytes
+            ),
+        );
+        scroll.add(&fields);
+        content.pack_start(&scroll, true, true, 0);
+        label(
+            &content,
+            "只发布最新快照，不上传全部历史。索引备注、设备信息等元数据可能为明文。将尝试创建目录、测试条件写入、获取同步锁并上传加密对象。中断可能留下目录、临时文件或未引用对象。不会导入笔记、覆盖已有主引用或开启自动同步。",
+        );
+        dialog.set_default_response(ResponseType::Cancel);
+        dialog.show_all();
+        if let Some(cancel) = dialog.widget_for_response(ResponseType::Cancel) {
+            cancel.grab_focus();
+        }
+        let accepted = dialog.run() == ResponseType::Accept;
+        dialog.close();
+        accepted
+    }
+
+    fn publish_once(
+        gate: &Mutex<()>,
+        root: &Path,
+        source: impl FnOnce() -> Result<Option<PathBuf>, &'static str>,
+        form: impl FnOnce() -> Result<Option<Access>, &'static str>,
+        confirm: impl FnOnce(Preview) -> Result<bool, &'static str>,
+    ) -> Result<Value, &'static str> {
+        let _guard = gate.try_lock().map_err(|_| BUSY)?;
+        let Some(path) = source()? else {
+            return Ok(Value::Null);
+        };
+        outside_profile(root, &path)?;
+        if root.starts_with(&path) {
+            return Err(BAD_FOLDER);
+        }
+        let folder = offline::Folder::open(&path).map_err(|_| BAD_FOLDER)?;
+        let path = display_path(&path)?.to_owned();
+        let Some(access) = form()? else {
+            return Ok(Value::Null);
+        };
+        let key = access.key.ok_or(REVIEW_FAILED)?;
+        let relative = access.prefix.ok_or(REVIEW_FAILED)?;
+        let prefix = display_path(Path::new(relative.as_str()))?.to_owned();
+        let review =
+            FirstUpload::review(access.remote, folder, key).map_err(|error| match error {
+                Error::Invalid(FIRST_OCCUPIED) => FIRST_OCCUPIED,
+                _ => REVIEW_FAILED,
+            })?;
+        let (snapshot, files, bytes) = review.snapshot();
+        if !confirm(Preview {
+            path,
+            target: review.target().to_owned(),
+            prefix,
+            snapshot: snapshot.to_owned(),
+            files,
+            bytes,
+        })? {
+            return Ok(Value::Null);
+        }
+        // Only this branch can write. Do not automatically retry or report
+        // failure as a rollback once conditions, locks or objects are touched.
+        let result = review.publish().map_err(|_| PUBLISH_UNCERTAIN)?;
+        Ok(json!({
+            "files":result.files, "bytes":result.bytes,
+            "catalog_current":result.catalog_current, "lease_released":result.lease_released,
+        }))
+    }
+
+    pub(super) fn publish(window: &WebviewWindow) -> Result<Value, &'static str> {
+        publish_once(
+            &GATE,
+            window.state::<Workspaces>().root(),
+            || {
+                let picked =
+                    workspace::choose(window, "选择要首次发布的加密仓库", "选择仓库", false)
+                        .map_err(|_| UNAVAILABLE)?;
+                if picked.is_some() && !super::local(window) {
+                    return Err("窗口不可用");
+                }
+                Ok(picked)
+            },
+            || modal(window, |parent| prompt(parent, Purpose::FirstUpload)),
+            |preview| {
+                if !super::local(window) {
+                    return Err("窗口不可用");
+                }
+                modal(window, move |parent| {
+                    Ok(Some(confirm_first(parent, preview)))
+                })
+                .map(|accepted| accepted == Some(true))
+            },
+        )
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -545,7 +728,13 @@ mod linux {
                         "sample-user",
                         "sample-password",
                     )
-                    .map(|remote| Some(Access { remote, key: None }))
+                    .map(|remote| {
+                        Some(Access {
+                            remote,
+                            key: None,
+                            prefix: None,
+                        })
+                    })
                     .map_err(message)
                 },
                 || panic!("unexpected folder picker"),
@@ -561,6 +750,7 @@ mod linux {
             Access {
                 remote: Remote::new(endpoint, "synthetic", "test-user", "test-password").unwrap(),
                 key: Some(Zeroizing::new(key.to_owned())),
+                prefix: None,
             }
         }
 

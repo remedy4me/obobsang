@@ -242,6 +242,7 @@ fn main() {
             webdav::renderer_webdav_head,
             webdav::renderer_webdav_pull,
             webdav::renderer_webdav_restore,
+            webdav::renderer_webdav_publish,
             close::renderer_close
         ])
         .run(tauri::generate_context!("renderer/tauri.conf.json"))

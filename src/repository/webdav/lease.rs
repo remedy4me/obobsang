@@ -35,9 +35,17 @@ pub(super) struct Lease {
 
 impl Session<'_> {
     pub fn available(&self) -> Result<Option<Resource>> {
+        self.available_for_upload(false)
+    }
+
+    pub fn available_for_upload(&self, first_only: bool) -> Result<Option<Resource>> {
         let Some(resource) = self.get(LOCK, 4096)? else {
             return Ok(None);
         };
+        // First publication must not take over even a stale lock.
+        if first_only {
+            return Err(crate::Error::Invalid(super::FIRST_OCCUPIED));
+        }
         let record: Record = parse(&resource.data)?;
         if record.device.is_empty() || record.time <= 0 {
             return Err(INVALID);
@@ -80,8 +88,8 @@ impl Session<'_> {
         result
     }
 
-    pub fn acquire(&self) -> Result<Lease> {
-        let stale = self.available()?;
+    pub fn acquire(&self, first_only: bool) -> Result<Lease> {
+        let stale = self.available_for_upload(first_only)?;
         let guard = match stale.as_ref() {
             Some(res) => Guard::Match(res.tag()?),
             None => Guard::Absent,
