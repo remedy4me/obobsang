@@ -2,3 +2,7 @@
 /gen/
 *.sqlite*
 __pycache__/
+
+/renderer/dist/
+/renderer/.work/
+/renderer/webpack-stats.json

@@ -8,6 +8,7 @@ default-run = "obobsang"
 [features]
 server = ["dep:axum","dep:tokio","dep:subtle"]
 smoke = ["desktop"]
+original-ui = ["desktop"]
 default = ["desktop"]
 desktop = ["dep:gtk","dep:dirs","dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
@@ -47,6 +48,11 @@ encoding_rs = "0.8"
 
 [build-dependencies]
 tauri-build = {version = "2", optional = true}
+
+[[bin]]
+name = "obobsang-siyuan"
+path = "src/renderer/main.rs"
+required-features = ["original-ui"]
 
 [[bin]]
 name = "obobsang"

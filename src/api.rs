@@ -28,6 +28,7 @@ mod page;
 mod paths;
 mod recent;
 pub mod refs;
+pub mod renderer;
 mod search_docs;
 mod sql;
 pub use sql::SqlPage;
