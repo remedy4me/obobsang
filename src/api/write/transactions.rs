@@ -18,6 +18,7 @@ use std::collections::HashSet;
 use block_dom::read::renderer_image;
 mod history;
 mod movement;
+mod table;
 mod title;
 mod tree;
 const UNSUPPORTED: Error = Error::Invalid("不支持此编辑操作，请保留块属性和文档结构");
@@ -152,6 +153,39 @@ fn protected(n: &Value) -> bool {
         || n.get("TableCellRich").is_some()
 }
 
+// Older SiYuan versions duplicated the info string and fence bytes on
+// the outer node. Only synchronize mirrors whose prior values are known.
+fn code_mirrors(old: &mut Value, incoming: &Value) -> Result<()> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let info = &incoming["Children"][1]["CodeBlockInfo"];
+    if old.get("CodeBlockInfo").is_some() && old["Children"][1]["CodeBlockInfo"] != *info {
+        if old["CodeBlockInfo"] != old["Children"][1]["CodeBlockInfo"] {
+            return Err(UNSUPPORTED);
+        }
+        old["CodeBlockInfo"] = info.clone()
+    }
+    for (index, prop) in [(0, "CodeBlockOpenFence"), (3, "CodeBlockCloseFence")] {
+        let previous = old["Children"][index]["Data"].as_str().unwrap_or_default();
+        let fence = incoming["Children"][index]["Data"].as_str().ok_or(BAD)?;
+        if previous.starts_with('~') || fence.len() <= previous.len() {
+            continue;
+        }
+        if old.get(prop).is_some() {
+            if old[prop] != STANDARD.encode(previous) {
+                return Err(UNSUPPORTED);
+            }
+            old[prop] = json!(STANDARD.encode(fence))
+        }
+        if old.get("CodeBlockFenceLen").is_some() {
+            if !old["CodeBlockFenceLen"].is_u64() {
+                return Err(UNSUPPORTED);
+            }
+            old["CodeBlockFenceLen"] = json!(fence.len())
+        }
+    }
+    Ok(())
+}
+
 fn update(old: &mut Value, mut incoming: Value, now: &str) -> Result<bool> {
     if protected(old) || old["Type"] != incoming["Type"] {
         return Err(UNSUPPORTED);
@@ -166,6 +200,23 @@ fn update(old: &mut Value, mut incoming: Value, now: &str) -> Result<bool> {
     }
     if before == incoming {
         return Ok(false);
+    }
+    if old["Type"] == "NodeTable" {
+        table::update(old, &before, &incoming, now)?;
+        return Ok(true);
+    }
+    if matches!(
+        old["Type"].as_str(),
+        Some("NodeCodeBlock" | "NodeMathBlock")
+    ) {
+        if children(old).iter().any(protected) {
+            return Err(UNSUPPORTED);
+        }
+        if old["Type"] == "NodeCodeBlock" {
+            code_mirrors(old, &incoming)?;
+        }
+        block_dom::write::overlay(old, &before, &incoming, now)?;
+        return Ok(true);
     }
     // A style is editable only when both the mark and its paired IAL
     // survive the projection exactly. Unknown mark metadata is read-only.
@@ -184,6 +235,29 @@ fn update(old: &mut Value, mut incoming: Value, now: &str) -> Result<bool> {
 }
 
 fn deletable(node: &Value) -> Result<()> {
+    if !protected(node)
+        && matches!(
+            node["Type"].as_str(),
+            Some("NodeCodeBlock" | "NodeMathBlock" | "NodeTable" | "NodeThematicBreak")
+        )
+    {
+        // Only canonical renderer-created structures can be discarded. Hidden
+        // child metadata on imported blocks must survive even a conversion.
+        keys(
+            &node["Properties"],
+            if node["Type"] == "NodeTable" {
+                &["id", "updated", "colgroup"]
+            } else {
+                &["id", "updated"]
+            },
+        )?;
+        let projected = block_dom::read::renderer_block(&renderer_image::render(node)?)?;
+        return if node == &projected {
+            Ok(())
+        } else {
+            Err(UNSUPPORTED)
+        };
+    }
     if protected(node)
         || !matches!(node["Type"].as_str(), Some("NodeParagraph" | "NodeHeading"))
         || node.as_object().ok_or(BAD)?.keys().any(|k| {

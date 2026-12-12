@@ -3,7 +3,7 @@
 //! action icons, marker nodes and the full round trip.
 use super::*;
 
-fn selection(editable: &mut Element) -> Result<()> {
+pub(super) fn selection(editable: &mut Element) -> Result<()> {
     let mut separator = false;
     for mut part in std::mem::take(&mut editable.children) {
         if part.tag.is_empty() {
@@ -27,6 +27,11 @@ fn selection(editable: &mut Element) -> Result<()> {
         if part.tag == "span"
             && let Ok(t) = part.get("data-type")
         {
+            if t.split_whitespace().any(|v| v == "inline-math") {
+                renderer_formats::math(&mut part, true)?;
+                editable.children.push(part);
+                continue;
+            }
             let plain = t
                 .split(' ')
                 .all(|k| matches!(k, "strong" | "em" | "u" | "s" | "mark"));
@@ -103,6 +108,9 @@ fn normalize(e: &mut Element) -> Result<()> {
             .join(" ");
     }
     match e.get("data-type")? {
+        "NodeCodeBlock" => renderer_formats::code(e)?,
+        "NodeMathBlock" => renderer_formats::math(e, false)?,
+        "NodeThematicBreak" | "NodeTable" => (),
         "NodeParagraph" | "NodeHeading" => {
             let editable = e.children.first_mut().ok_or(INVALID)?;
             if let Some(s) = editable.attrs.get_mut("spellcheck")
@@ -144,6 +152,9 @@ pub(crate) fn empty_list(n: &Value) -> Result<String> {
 
 pub(super) fn prepare(e: &mut Element) -> Result<Option<Value>> {
     normalize(e)?;
+    if e.get("data-type")? == "NodeTable" {
+        return Ok(Some(renderer_table::table(e)?));
+    }
     if !matches!(
         e.get("data-type")?,
         "NodeList" | "NodeListItem" | "NodeBlockquote"
@@ -157,7 +168,7 @@ pub(super) fn prepare(e: &mut Element) -> Result<Option<Value>> {
     } else {
         super::super::render(&n)?
     };
-    if tokenize(&rendered)?.as_slice() != std::slice::from_ref(e) {
+    if tokens(&rendered, false, true)?.as_slice() != std::slice::from_ref(e) {
         return Err(INVALID);
     }
     Ok(Some(n))

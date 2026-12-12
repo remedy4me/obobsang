@@ -127,14 +127,14 @@ fn lookup(db: &Connection, path: &str, owner: Option<i64>) -> Result<i64> {
 
 // Used inside the same renderer transaction that writes the native image.
 pub(crate) fn check_images(db: &Connection, row: i64, node: &Value) -> Result<()> {
-    for img in node["Children"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|n| n["Type"] == "NodeImage")
-    {
-        let path = img["Children"][5]["Data"].as_str().ok_or(BAD)?;
-        lookup(db, path, Some(row))?;
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        if n["Type"] == "NodeImage" {
+            let path = n["Children"][5]["Data"].as_str().ok_or(BAD)?;
+            lookup(db, path, Some(row))?;
+        } else if let Some(children) = n["Children"].as_array() {
+            stack.extend(children)
+        }
     }
     Ok(())
 }

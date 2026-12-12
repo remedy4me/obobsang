@@ -214,11 +214,16 @@ fn verify(a: &Value, b: &Value) -> Result<()> {
         || a["Type"] != b["Type"]
         || a["Properties"]["fold"] != b["Properties"]["fold"]
         || a["ListData"]["Num"] != b["ListData"]["Num"]
-        || a["TaskListItemChecked"] != b["TaskListItemChecked"]
+        || (a["Type"] == "NodeTaskListItemMarker"
+            && block_dom::task_marker(std::slice::from_ref(a))?
+                != block_dom::task_marker(std::slice::from_ref(b))?)
     {
         return Err(BAD);
     }
-    if matches!(a["Type"].as_str(), Some("NodeParagraph" | "NodeHeading")) {
+    if matches!(
+        a["Type"].as_str(),
+        Some("NodeParagraph" | "NodeHeading" | "NodeCodeBlock" | "NodeMathBlock" | "NodeTable")
+    ) {
         let projection = |node: &Value| -> Result<Value> {
             let mut p = block_dom::read::renderer_block(&super::renderer_image::render(node)?)?;
             p["Properties"]

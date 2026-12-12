@@ -79,7 +79,18 @@ fn collect(
     if protected(&n)
         || n["Properties"]["heading-fold"] == "1"
         || n["Properties"]["fold"] == "1"
-        || !(container(&n) || matches!(n["Type"].as_str(), Some("NodeParagraph" | "NodeHeading")))
+        || !(container(&n)
+            || matches!(
+                n["Type"].as_str(),
+                Some(
+                    "NodeParagraph"
+                        | "NodeHeading"
+                        | "NodeCodeBlock"
+                        | "NodeMathBlock"
+                        | "NodeTable"
+                        | "NodeThematicBreak"
+                )
+            ))
     {
         return Err(UNSUPPORTED);
     }
@@ -123,16 +134,36 @@ fn reconcile(
                 (prev["Type"].as_str(), incoming["Type"].as_str()),
                 (
                     Some("NodeParagraph"),
-                    Some("NodeList" | "NodeBlockquote" | "NodeHeading")
+                    Some(
+                        "NodeList"
+                            | "NodeBlockquote"
+                            | "NodeHeading"
+                            | "NodeCodeBlock"
+                            | "NodeMathBlock"
+                            | "NodeTable"
+                            | "NodeThematicBreak"
+                    )
                 ) | (
-                    Some("NodeList" | "NodeBlockquote" | "NodeHeading"),
+                    Some(
+                        "NodeList"
+                            | "NodeBlockquote"
+                            | "NodeHeading"
+                            | "NodeCodeBlock"
+                            | "NodeMathBlock"
+                            | "NodeTable"
+                            | "NodeThematicBreak"
+                    ),
                     Some("NodeParagraph")
                 )
             ) {
                 return Err(UNSUPPORTED);
             }
             removable(&prev)?;
-            keys(&incoming["Properties"], &["id", "updated"])?;
+            if incoming["Type"] == "NodeTable" {
+                keys(&incoming["Properties"], &["id", "updated", "colgroup"])?;
+            } else {
+                keys(&incoming["Properties"], &["id", "updated"])?;
+            }
             touch(&mut incoming, &date)?;
             incoming
         } else if container(&prev) {
@@ -165,13 +196,16 @@ fn reconcile(
                         if target["Type"] != "NodeTaskListItemMarker" {
                             return Err(UNSUPPORTED);
                         }
-                        if target["TaskListItemChecked"] != done {
+                        let symbol = block_dom::task_marker(std::slice::from_ref(marker))?;
+                        if block_dom::task_marker(std::slice::from_ref(target))? != symbol {
                             target["TaskListItemChecked"] = json!(done);
                             target["TaskListItemMarker"] = marker["TaskListItemMarker"].clone();
                             if target.get("Data").is_some() {
-                                target["Data"] = json!(if done { "[X]" } else { "[ ]" })
+                                target["Data"] = json!(format!("[{symbol}]"))
                             }
-                            prev["ListData"]["Checked"] = json!(done);
+                            if prev["ListData"].get("Checked").is_some() {
+                                prev["ListData"]["Checked"] = json!(done)
+                            }
                         }
                     }
                 }
@@ -220,8 +254,8 @@ pub(super) fn replace(
     if id(current) != id(&incoming) {
         return Err(BAD);
     }
-    let before = block_dom::render(current)?;
-    if before == block_dom::render(&incoming)? {
+    let before = renderer_image::render(current)?;
+    if before == renderer_image::render(&incoming)? {
         return Ok(false);
     }
     let mut old = HashMap::new();
@@ -230,7 +264,7 @@ pub(super) fn replace(
     for vanished in old.values() {
         removable(vanished)?
     }
-    block_dom::render(current)?;
+    renderer_image::render(current)?;
     Ok(true)
 }
 

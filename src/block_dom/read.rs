@@ -70,7 +70,12 @@ impl Tree {
                     self.stack.last_mut().ok_or(INVALID)?.push("\n");
                     return Ok(());
                 }
-                let image = self.renderer && name == "img";
+                let void = self.renderer && matches!(name, "img" | "col");
+                let table = self.renderer
+                    && matches!(
+                        name,
+                        "table" | "colgroup" | "thead" | "tbody" | "tr" | "td" | "th"
+                    );
                 let allowed = if self.html {
                     matches!(
                         name,
@@ -98,10 +103,10 @@ impl Tree {
                             | "a"
                     )
                 } else {
-                    image || matches!(name, "div" | "span" | "svg" | "use")
+                    void || table || matches!(name, "div" | "span" | "svg" | "use")
                 };
                 if !allowed
-                    || tag.self_closing && !image
+                    || tag.self_closing && !void
                     || tag.attrs.len() > 80
                     || self.stack.len() > MAX_DEPTH + 12
                 {
@@ -113,11 +118,18 @@ impl Tree {
                 };
                 for attr in tag.attrs {
                     let key = attr.name.local.to_string();
+                    if !self.renderer
+                        && !self.html
+                        && key == "data-task"
+                        && !matches!(attr.value.as_ref(), " " | "X")
+                    {
+                        return Err(INVALID);
+                    }
                     if key.len() > 150 || e.attrs.insert(key, attr.value.to_string()).is_some() {
                         return Err(INVALID);
                     }
                 }
-                if image {
+                if void {
                     self.stack.last_mut().ok_or(INVALID)?.children.push(e);
                 } else {
                     self.stack.push(e);
@@ -385,10 +397,17 @@ fn block(e: &Element, depth: usize) -> Result<Value> {
             } else {
                 node["ListData"] = list_data(e, item)?;
                 if item && e.get("data-subtype")? == "t" {
-                    let done = e.get("data-task")? == "X";
+                    let marker = match e.get("data-task")? {
+                        "X" => 88,
+                        " " => 32,
+                        "/" => 47,
+                        "-" => 45,
+                        _ => return Err(INVALID),
+                    };
+                    let done = marker != 32;
                     nodes.push(
                         json!({"Type":"NodeTaskListItemMarker","TaskListItemChecked":done,
-                        "TaskListItemMarker":if done {88}else{32}}),
+                        "TaskListItemMarker":marker}),
                     );
                 }
             }
@@ -424,6 +443,8 @@ pub fn parse(dom: &str) -> Result<Vec<Value>> {
 }
 
 pub(crate) mod renderer_edit;
+mod renderer_formats;
+mod renderer_table;
 
 /// Protyle serializes the live editing flag and spellcheck preference.
 /// Normalize only editor chrome, then require the usual exact DOM roundtrip.
@@ -437,9 +458,6 @@ pub(crate) fn renderer_block(dom: &str) -> Result<Value> {
         && !matches!(eof.as_str(), "1" | "2")
     {
         return Err(INVALID);
-    }
-    if let Some(container) = renderer_edit::prepare(e)? {
-        return Ok(container);
     }
     if let Some(count) = e.attrs.remove("refcount") {
         if count.parse::<usize>().ok().is_none_or(|v| v == 0) {
@@ -464,6 +482,9 @@ pub(crate) fn renderer_block(dom: &str) -> Result<Value> {
         if !found {
             return Err(INVALID);
         }
+    }
+    if let Some(container) = renderer_edit::prepare(e)? {
+        return Ok(container);
     }
     let node = block(e, 0)?;
     let mut renderer = super::Renderer {

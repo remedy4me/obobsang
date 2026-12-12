@@ -116,11 +116,20 @@ pub(super) fn parse(span: &Element, out: &mut Vec<Value>) -> Result<()> {
 // The relaxed image syntax is restricted to the native desktop endpoint.
 // Never permit a changed projection to discard an extension on an old image.
 pub(crate) fn render(node: &Value) -> Result<String> {
-    let mut images = block_dom::children(node)?
-        .iter()
-        .filter(|c| c["Type"] == "NodeImage")
-        .peekable();
-    if images.peek().is_none() {
+    fn images(node: &Value) -> Vec<&Value> {
+        let mut stack = vec![node];
+        let mut imgs = vec![];
+        while let Some(n) = stack.pop() {
+            if n["Type"] == "NodeImage" {
+                imgs.push(n)
+            } else if let Some(children) = n["Children"].as_array() {
+                stack.extend(children)
+            }
+        }
+        imgs
+    }
+    let originals = images(node);
+    if originals.is_empty() && node["Type"] != "NodeTable" {
         return block_dom::render(node);
     }
     let mut renderer = block_dom::Renderer {
@@ -129,14 +138,8 @@ pub(crate) fn render(node: &Value) -> Result<String> {
     };
     renderer.block(node, Some(1), 0, None)?;
     let projected = super::renderer_block(&renderer.html)?;
-    let mut projected_images = block_dom::children(&projected)?
-        .iter()
-        .filter(|c| c["Type"] == "NodeImage");
-    for original in images {
-        let canonical = projected_images.next().ok_or(INVALID)?;
-        if original != canonical {
-            return Err(INVALID);
-        }
+    if originals != images(&projected) {
+        return Err(INVALID);
     }
     Ok(renderer.html)
 }

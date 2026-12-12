@@ -1,5 +1,5 @@
-//! Additional read-only projections for the first-party Protyle client.
-//! Never reused to validate/spin/overlay an incoming HTML edit.
+//! Additional projections for the first-party Protyle client. Tables and
+//! images require a separate strict renderer transaction round trip to edit.
 use super::{INVALID, LARGE, LIMIT, ZW, attr, children, escape, field, kind};
 use crate::{Result, siyuan};
 use serde_json::Value;

@@ -462,6 +462,9 @@ fn list_type(n: &Value) -> Result<&'static str> {
 }
 
 fn task(nodes: &[Value]) -> Result<bool> {
+    Ok(task_marker(nodes)? != " ")
+}
+pub(crate) fn task_marker(nodes: &[Value]) -> Result<&'static str> {
     let first = nodes.first().ok_or(INVALID)?;
     if kind(first)? != "NodeTaskListItemMarker" {
         return Err(INVALID);
@@ -470,13 +473,25 @@ fn task(nodes: &[Value]) -> Result<bool> {
         .get("TaskListItemMarker")
         .map_or(Some(0), Value::as_u64)
     {
-        Some(88 | 120) => Ok(true),
-        Some(32) => Ok(false),
-        Some(0) if matches!(field(first, "Data")?, "" | "[ ]" | "[x]" | "[X]") => {
-            Ok(first["TaskListItemChecked"]
-                .as_bool()
-                .unwrap_or(matches!(field(first, "Data")?, "[x]" | "[X]")))
-        }
+        Some(88 | 120) => Ok("X"),
+        Some(47) => Ok("/"),
+        Some(45) => Ok("-"),
+        Some(32) => Ok(" "),
+        Some(0) => match field(first, "Data")? {
+            "[/]" => Ok("/"),
+            "[-]" => Ok("-"),
+            value @ ("" | "[ ]" | "[x]" | "[X]") => Ok(
+                if first["TaskListItemChecked"]
+                    .as_bool()
+                    .unwrap_or(matches!(value, "[x]" | "[X]"))
+                {
+                    "X"
+                } else {
+                    " "
+                },
+            ),
+            _ => Err(INVALID),
+        },
         _ => Err(INVALID),
     }
 }
@@ -629,7 +644,7 @@ impl Renderer<'_> {
                 let done = if action == "t" {
                     let done = task(nodes)?;
                     start = 1;
-                    attr(out, "data-task", if done { "X" } else { " " })?;
+                    attr(out, "data-task", task_marker(nodes)?)?;
                     done
                 } else {
                     false
