@@ -19,6 +19,7 @@ pub enum Request {
     Create { name: String },
     Import { name: String },
     Switch { id: String },
+    Backup {},
 }
 
 type Result<T> = std::result::Result<T, String>;
@@ -268,10 +269,22 @@ impl Workspaces {
         &self.dir
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn while_idle<T>(&self, run: impl FnOnce() -> Result<T>) -> Result<T> {
+        let state = self.state.try_lock().map_err(|_| BUSY)?;
+        if state.closing || state.pending.is_some() {
+            return Err(BUSY.into());
+        }
+        let result = run();
+        drop(state);
+        result
+    }
+
     pub fn list(&self) -> Result<Value> {
         let state = self.state.try_lock().map_err(|_| BUSY)?;
         Ok(
-            json!({"current":self.current,"entries":state.index.entries,"restart":!self.cli,"recovery":self.recovery}),
+            json!({"current":self.current,"entries":state.index.entries,"restart":!self.cli,"recovery":self.recovery,
+                "backup":cfg!(target_os = "linux")}),
         )
     }
 

@@ -35,9 +35,12 @@ def workspace_menu(display, *, importing=False):
     time.sleep(.35)
 
 
-def picker():
+IMPORT_PICKER = "选择思源工作空间或笔记本目录"
+
+
+def picker(title=IMPORT_PICKER):
     for line in windows().splitlines():
-        if "选择思源工作空间或笔记本目录" in line:
+        if title in line:
             xid = int(line.split()[0], 16)
             state = subprocess.run(["xwininfo", "-id", str(xid)], capture_output=True,
                                    text=True, timeout=3)
@@ -45,7 +48,7 @@ def picker():
                 return xid
 
 
-def accept_folder(display, xid, source):
+def accept_folder(display, xid, source, *, title=IMPORT_PICKER):
     # In GTK's SelectFolder mode Return can open a row instead of accepting
     # the dialog. Use the real bookmark shortcut, then the actual action
     # button. Never submit the chooser until it has read the fixture.
@@ -62,7 +65,7 @@ def accept_folder(display, xid, source):
         os.close(fd)
 
     time.sleep(.4)  # Let the file list finish loading before the click.
-    check(picker() == xid, "GTK chooser changed during navigation")
+    check(picker(title) == xid, "GTK chooser changed during navigation")
     geometry = subprocess.check_output(["xwininfo", "-id", str(xid)], text=True, timeout=3)
 
     def field(key):
@@ -72,13 +75,13 @@ def accept_folder(display, xid, source):
 
     x = field("Absolute upper-left X") + field("Width") - 56
     y = field("Absolute upper-left Y") + field("Height") - 26
-    print(f"GTK opened the fixture; clicking Import at ({x}, {y})", flush=True)
+    print(f"GTK opened the fixture; clicking Accept at ({x}, {y})", flush=True)
     display.click(x, y)
 
 
-def choose(display, source=None):
-    display.key("Return")  # Submit the name in the original input dialog.
-    xid = wait_for(picker, "The native GTK folder chooser did not appear")
+def choose(display, source=None, *, title=IMPORT_PICKER):
+    display.key("Return")  # Submit the original input or confirmation dialog.
+    xid = wait_for(lambda: picker(title), "The native GTK folder chooser did not appear")
     # Xvfb has no window manager to focus this modal window or restore focus.
     display.x.XSetInputFocus(display.d, C.c_ulong(xid), 2, 0)
     display.sync()
@@ -86,8 +89,8 @@ def choose(display, source=None):
     if source is None:
         display.key("Escape")
     else:
-        accept_folder(display, xid, source)
-    wait_for(lambda: not picker(), "The native GTK folder chooser did not close")
+        accept_folder(display, xid, source, title=title)
+    wait_for(lambda: not picker(title), "The native GTK folder chooser did not close")
     display.focus()
 
 

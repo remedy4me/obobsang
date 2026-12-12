@@ -187,6 +187,7 @@ fn forged_path_requests_fail_deserialization() {
         json!({"action":"import","name":"笔记","path":"../../data"}),
         json!({"action":"create","name":"笔记","dir":"../../target"}),
         json!({"action":"switch","id":"default","source":"/etc"}),
+        json!({"action":"backup","path":"../../target"}),
         json!({"action":"remove"}),
         json!({"action":"import"}),
     ] {
@@ -197,13 +198,31 @@ fn forged_path_requests_fail_deserialization() {
         json!({"action":"create","name":"笔记"}),
         json!({"action":"import","name":"笔记"}),
         json!({"action":"switch","id":"default"}),
+        json!({"action":"backup"}),
     ] {
         match from_value::<Request>(request).unwrap() {
-            Request::List {} => {}
+            Request::List {} | Request::Backup {} => {}
             Request::Create { name } | Request::Import { name } => assert_eq!(name, "笔记"),
             Request::Switch { id } => assert_eq!(id, "default"),
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn backup_excludes_concurrent_workspace_selection() {
+    let base = tempfile::tempdir().unwrap();
+    let p = start(base.path());
+    let id = empty(&p, "另一本");
+    p.while_idle(|| {
+        assert!(p.select(&id).is_err());
+        Ok(())
+    })
+    .unwrap();
+    p.select(&id).unwrap();
+    assert!(p.while_idle::<()>(|| unreachable!()).is_err());
+    assert!(!p.finish(false).unwrap());
+    assert_eq!(p.while_idle(|| Ok(())), Ok(()));
 }
 
 #[test]

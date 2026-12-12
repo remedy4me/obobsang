@@ -111,7 +111,7 @@ jobs:
               sh "$PWD/target/debug/obobsang-siyuan" "$scenario" || failed=1
           done
           exit "$failed"
-      - name: Exercise native workspace import, restart and rollback
+      - name: Exercise native workspace import, restart, rollback and backup
         if: success() || failure()
         timeout-minutes: 10
         env:
@@ -122,7 +122,7 @@ jobs:
         run: |
           test -x target/debug/obobsang-siyuan
           failed=0
-          for script in renderer_workspace_desktop.py renderer_workspace_rollback_desktop.py; do
+          for script in renderer_workspace_desktop.py renderer_workspace_rollback_desktop.py renderer_workspace_backup_desktop.py; do
             echo "Running $script"
             dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
               sh -c 'exec python3 -B "tests/$1" --binary "$2" --private-display "$DISPLAY"' \

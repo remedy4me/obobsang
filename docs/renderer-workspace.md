@@ -5,6 +5,7 @@
 - **导入思源工作空间副本…** 先给副本起名，再在本机选择工作空间根目录、`data` 或单个思源笔记本目录。Linux 使用 GTK 的本地单目录选择器。选择器取消后没有导入记录。按“导入副本”后，桌面程序调用现有的 `Store::import_workspace`，只读源目录。完成后显示导入的笔记本和文档数，询问是否切换。取消切换仍保留刚导入的副本。
 - **新建工作空间** 在当前应用配置根下建立独立空本。名称必须唯一，最长 64 字，禁止路径分隔符、控制符和 HTML 特殊字符。最多 256 项，含默认项。
 - **切换** 在当前编辑与布局成功保存后写入下次启动选择，正常启动的应用随即重启。保存失败或取消时保留当前选择。原目录移动、断开或删除后，导入的副本仍可独立使用。这里没有双向同步、删除或覆盖命令。
+- **备份当前笔记库…（Linux）** 先确认所有编辑已保存，再在原生选择器中选一个应用配置之外的本地目录。程序为当前 `notes.sqlite` 创建并校验独立副本，不覆盖同名文件。取消不生成文件；有未确认编辑时停止，不会报告备份成功。SQLite 副本不等于完整工作空间备份，不包含独立设置、界面布局和未确认的编辑记录，也不代替思源 `data` 导出。
 
 ## 范围和保护
 
@@ -15,6 +16,7 @@
 {"action":"create","name":"私人笔记"}
 {"action":"import","name":"归档副本"}
 {"action":"switch","id":"default"}
+{"action":"backup"}
 ```
 
 `list` 返回当前标识、显示名称列表、自动重启标志和回退标志。新配置标识为 Rust 在私有配置目录中创建的 32 位随机字母数字串。切换时只接受已登记的标识。名称不是路径。源目录不会返回网页。导入仅覆盖现有导入器支持的文档和资源，不复制原版账号、插件、全部历史和用户设置。原生目录选择器目前仅支持 Linux。
@@ -39,14 +41,14 @@ node renderer/workspace.test.cjs
 
 最后一条需已准备原版源码及依赖，也可传入本地 `app/` 目录。桌面验证请使用临时 `OBOBSANG_PROFILE` 和合成工作空间，观察导入取消、导入统计、拒绝重名、文本编辑后切换、重启显示目标本、切回后编辑内容保留、带命令行导入时不自动重启。不要使用真实笔记做破坏性测试。
 
-Linux CI 在两个独立的显示和 D-Bus 会话中执行 [图形导入与重启](../tests/renderer_workspace_desktop.py)和 [失败回滚](../tests/renderer_workspace_rollback_desktop.py)。本机复测也应使用独立 Xvfb，并传入原版桌面二进制；不要让测试操作日常桌面。
+Linux CI 在各自独立的显示和 D-Bus 会话中执行[图形导入与重启](../tests/renderer_workspace_desktop.py)、[失败回滚](../tests/renderer_workspace_rollback_desktop.py)和[笔记库备份](../tests/renderer_workspace_backup_desktop.py)。本机复测也应使用独立 Xvfb，并传入原版桌面二进制；不要让测试操作日常桌面。
 
 ```sh
-for script in renderer_workspace_desktop.py renderer_workspace_rollback_desktop.py; do
+for script in renderer_workspace_desktop.py renderer_workspace_rollback_desktop.py renderer_workspace_backup_desktop.py; do
   dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
     sh -c 'python3 -B "tests/$1" --binary "$2" --private-display "$DISPLAY"' \
     sh "$script" "${CARGO_TARGET_DIR:-target}/debug/obobsang-siyuan" || exit 1
 done
 ```
 
-这两组检查不代替备份、导出后用原版重读或其他系统的桌面验收。
+这些检查不代替完整配置备份、导出后用原版重读或其他系统的桌面验收。

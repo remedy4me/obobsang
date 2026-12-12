@@ -110,6 +110,33 @@ function installSaves(ui) {
     }
     document.addEventListener("compositionstart",()=>{composing=true;},true);
     document.addEventListener("compositionend",()=>{composing=false;},true);
+    async function withSaved(operation) {
+        if(busy||composing)throw Error("请先完成当前操作或确认输入法中的文字。");
+        busy=true;
+        const body=document.body;
+        const inert=body.inert;
+        let timer;
+        try {
+            await settle();
+            if(composing)throw Error("请先确认输入法中的文字。");
+            if(document.activeElement instanceof HTMLElement)document.activeElement.blur();
+            body.inert=true;
+            try {
+                await Promise.race([flush(ui),new Promise((_,reject)=>{
+                    timer=window.setTimeout(()=>reject(Error("timeout")),30000);
+                })]);
+            } catch {
+                throw Error("未能确认保存，未创建备份。请先检查当前编辑。");
+            } finally {window.clearTimeout(timer);}
+            if(window.obobsangSaves.status().failures)
+                throw Error("部分编辑未保存，未创建备份。请先核对恢复记录。");
+            return await operation();
+        } finally {
+            body.inert=inert;
+            busy=false;
+        }
+    }
+    Object.defineProperty(window,"obobsangWithSaved",{value:withSaved});
     async function close(id) {
         if(busy) {
             await invoke("cancel",id).catch(problem);

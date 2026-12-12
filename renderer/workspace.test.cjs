@@ -35,6 +35,7 @@ global.window = {
         if (request.action==="list") return list;
         if (request.action==="import" && cancel) return null;
         if (request.action==="switch") return null;
+        if (request.action==="backup") return {name:"notes-backup-test.sqlite"};
         return {id:"new", name:request.name, books:1, notes:4};
     }}}
 };
@@ -69,5 +70,14 @@ const ui = {
     assert.equal(input.title,"新建工作空间");
     await input.onConfirm(" 空本 ",dialog);
     assert.deepEqual(requests.at(-1),{action:"create",name:"空本"});
+    let flushed=false;
+    window.obobsangWithSaved=async operation=>{flushed=true;return operation();};
+    assert(!workspaceItems(data,ui).some(item=>item.id==="backupLocal"));
+    workspaceItems({...data,backup:true},ui).find(item=>item.id==="backupLocal").click();
+    assert.match(confirm.text,/不包含设置/);
+    await confirm.confirm();
+    assert(flushed);
+    assert.deepEqual(requests.at(-1),{action:"backup"});
+    assert.match(messages.at(-1),/notes-backup-test\.sqlite/);
     console.log("Workspace menu, guarded import, cancellation, creation and switch passed");
 })().catch(error=>{console.error(error);process.exitCode=1;});

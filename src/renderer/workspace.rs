@@ -1,4 +1,7 @@
 //! Native-only workspace management for the SiYuan main window.
+#[cfg(target_os = "linux")]
+#[path = "workspace_backup.rs"]
+mod backup;
 #[path = "workspace_store.rs"]
 mod store;
 use serde_json::Value;
@@ -8,7 +11,11 @@ pub use store::Workspaces;
 use tauri::{Manager, WebviewWindow};
 
 #[cfg(target_os = "linux")]
-fn choose(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
+fn choose(
+    window: &WebviewWindow,
+    title: &'static str,
+    accept: &'static str,
+) -> Result<Option<PathBuf>, String> {
     use gtk::prelude::*;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
     let owner = window.clone();
@@ -19,10 +26,10 @@ fn choose(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
                 return;
             };
             let picker = gtk::FileChooserNative::new(
-                Some("选择思源工作空间或笔记本目录 · 只读导入为独立副本"),
+                Some(title),
                 Some(&parent),
                 gtk::FileChooserAction::SelectFolder,
-                Some("导入副本"),
+                Some(accept),
                 Some("取消"),
             );
             picker.set_modal(true);
@@ -42,7 +49,7 @@ fn choose(window: &WebviewWindow) -> Result<Option<PathBuf>, String> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn choose(_: &WebviewWindow) -> Result<Option<PathBuf>, String> {
+fn choose(_: &WebviewWindow, _: &'static str, _: &'static str) -> Result<Option<PathBuf>, String> {
     Err("本平台尚未提供原生目录选择器".into())
 }
 
@@ -60,7 +67,30 @@ pub(super) async fn renderer_workspace(
         match request {
             Request::List {} => profiles.list(),
             Request::Create { name } => profiles.create(&name, false, || Ok(None)),
-            Request::Import { name } => profiles.create(&name, true, || choose(&window)),
+            Request::Import { name } => profiles.create(&name, true, || {
+                choose(
+                    &window,
+                    "选择思源工作空间或笔记本目录 · 只读导入为独立副本",
+                    "导入副本",
+                )
+            }),
+            Request::Backup {} => {
+                #[cfg(target_os = "linux")]
+                {
+                    profiles.while_idle(|| {
+                        let Some(parent) = choose(&window, "选择笔记库备份的保存目录", "保存备份")?
+                        else {
+                            return Ok(Value::Null);
+                        };
+                        let state = window.state::<std::sync::Mutex<super::Kernel>>();
+                        let kernel = state.lock().map_err(|_| "工作空间不可用")?;
+                        let name = backup::save(&kernel.notes, profiles.dir(), &parent)?;
+                        Ok(serde_json::json!({"name": name}))
+                    })
+                }
+                #[cfg(not(target_os = "linux"))]
+                Err("本平台尚未提供笔记库备份选择器".into())
+            }
             Request::Switch { id } => {
                 profiles.select(&id)?;
                 if window.close().is_err() {
