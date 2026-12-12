@@ -1,6 +1,7 @@
 //! Explicit, bounded pull of changes from a previously agreed backup. No
 //! server writes. An ordinary local snapshot is never accepted as an anchor.
 mod files;
+pub mod pair;
 mod write;
 pub use files::Effect;
 
@@ -508,6 +509,7 @@ impl Service {
     fn reserve_update(&self) -> Result<Arc<State>> {
         let mut slot = self.slot();
         if slot.closed
+            || slot.pair.as_ref().is_some_and(pair::Lane::active)
             || slot.pull.as_ref().is_some_and(Lease::active)
             || slot
                 .worker

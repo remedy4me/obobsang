@@ -139,6 +139,15 @@ impl Database {
         cipher: &Aes256Gcm,
         signal: &Shared,
     ) -> Result<Candidate> {
+        self.capture_limited(base, cipher, signal, (MAX_FILES, MAX_BYTES))
+    }
+    pub(super) fn capture_limited(
+        &self,
+        base: Option<&Archive>,
+        cipher: &Aes256Gcm,
+        signal: &Shared,
+        limits: (usize, u64),
+    ) -> Result<Candidate> {
         let generation = self.version()?;
         let directory = private_dir(&self.profile)?;
         let root = directory.path().join("repo");
@@ -173,9 +182,14 @@ impl Database {
             }
         }
         let mut builder = Builder::new(&root, cipher, signal, previous)?;
+        let (mut files, mut remaining) = limits;
         self.store.export_contents(
             self.book,
-            &mut Target::Stream(&mut |path, bytes| builder.add(path, bytes)),
+            &mut Target::Stream(&mut |path, bytes| {
+                files = files.checked_sub(1).ok_or(LIMIT)?;
+                remaining = remaining.checked_sub(bytes.len() as u64).ok_or(LIMIT)?;
+                builder.add(path, bytes)
+            }),
         )?;
         tx.commit()?;
         let (contents, risks) = builder.finish(books)?;

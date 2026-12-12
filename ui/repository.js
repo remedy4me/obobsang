@@ -42,6 +42,8 @@ export function openRepository(api, book, bookName, updates) {
     const s3 = button("repoS3", "S3");
     const automatic = button("repoAutomatic", "自动备份");
     const pull = button("repoUpdates", "检查远端更新");
+    const pair = button("repoPair","双向自动同步");
+    pair.hidden = true;
     pull.hidden = automatic.hidden = true;
     const notebook = button("repoNotebook", "笔记本转换");
     const merge = button("repoMerge", "合并快照");
@@ -49,7 +51,7 @@ export function openRepository(api, book, bookName, updates) {
     editor.title = "在独立窗口解锁思源加密笔记本，编辑后另存为新加密副本";
     editor.hidden = true;
     merge.hidden = notebook.hidden = s3.hidden = dav.hidden = true;
-    modes.append(create, restore, dav, s3, merge, automatic, pull, notebook, editor);
+    modes.append(create, restore, dav, s3, merge, automatic, pull, pair, notebook, editor);
     api("transfer", {request:{kind:"supported"}}).then(support => {
         s3.hidden = dav.hidden = false;
         notebook.hidden = !support.notebooks;
@@ -57,6 +59,7 @@ export function openRepository(api, book, bookName, updates) {
         editor.hidden = !support.encrypted_editor;
         pull.hidden = !support.automatic || !updates;
         automatic.hidden = !support.automatic;
+        pair.hidden = !support.automatic || !updates?.pair;
         editor.onclick = async () => {
             if (busy || !panel.open) return;
             clearSecrets();
@@ -72,11 +75,12 @@ export function openRepository(api, book, bookName, updates) {
                 lock(false);
             }
         };
-        for (const item of [dav, s3, notebook, merge, automatic, pull]) item.onclick = () => {
+        for (const item of [dav, s3, notebook, merge, automatic, pull, pair]) item.onclick = () => {
             if (busy || !panel.open) return;
             clearSecrets();
             panel.close();
             if (item === pull) openAutomaticBackup(api, book, bookName, updates);
+            else if (item === pair) updates.pair(book,bookName);
             else if (item === automatic) openAutomaticBackup(api, book, bookName);
             else if (item === merge) openMerge(api);
             else openTransfer(api, item === notebook, support.downloads, item === s3);

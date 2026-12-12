@@ -161,7 +161,7 @@ pub(super) fn validate(store: &Store, selected: i64, batch: &Batch) -> Result<()
     Ok(())
 }
 
-fn bound(store: &Store, database: &Database) -> Result<()> {
+pub(super) fn bound(store: &Store, database: &Database) -> Result<()> {
     if !store.0.is_autocommit()
         || store.0.path().map(Path::new) != Some(&database.profile.join("notes.sqlite"))
     {
@@ -235,6 +235,17 @@ pub(super) fn apply(
     generation: i64,
     checkpoint: impl Fn() -> Result<()>,
 ) -> Result<Applied> {
+    apply_checked(store, database, batch, generation, false, checkpoint)
+}
+
+pub(super) fn apply_checked(
+    store: &Store,
+    database: &Database,
+    batch: &Batch,
+    generation: i64,
+    always_verify: bool,
+    checkpoint: impl Fn() -> Result<()>,
+) -> Result<Applied> {
     bound(store, database)?;
     let mut tx = rusqlite::Transaction::new_unchecked(&store.0, TransactionBehavior::Immediate)?;
     if generation != database.version()? || batch.is_empty() {
@@ -242,7 +253,7 @@ pub(super) fn apply(
     }
     validate(store, database.book, batch)?;
     let workspace = workspace(&tx, database.book)?;
-    let structural = !batch.effects.is_empty();
+    let structural = !batch.effects.is_empty() || always_verify;
     let mut changes = vec![];
     let mut removed = HashSet::new();
     // Collect every pre-move identity before the first parent changes.

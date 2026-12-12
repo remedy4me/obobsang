@@ -1,3 +1,4 @@
+import {serviceFields,selectedSite} from "./service-fields.js";
 import {openMerge} from "./snapshot-merge.js";
 // No persisted settings. Status never contains keys, passwords or account IDs.
 const phases = {
@@ -74,39 +75,10 @@ export function openAutomaticBackup(api, book, bookName, updates) {
     function fields() {
         clear();
         get("Fields").replaceChildren();
-        function field(id, caption, placeholder = "", secret = false) {
-            const label = document.createElement("label");
-            label.textContent = caption;
-            const node = document.createElement("input");
-            node.id = "auto" + id;
-            node.type = secret ? "password" : "text";
-            node.autocomplete = "off";
-            node.spellcheck = false;
-            node.placeholder = placeholder;
-            node.maxLength = secret ? 8192 : 4096;
-            node.setAttribute("autocapitalize", "off");
-            node.setAttribute("autocorrect", "off");
-            label.append(node);
-            get("Fields").append(label);
-        }
-        const s3 = val("Provider") === "s3";
-        field("Endpoint", s3 ? "S3 服务端点" : "WebDAV 根地址", "https://…");
-        if (s3) {
-            field("Region", "区域", "如 us-east-1");
-            field("Bucket", "专用桶名称");
-            const style = document.createElement("label");
-            style.innerHTML = '访问方式<select id="autoStyle"><option value="path">路径式</option><option value="virtual">虚拟主机式</option></select>';
-            get("Fields").append(style);
-            field("AccessKey", "访问密钥 ID", "", true);
-            field("Password", "签名密钥", "", true);
-            field("SessionToken", "临时会话令牌（可选）", "", true);
-        } else {
-            field("Directory", "相对同步目录", "如 notes");
-            field("Username", "用户名", "", true);
-            field("Password", "WebDAV 专用密码", "", true);
-        }
+        const {s3,field} = serviceFields("auto",get,val);
         if (updates) field("Base", "加密基线目录（上次备份停止或写回后保留的 repo 路径）", "绝对路径，需包含同级的加密凭据");
         else field("Expected", "上次下载或发布的版本号", "仅空仓库可留空");
+        if (updates?.base) get("Base").value=updates.base;
         field("Key", "仓库口令或密钥", "", true);
         field("Repeat", "再次输入仓库口令或密钥", "", true);
         get("Notice").textContent = (s3 ? "将向服务发送签名请求和临时令牌。使用桶内的 repo/。" :
@@ -254,10 +226,7 @@ export function openAutomaticBackup(api, book, bookName, updates) {
             get("Error").textContent = "两次仓库口令或密钥必须一致，且不能为空。";
             return;
         }
-        const site = {provider:val("Provider"), endpoint:val("Endpoint").trim()};
-        if (site.provider === "s3") Object.assign(site, {region:val("Region").trim(),bucket:val("Bucket").trim(),
-            path_style:val("Style") === "path",access_key:val("AccessKey"),secret_key:val("Password"),session_token:val("SessionToken") || null});
-        else Object.assign(site, {directory:val("Directory"),username:val("Username"),password:val("Password")});
+        const site = selectedSite(val);
         if (updates && agree) return checkRemote({kind:"agree",site,key:val("Key"),book});
         if (updates) return checkRemote({kind:"review",site,key:val("Key"),book,base:val("Base")});
         send({kind:"preview",site, key:val("Key"),expected:val("Expected").trim() || "empty", book, minutes:Number(val("Interval"))});

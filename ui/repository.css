@@ -100,3 +100,19 @@
 #updateDone label,#updateAccept{display:block;margin:10px 0}
 #updateResult input{display:block;width:100%;margin-top:4px}
 #autoAgree{display:block;width:100%;margin:8px 0;background:var(--active);padding:9px}
+#pairDialog{width:min(93vw,620px);max-height:92vh;overflow:auto}
+#pairDialog p{line-height:1.55;margin:9px 0;overflow-wrap:anywhere}
+#pairDialog p:empty{display:none}
+#pairDialog label{display:block;margin:12px 0}
+#pairDialog select{margin:0 6px;background:var(--side)}
+#pairDialog input:not([type=checkbox]){display:block;width:100%;margin-top:6px;border:1px solid var(--line);background:var(--paper)}
+#pairDialog input[type=checkbox]{accent-color:var(--accent);margin-right:6px}
+#pairDialog .row{flex-wrap:wrap}
+#pairDialog details{border-top:1px solid var(--line);margin-top:15px;padding-top:12px}
+#pairDialog summary{cursor:pointer}
+#pairDetails,#pairGrant,#pairUndo{padding:6px 14px;border-radius:9px;background:var(--side);margin:10px 0}
+#pairDetails pre{max-height:32vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap;font:inherit;font-size:13px;unicode-bidi:plaintext}
+#pairConfirm,#pairPreview,#pairCheck,#pairUndoApply{padding:10px;background:var(--accent);color:white}
+#pairStatus,#pairBadge{color:var(--accent);font-weight:600}
+#pairError{color:#b04530}
+@media(prefers-color-scheme:dark){#pairError{color:#f8a193}}

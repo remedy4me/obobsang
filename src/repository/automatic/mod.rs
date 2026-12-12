@@ -1,5 +1,6 @@
 //! Opt-in, session-only one-way snapshot backup. The worker owns every
 //! credential, never holds the editor's Store, and never applies a download.
+//! The separately confirmed two-way session is in pull::pair.
 pub mod pull;
 mod snapshot;
 use super::{
@@ -176,6 +177,7 @@ struct Slot {
     closed: bool,
     worker: Option<Worker>,
     pull: Option<pull::Lease>,
+    pair: Option<pull::pair::Lane>,
 }
 
 /// Bind an instance to one already-open desktop space, not a user-controlled
@@ -236,6 +238,9 @@ impl Service {
             ));
         }
         let mut slot = self.slot();
+        if slot.pair.as_ref().is_some_and(pull::pair::Lane::active) {
+            return Err(Error::Invalid("请先停止双向自动同步"));
+        }
         if slot.pull.as_ref().is_some_and(pull::Lease::active) {
             return Err(Error::Invalid("请先关闭检查更新窗口"));
         }
@@ -319,6 +324,7 @@ impl Service {
         let mut slot = self.slot();
         slot.closed = true;
         drop(slot.pull.take());
+        drop(slot.pair.take());
         if let Some(w) = slot.worker.take() {
             let _ = w.shared.command(Control::Stop);
             let _ = w.handle.join();

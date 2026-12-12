@@ -211,6 +211,40 @@ impl Remote {
         Ok(self.session().state()?.head)
     }
 
+    // An unattended session only accepts an unambiguous, conditionally
+    // writable catalogue with the current tip first and unique version IDs.
+    #[cfg(target_os = "linux")]
+    pub(super) fn ordered_versions(&self, expected: &str) -> Result<Vec<String>> {
+        self.checkpoint()?;
+        let dav = self.session();
+        dav.available()?;
+        let state = dav.expected(expected)?;
+        let id = state.head.latest.as_ref().ok_or(CONFLICT)?;
+        state.reference.as_ref().ok_or(CONFLICT)?.tag()?;
+        state.catalog.as_ref().ok_or(CONFLICT)?.tag()?;
+        let mut ids = HashSet::new();
+        if state.head.sequence_current == Some(false)
+            || state
+                .entries
+                .indexes
+                .first()
+                .is_none_or(|item| &item.id != id)
+            || state
+                .entries
+                .indexes
+                .iter()
+                .any(|item| !ids.insert(&item.id))
+        {
+            return Err(CONFLICT);
+        }
+        Ok(state
+            .entries
+            .indexes
+            .into_iter()
+            .map(|item| item.id)
+            .collect())
+    }
+
     // DejaVu has a catalog, not a parent chain. The local binding separately
     // certifies that this exact index previously agreed with the chosen scope.
     #[cfg(target_os = "linux")]
@@ -360,7 +394,7 @@ impl Remote {
     /// Publish the local tip. For a new remote, pass "empty"; otherwise use
     /// the token from the pull of the base snapshot. No automatic rebase.
     pub fn push(&self, repo: &Path, secret: &str, expected: &str) -> Result<Published> {
-        self.push_inner(repo, secret, expected, None)
+        self.push_inner(repo, secret, expected, None, &|| Ok(()))
     }
 
     pub fn review_upload(&self, repo: &Path, secret: &str, expected: &str) -> Result<UploadReview> {
@@ -383,7 +417,19 @@ impl Remote {
         expected: &str,
         confirmation: &str,
     ) -> Result<Published> {
-        self.push_inner(repo, secret, expected, Some(confirmation))
+        self.push_inner(repo, secret, expected, Some(confirmation), &|| Ok(()))
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn push_guarded(
+        &self,
+        repo: &Path,
+        secret: &str,
+        expected: &str,
+        confirmation: &str,
+        guard: &dyn Fn() -> Result<()>,
+    ) -> Result<Published> {
+        self.push_inner(repo, secret, expected, Some(confirmation), guard)
     }
 
     fn confirmation(&self, local: &Source<'_>, expected: &str) -> String {
@@ -428,6 +474,7 @@ impl Remote {
         secret: &str,
         expected: &str,
         confirmation: Option<&str>,
+        guard: &dyn Fn() -> Result<()>,
     ) -> Result<Published> {
         let cipher = key(secret)?;
         let local = Source::read(repo, &cipher, self)?;
@@ -438,12 +485,13 @@ impl Remote {
         let dav = self.session();
         self.review_base(&dav, expected, &local, &cipher)?;
         self.checkpoint()?;
+        guard()?;
         dav.prepare()?;
         self.checkpoint()?;
         dav.probe()?;
         self.checkpoint()?;
         let mut lease = dav.acquire()?;
-        let published = local.publish(&dav, &mut lease, &cipher, expected);
+        let published = local.publish(&dav, &mut lease, &cipher, expected, guard);
         let released = lease.release(&dav).is_ok();
         published.map(|mut report| {
             report.lease_released = released;
@@ -520,6 +568,7 @@ impl<'a> Source<'a> {
         lease: &mut Lease,
         cipher: &Aes256Gcm,
         expected: &str,
+        guard: &dyn Fn() -> Result<()>,
     ) -> Result<Published> {
         dav.expected(expected)?;
         let id = &self.index.id;
@@ -586,6 +635,8 @@ impl<'a> Source<'a> {
         lease.tick(dav, true)?;
         dav.remote.checkpoint()?;
         if state.head.latest.as_ref() != Some(id) {
+            guard()?;
+            dav.remote.checkpoint()?;
             let guard = condition(state.reference.as_ref())?;
             if let Err(e) = dav.put(LATEST, id.as_bytes(), guard) {
                 return Err(match e {

@@ -1345,12 +1345,28 @@ function jumpToBlock(id, block) {
 }
 $("deepSearch").onclick = () => transition(() =>
     openSearch(api, selectedBook(), $("search").value, jumpToBlock));
-$("repository").onclick = () => transition(() => {
+let pair = null;
+$("repository").onclick = () => transition(async () => {
+    if (win.label === "main" && !pair) {
+        const {pairedSync} = await import("./pair-sync.js");
+        pair = pairedSync(api,{
+            queue, notify,
+            clean:() => !dirty && !live.dirty && !live.composing && !$("editor").inert,
+            async changed(ids) {
+                changes.postMessage({subtree:true});
+                if (note && (!ids || ids.includes(note.id)) && !dirty && !live.dirty && !live.composing) {
+                    live.stop();
+                    await show(note.id);
+                }
+                await refresh();
+            }
+        });
+    }
     const book = books.find(b => b.id === selectedBook());
     const ready = () => !dirty && !live.dirty && !live.composing &&
         !document.querySelector("dialog[open]:not(#mergeDialog):not(#autoDialog):not(#repoDialog)");
     return openRepository(api,book?.id ?? null,book?.name,{
-        ready,
+        ready,pair,
         changed: () => queue(async () => {
             changes.postMessage({subtree:true});
             if (note && ready()) await show(note.id);

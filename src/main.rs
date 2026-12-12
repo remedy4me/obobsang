@@ -2065,6 +2065,13 @@ fn main() {
         .manage(obobsang::search::Sessions::default())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                #[cfg(target_os = "linux")]
+                if window.label() == "main"
+                    && let Some(service) =
+                        window.try_state::<obobsang::repository::automatic::Service>()
+                {
+                    let _ = service.pair_stop(&service.pair_status().session);
+                }
                 window.state::<Sessions>().close(window.label());
                 window.state::<Panels>().close(window.label());
                 window
@@ -2275,6 +2282,18 @@ fn main() {
                     window
                         .eval(include_str!("../tests/merge_desktop.js"))
                         .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_PAIR") {
+                    if window.label() == "main" {
+                        let source = fs::read_to_string(path).unwrap();
+                        window
+                            .eval(format!("window.pairJSON={};", json!(source)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/pair_sync_desktop.js"))
+                            .unwrap();
+                    }
                     return;
                 }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_UPDATES") {

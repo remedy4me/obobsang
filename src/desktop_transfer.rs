@@ -347,6 +347,9 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Update {
+    Pair {
+        request: Box<Pair>,
+    },
     Agree {
         site: Site,
         key: Secret,
@@ -399,6 +402,7 @@ impl Update {
                 .map_err(|_| Error::Invalid("当前笔记仍在保存或正在执行其他操作，请稍后再试"))
         };
         Ok(match self {
+            Self::Pair { request } => request.execute(service, store, single)?,
             Self::Agree {
                 site,
                 mut key,
@@ -452,6 +456,126 @@ impl Update {
             Self::Close => {
                 service.close_updates();
                 Value::Null
+            }
+        })
+    }
+}
+
+/// Separate IPC namespace: a backup confirmation cannot arm two-way writes.
+#[cfg(target_os = "linux")]
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Pair {
+    Status,
+    History,
+    Preview {
+        site: Site,
+        key: Secret,
+        book: i64,
+        minutes: u64,
+        saved: bool,
+    },
+    Confirm {
+        session: String,
+        confirmation: String,
+        inbound: bool,
+        outbound: bool,
+        saved: bool,
+    },
+    Probe {
+        session: String,
+        saved: bool,
+    },
+    Step {
+        session: String,
+        request: String,
+        saved: bool,
+    },
+    Stop {
+        session: String,
+    },
+    Undo {
+        session: String,
+        token: String,
+        saved: bool,
+    },
+}
+#[cfg(target_os = "linux")]
+impl Pair {
+    fn execute(
+        self,
+        service: &automatic::Service,
+        store: &Mutex<obobsang::Store>,
+        single: impl Fn() -> bool,
+    ) -> Result<Value> {
+        let ready = |session: &str, saved: bool| {
+            if !saved || !single() {
+                let _ = service.pair_stop(session);
+                return Err(Error::Invalid(
+                    "请先保存草稿并关闭其他编辑窗口，双向自动同步已停止",
+                ));
+            }
+            Ok(())
+        };
+        let writer = |session: &str| {
+            store.try_lock().map_err(|_| {
+                let _ = service.pair_stop(session);
+                Error::Invalid("笔记正在保存或处理，双向自动同步已停止，请重新核对")
+            })
+        };
+        Ok(match self {
+            Self::Status => json!(service.pair_status()),
+            Self::History => json!(service.pair_history()?),
+            Self::Preview {
+                site,
+                mut key,
+                book,
+                minutes,
+                saved,
+            } => {
+                ready("", saved)?;
+                json!(service.pair_preview(
+                    book,
+                    minutes,
+                    site.connect()?,
+                    zeroize::Zeroizing::new(std::mem::take(&mut key.0))
+                )?)
+            }
+            Self::Confirm {
+                session,
+                confirmation,
+                inbound,
+                outbound,
+                saved,
+            } => {
+                if !inbound || !outbound {
+                    return Err(Error::Invalid("请核对接收和发布两项授权"));
+                }
+                ready(&session, saved)?;
+                json!(service.pair_confirm(&session, &confirmation, single)?)
+            }
+            Self::Probe { session, saved } => {
+                ready(&session, saved)?;
+                json!(service.pair_probe(&session)?)
+            }
+            Self::Step {
+                session,
+                request,
+                saved,
+            } => {
+                ready(&session, saved)?;
+                let db = writer(&session)?;
+                json!(service.pair_step(&session, &request, &db, single)?)
+            }
+            Self::Stop { session } => json!(service.pair_stop(&session)?),
+            Self::Undo {
+                session,
+                token,
+                saved,
+            } => {
+                ready(&session, saved)?;
+                let db = writer(&session)?;
+                json!(service.pair_undo(&session, &token, &db, single)?)
             }
         })
     }

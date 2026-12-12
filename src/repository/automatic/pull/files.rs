@@ -34,7 +34,7 @@ pub(super) fn fingerprint(repo: &Archive) -> Result<[u8; 32]> {
     Ok(Sha256::digest(graph::local_index(&repo.root, &repo.tip)?).into())
 }
 
-fn inspect(
+pub(super) fn inspect(
     repo: &Archive,
     cipher: &Aes256Gcm,
     signal: &Shared,
@@ -66,7 +66,11 @@ pub(super) fn verify(repo: &Archive, cipher: &Aes256Gcm, signal: &Shared) -> Res
     inspect(repo, cipher, signal, |_| Ok(()))
 }
 
-fn decode(repo: &Archive, cipher: &Aes256Gcm, file: &Entry) -> Result<Zeroizing<Vec<u8>>> {
+pub(super) fn decode(
+    repo: &Archive,
+    cipher: &Aes256Gcm,
+    file: &Entry,
+) -> Result<Zeroizing<Vec<u8>>> {
     if file.size > 4 << 20 {
         return Err(LIMIT);
     }
@@ -327,10 +331,18 @@ fn private_assets(
 }
 
 pub(super) fn read(session: &Session, repo: &Archive, signal: &Shared) -> Result<Batch> {
-    let cipher = &session.cipher;
+    delta(&session.local.archive, repo, &session.cipher, signal)
+}
+
+pub(super) fn delta(
+    previous: &Archive,
+    repo: &Archive,
+    cipher: &Aes256Gcm,
+    signal: &Shared,
+) -> Result<Batch> {
     let mut old = Manifest::new();
     let mut old_docs = BTreeMap::new();
-    inspect(&session.local.archive, cipher, signal, |file| {
+    inspect(previous, cipher, signal, |file| {
         let path = file.path[1..].to_owned();
         if let Some(id) = document(&file.path)
             && old_docs.insert(id.to_owned(), path.clone()).is_some()
