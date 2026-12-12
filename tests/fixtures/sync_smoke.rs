@@ -37,6 +37,16 @@ pub fn fixture() -> Result<TempDir, Box<dyn Error>> {
         book.join(format!("{UPDATE}.sy")),
         document(UPDATE, "同步样本更新", "更新原始正文"),
     )?;
+    if std::env::var_os("OBOBSANG_TEST_SYNC_MOVES").is_some() {
+        fs::write(
+            book.join(format!("{PARENT}.sy")),
+            document(PARENT, "目标父文档", "目标正文"),
+        )?;
+        fs::write(
+            book.join(format!("{CHILD}.sy")),
+            document(CHILD, "另一待回收文档", "保留本地"),
+        )?;
+    }
     Ok(root)
 }
 
@@ -56,6 +66,15 @@ pub fn change(root: &Path) -> Result<(), Box<dyn Error>> {
     // Reject a second mutation or a preexisting directory link. Publish
     // files by replacement so existing file links cannot redirect writes.
     fs::create_dir(&branch)?;
+    if std::env::var_os("OBOBSANG_TEST_SYNC_MOVES").is_some() {
+        for id in [UPDATE, CHILD, CONFLICT] {
+            fs::rename(book.join(format!("{id}.sy")), root.join(format!("{id}.sy")))?;
+        }
+        let mut file = NamedTempFile::new_in(&branch)?;
+        file.write_all(document(UPDATE, "已移动并改名", "移动后的正文").as_bytes())?;
+        file.persist(branch.join(format!("{UPDATE}.sy")))?;
+        return Ok(());
+    }
     for (folder, id, title, text) in [
         (&book, CONFLICT, "同步样本冲突", "冲突源端正文"),
         (&book, UPDATE, "同步样本更新", "更新源端正文"),

@@ -1833,6 +1833,14 @@ fn main() {
                         json!(window.state::<tempfile::TempDir>().path())
                     ))
                     .unwrap();
+                if std::env::var_os("OBOBSANG_TEST_SYNC_MOVES").is_some() {
+                    if window.label() == "main" {
+                        window
+                            .eval(include_str!("../tests/sync_moves_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 window
                     .eval(include_str!("../tests/sync_desktop.js"))
                     .unwrap();

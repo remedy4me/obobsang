@@ -35,3 +35,6 @@
 #localSyncDialog[aria-busy=true]{cursor:progress}
 @media(max-width:560px){.sync-pair{grid-template-columns:minmax(0,1fr)}#localSyncDialog form{flex-direction:column;align-items:stretch}}
 @media(prefers-color-scheme:dark){#localSyncError{color:#f8a193}.sync-compare{color:var(--ink)}}
+#localSyncReplacements li{overflow-wrap:anywhere;margin:.5rem 0;unicode-bidi:isolate}
+#localSyncReplacements label{cursor:pointer}
+#localSyncDialog .sync-change[data-kind=missing] input{accent-color:#b44a27}

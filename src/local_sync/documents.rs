@@ -6,7 +6,11 @@ use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+#[path = "paths.rs"]
+mod paths;
+
 struct Existing {
+    title: String,
     id: i64,
     revision: i64,
     path: String,
@@ -29,6 +33,18 @@ pub(super) enum Target {
         parent: Option<Parent>,
         position: i64,
     },
+    Move {
+        id: i64,
+        revision: i64,
+        book: i64,
+        parent: Option<i64>,
+        branch: Vec<(i64, String)>,
+        changed: bool,
+    },
+    Recycle {
+        id: i64,
+        revision: i64,
+    },
     Replace {
         id: i64,
         revision: i64,
@@ -38,7 +54,7 @@ pub(super) enum Target {
 
 pub(super) struct Job {
     pub name: String,
-    pub update: Update,
+    pub update: Option<Update>,
     pub target: Target,
 }
 
@@ -47,6 +63,8 @@ impl Job {
         matches!(
             (&self.target, action),
             (Target::Add { .. }, Action::Add)
+                | (Target::Move { .. }, Action::Move)
+                | (Target::Recycle { .. }, Action::Recycle)
                 | (Target::Replace { local: false, .. }, Action::Update)
                 | (
                     Target::Replace { local: true, .. },
@@ -62,19 +80,20 @@ fn existing(
     hash: &mut Sha256,
 ) -> Result<BTreeMap<String, Existing>> {
     let mut stmt=db.prepare(
-        "SELECT n.id,n.source_id,n.source_path,n.revision,n.trash,n.source,h.digest,coalesce(h.revision,1),n.book,n.parent
+        "SELECT n.id,n.source_id,coalesce(p.path,n.source_path),n.revision,n.trash,
+                CASE WHEN h.note IS NULL THEN n.source END,h.digest,coalesce(h.revision,1),n.book,n.parent,
+                CASE WHEN EXISTS(SELECT 1 FROM book_flags f WHERE f.book=n.book AND (f.closed OR f.trashed))
+                  THEN '' ELSE n.title END
          FROM main.notes n JOIN main.books b ON b.id=n.book LEFT JOIN sync_heads h ON h.note=n.id
-         WHERE b.workspace=? AND (n.source_path IS NOT NULL OR EXISTS(
-             SELECT 1 FROM source_blocks WHERE block=b.source_path AND note=n.id
-         )) ORDER BY n.id")?;
+         LEFT JOIN sync_paths p ON p.note=n.id
+         WHERE b.workspace=? ORDER BY n.id")?;
     let mut rows = stmt.query([workspace])?;
     let mut notes = BTreeMap::new();
     while let Some(row) = rows.next()? {
-        // A generated notebook root may reuse an existing boxDoc.json, so
-        // creation need not bump a metadata revision. It still reserves the
-        // ID and invalidates the preview, but has no imported file to match.
+        // Local notes can add children or references to a pending removal.
+        // Hash their identity and version, never treat them as source files.
         if matches!(row.get_ref(2)?, rusqlite::types::ValueRef::Null) {
-            field(hash, b"local-notebook-document");
+            field(hash, b"local-note");
             hash.update(row.get::<_, i64>(0)?.to_le_bytes());
             hash.update(row.get::<_, i64>(3)?.to_le_bytes());
             continue;
@@ -92,6 +111,7 @@ fn existing(
         };
         let revision = row.get(3)?;
         let state = Existing {
+            title: row.get(10)?,
             id: row.get(0)?,
             path: row.get(2)?,
             revision,
@@ -169,8 +189,10 @@ pub(super) fn collect(
     preview: &mut Preview,
 ) -> Result<(Vec<Job>, bool, HashSet<Hash>)> {
     let mut originals = existing(db, workspace, hash)?;
+    let mut paths = paths::inspect(db, workspace, books, &originals, &source, affected)?;
     let mut changes = Vec::new();
     let mut ids = Ids::default();
+    let mut malformed = false;
     let mut docs = source.docs.into_iter().collect::<Vec<_>>();
     // A parent file sorts after its directory on some filesystems. Make
     // depth a primary key so both planning and insertion see ancestors first.
@@ -194,35 +216,56 @@ pub(super) fn collect(
             .and_then(|path| placed.get(path).copied());
         let in_tree = book.is_some() && (parent_name.is_none() || parent.is_some());
         let existing_id = previous.as_ref().map(|p| p.id);
-        let target = if let Some(old) = previous {
+        let target = if let Some(old) = &previous {
             if old.path != name {
-                preview.add("moved", old.path, &name);
-                continue;
-            }
-            let aligned = in_tree
-                && !old.trash
-                && book == Some(old.book)
-                && parent != Some(None)
-                && old.parent == parent.flatten();
-            if aligned {
-                placed.insert(name.clone(), Some(old.id));
-            }
-            if digest == old.baseline {
-                if old.local || !aligned {
-                    preview.add("local", name, "保留本地修改");
-                } else {
-                    preview.unchanged += 1;
+                let route = paths.moves.remove(&old.id).ok_or(super::STALE)?;
+                match route {
+                    Ok(branch) if in_tree && parent != Some(None) => Target::Move {
+                        id: old.id,
+                        revision: old.revision,
+                        book: old.book,
+                        parent: parent.flatten(),
+                        branch,
+                        changed: old.baseline != digest,
+                    },
+                    route => {
+                        let reason = route
+                            .err()
+                            .unwrap_or("目标父文档暂不可用，请先新增或处理其位置");
+                        preview.add(
+                            "moved",
+                            old.path.clone(),
+                            &format!("移至 {name} · {reason}"),
+                        );
+                        continue;
+                    }
                 }
-                continue;
-            }
-            if !aligned {
-                preview.add("conflict", name, "本地文档或祖先已移动、缺失或在回收站");
-                continue;
-            }
-            Target::Replace {
-                id: old.id,
-                revision: old.revision,
-                local: old.local,
+            } else {
+                let aligned = in_tree
+                    && !old.trash
+                    && book == Some(old.book)
+                    && parent != Some(None)
+                    && old.parent == parent.flatten();
+                if aligned {
+                    placed.insert(name.clone(), Some(old.id));
+                }
+                if digest == old.baseline {
+                    if old.local || !aligned {
+                        preview.add("local", name, "保留本地修改");
+                    } else {
+                        preview.unchanged += 1;
+                    }
+                    continue;
+                }
+                if !aligned {
+                    preview.add("conflict", name, "本地文档或祖先已移动、缺失或在回收站");
+                    continue;
+                }
+                Target::Replace {
+                    id: old.id,
+                    revision: old.revision,
+                    local: old.local,
+                }
             }
         } else {
             let Some(book) = book.filter(|_| in_tree) else {
@@ -237,6 +280,7 @@ pub(super) fn collect(
                     |r| r.get::<_, bool>(0),
                 )?
             {
+                malformed = true;
                 preview.add("added", name, "文档 ID 无效或已存在");
                 continue;
             }
@@ -264,6 +308,7 @@ pub(super) fn collect(
         let (raw, draft) = match update.parse(bytes) {
             Ok(doc) => doc,
             Err(Error::Invalid(reason)) if existing_id.is_none() => {
+                malformed = true;
                 preview.add("added", name, reason);
                 continue;
             }
@@ -307,22 +352,80 @@ pub(super) fn collect(
         if existing_id.is_none() && blocked.is_none() {
             placed.insert(name.clone(), None);
         }
+        let mut title = draft.title;
+        let mut display = name.clone();
+        if let Some(Existing {
+            path: old_path,
+            title: old_title,
+            ..
+        }) = previous
+        {
+            if title != old_title {
+                title = format!("改名「{old_title}」→「{title}」");
+            }
+            if let Target::Move {
+                branch, changed, ..
+            } = &target
+            {
+                display = old_path;
+                let contents = if *changed {
+                    "，同时采用源内容"
+                } else {
+                    ""
+                };
+                title = format!("{title} · 移至 {name}（共 {} 篇{contents}）", branch.len());
+            }
+        }
         changes.push(Candidate {
             job: Job {
-                name,
+                name: display,
                 target,
-                update,
+                update: Some(update),
             },
-            title: draft.title,
+            title,
             blocked,
         });
     }
     matching &= originals.is_empty();
-    for (_, old) in originals {
-        preview.add("missing", old.path, "源文档缺失，本地保留");
-    }
-
     let mut jobs = Vec::new();
+    let unavailable = super::links::indirect(
+        db,
+        workspace,
+        originals
+            .values()
+            .map(|old| old.id)
+            .filter(|id| !paths.blocked.contains_key(id)),
+    )?;
+    for id in unavailable {
+        paths.blocked.insert(id, "文档可能被链接、闪卡或数据库引用");
+    }
+    for (_, old) in originals {
+        if malformed {
+            paths
+                .blocked
+                .entry(old.id)
+                .or_insert("存在无法识别的来源文档，暂不能判断删除");
+        }
+        if let Some(reason) = paths.blocked.get(&old.id) {
+            preview.add("missing", old.path, &format!("{} · {reason}", old.title));
+            continue;
+        }
+        preview.changes.push(Change {
+            kind: "missing",
+            path: old.path.clone(),
+            selectable: true,
+            parent: None,
+            detail: format!("{} · 源目录中缺失，可移入本地回收站", old.title),
+        });
+        jobs.push(Job {
+            name: old.path,
+            update: None,
+            target: Target::Recycle {
+                id: old.id,
+                revision: old.revision,
+            },
+        });
+    }
     let mut available = HashSet::new();
     for (index, change) in changes.into_iter().enumerate() {
         let Candidate {
@@ -334,6 +437,8 @@ pub(super) fn collect(
             blocked = Some("文档或块 ID 重复，无法安全更新");
         }
         let (kind, parent) = match &job.target {
+            Target::Move { .. } => ("moved", None),
+            Target::Recycle { .. } => unreachable!(),
             Target::Replace { local, .. } => (
                 if *local || blocked.is_some() {
                     "conflict"
@@ -362,7 +467,15 @@ pub(super) fn collect(
             path: job.name.clone(),
             selectable: blocked.is_none(),
             parent,
-            detail: blocked.map(String::from).unwrap_or(title),
+            detail: if let Some(reason) = blocked {
+                if kind == "moved" {
+                    format!("{title} · {reason}")
+                } else {
+                    reason.to_owned()
+                }
+            } else {
+                title
+            },
         });
         if blocked.is_none() {
             if kind == "update" {

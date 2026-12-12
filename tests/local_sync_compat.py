@@ -115,6 +115,10 @@ def check_kernel(folder, app, kernel, ids, port):
             if Path(info["workspaceDir"]).resolve() != workspace.resolve():
                 raise RuntimeError("unexpected SiYuan workspace")
             check_documents(post, ids)
+            if "gone" in ids:
+                for target in ids["gone"].values():
+                    if post("block/checkBlockExist", id=target):
+                        raise AssertionError("recycled block unexpectedly reappeared")
             print(f"SiYuan {info['siyuanVer']} verified four documents, three levels, two links "
                   "and backlinks.")
         finally:

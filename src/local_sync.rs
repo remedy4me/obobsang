@@ -31,6 +31,9 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS sync_heads (
             note INTEGER PRIMARY KEY REFERENCES notes(id), revision INTEGER NOT NULL, digest BLOB NOT NULL
          );
+         CREATE TABLE IF NOT EXISTS sync_paths(
+            note INTEGER PRIMARY KEY REFERENCES notes(id), path TEXT NOT NULL
+         );
          CREATE TABLE IF NOT EXISTS sync_additions(
             note INTEGER PRIMARY KEY REFERENCES notes(id)
          );"
@@ -75,6 +78,8 @@ pub enum Action {
     Add,
     KeepLocal,
     UseSource,
+    Move,
+    Recycle,
 }
 
 #[derive(Debug, Deserialize)]
@@ -102,6 +107,7 @@ struct Plan {
     root: PathBuf,
     jobs: Vec<documents::Job>,
     offered: HashSet<Hash>,
+    source_stamp: Hash,
 }
 
 #[derive(Default)]
@@ -130,6 +136,21 @@ fn relative(base: &Path, path: &Path) -> Result<String> {
 }
 
 impl Scan {
+    fn stamp(&self) -> Hash {
+        let mut stamp = Sha256::new();
+        stamp.update((self.docs.len() as u64).to_le_bytes());
+        for (path, digest) in self
+            .docs
+            .values()
+            .map(|(p, h)| (p, h))
+            .chain(self.resources.iter())
+        {
+            field(&mut stamp, path.as_bytes());
+            stamp.update(digest);
+        }
+        stamp.finalize().into()
+    }
+
     fn resource(&mut self, file: &Path) -> Result<()> {
         let meta = fs::symlink_metadata(file)?;
         if !meta.is_file() || meta.len() > 256 * 1024 * 1024 {
@@ -362,11 +383,23 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
     }
     let mut source = Scan::source(&root)?;
     let mut hash = Sha256::new();
-    hash.update(b"obobsang/local-sync/selection/v2");
+    hash.update(b"obobsang/local-sync/selection/v3");
     hash.update(fingerprint);
     hash.update(book.to_le_bytes());
     hash.update(workspace.to_le_bytes());
     hash.update([saved.is_some() as u8]);
+    // Include hidden notebooks too. Closing and reopening a notebook
+    // must invalidate an outstanding consent, even if the tree matches.
+    {
+        let mut stmt = db.prepare("SELECT b.id,coalesce(f.version,0),coalesce(f.closed,0),coalesce(f.trashed,0)
+            FROM main.books b LEFT JOIN book_flags f ON b.id=f.book WHERE b.workspace=? ORDER BY b.id")?;
+        let mut rows = stmt.query([workspace])?;
+        while let Some(row) = rows.next()? {
+            for i in 0..4 {
+                hash.update(row.get::<_, i64>(i)?.to_le_bytes());
+            }
+        }
+    }
     // Only a configuration present in the immutable snapshot establishes
     // provenance. A local book can later collide with a new source folder.
     let mut books = BTreeMap::new();
@@ -393,15 +426,8 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
     if !books.keys().any(|path| source.books.contains(path)) {
         return Err(Error::Invalid("源目录没有与导入时匹配的笔记本"));
     }
-    for (path, digest) in source
-        .docs
-        .values()
-        .map(|(p, h)| (p, h))
-        .chain(source.resources.iter())
-    {
-        field(&mut hash, path.as_bytes());
-        hash.update(digest);
-    }
+    let source_stamp = source.stamp();
+    hash.update(source_stamp);
     let mut preview = Preview {
         binding: saved.is_none(),
         ready: 0,
@@ -519,6 +545,7 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
         preview,
         jobs,
         offered,
+        source_stamp,
         workspace,
         root,
     })
@@ -571,14 +598,16 @@ impl Store {
             .iter()
             .find(|job| job.name == document)
             .ok_or(INVALID_CHOICE)?;
-        let Target::Replace {
-            id, local: true, ..
-        } = job.target
-        else {
-            return Err(INVALID_CHOICE);
+        let id = match job.target {
+            Target::Replace {
+                id, local: true, ..
+            }
+            | Target::Move { id, .. } => id,
+            _ => return Err(INVALID_CHOICE),
         };
         let note = self.get(id)?;
-        let (_, mut incoming) = job.update.parse(job.update.read()?)?;
+        let update = job.update.as_ref().ok_or(INVALID_CHOICE)?;
+        let (_, mut incoming) = update.parse(update.read()?)?;
         let mut local = crate::Draft {
             title: note.title,
             body: note.body,
@@ -645,10 +674,14 @@ impl Store {
         if plan.preview.binding {
             record_source(&tx, plan.workspace, &plan.root)?;
         }
+        let structural = selected
+            .values()
+            .any(|a| matches!(a, Action::Move | Action::Recycle));
         let mut ids = Vec::with_capacity(selected.len());
         let mut inserted = BTreeMap::new();
         let mut removed = HashSet::new();
         let mut changed = Vec::new();
+        let mut recycled = Vec::new();
         for job in plan.jobs {
             let Some(action) = selected.remove(&job.name) else {
                 continue;
@@ -656,7 +689,26 @@ impl Store {
             if !job.accepts(action) {
                 return Err(INVALID_CHOICE);
             }
-            let (raw, draft) = job.update.parse(job.update.read()?)?;
+            if let Target::Recycle { id, revision } = job.target {
+                if crate::notebook::document_book(&tx, id)?.is_some()
+                    || tx.execute(
+                        "UPDATE main.notes SET trash=1,revision=revision+1,updated=unixepoch()
+                        WHERE id=?1 AND revision=?2 AND trash=0
+                        AND NOT EXISTS(SELECT 1 FROM main.notes WHERE parent=?1)",
+                        (id, revision),
+                    )? != 1
+                {
+                    return Err(STALE);
+                }
+                // Keep the baseline unchanged. Restoring this note manually
+                // is a local decision and must not trigger another removal.
+                removed.extend(crate::blocks::removed_ids(&tx, id, "{}")?);
+                recycled.push(id);
+                ids.push(id);
+                continue;
+            }
+            let update = job.update.ok_or(INVALID_CHOICE)?;
+            let (raw, draft) = update.parse(update.read()?)?;
             let (id, head) = match job.target {
                 Target::Add {
                     key,
@@ -681,6 +733,33 @@ impl Store {
                     inserted.insert(job.name, id);
                     (id, 1)
                 }
+                Target::Recycle { .. } => unreachable!(),
+                Target::Move {
+                    id,
+                    revision,
+                    book,
+                    parent,
+                    branch,
+                    changed: content,
+                } => {
+                    // A text edit and a move are distinct revisions, as
+                    // when done manually. Both succeed or both roll back.
+                    let current = if content {
+                        removed.extend(crate::blocks::removed_ids(&tx, id, &raw)?);
+                        self.write_revision(id, revision, draft, Some(raw))?
+                    } else {
+                        revision
+                    };
+                    Store::move_note_in(&tx, id, current, parent, book)?;
+                    let mut save = tx.prepare_cached(
+                        "INSERT INTO sync_paths(note,path) VALUES(?,?)
+                        ON CONFLICT(note) DO UPDATE SET path=excluded.path",
+                    )?;
+                    for (note, path) in branch {
+                        save.execute((note, path))?;
+                    }
+                    (id, current + 1)
+                }
                 // Revision zero cannot match any saved note. This acknowledges
                 // this exact digest without making the next conflict automatic.
                 Target::Replace { id, .. } if action == Action::KeepLocal => (id, 0),
@@ -692,7 +771,7 @@ impl Store {
             tx.execute(
                 "INSERT INTO sync_heads(note,revision,digest) VALUES(?,?,?)
                 ON CONFLICT(note) DO UPDATE SET revision=excluded.revision,digest=excluded.digest",
-                params![id, head, job.update.hash],
+                params![id, head, update.hash],
             )?;
             if action != Action::KeepLocal {
                 changed.push(id);
@@ -704,6 +783,21 @@ impl Store {
         }
         links::check(&tx, plan.workspace, &removed)?;
         links::check_incoming(&tx, plan.workspace, &changed, &plan.offered)?;
+        if !recycled.is_empty()
+            && !changed.is_empty()
+            && !links::indirect(&tx, plan.workspace, recycled.into_iter())?.is_empty()
+        {
+            return Err(Error::Invalid("新内容引用了待回收文档，已取消本次同步"));
+        }
+        // Neither the absence of a file nor an entire moved subtree can
+        // be validated by reading the root .sy alone. Recheck before commit
+        // so files that reappear during a long batch roll back all changes.
+        if structural
+            && (source_dir(path)?.canonicalize()? != plan.root
+                || Scan::source(&plan.root)?.stamp() != plan.source_stamp)
+        {
+            return Err(STALE);
+        }
         tx.commit()?;
         Ok(ids)
     }
