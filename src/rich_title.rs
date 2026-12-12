@@ -24,7 +24,10 @@ fn invalid() -> Error {
 
 // Walk only node headers and Children. In particular, a custom property
 // called DocumentTitle or a string containing that word is not an envelope.
-struct Source<'a>(Option<&'a RawValue>);
+struct Source<'a> {
+    title: Option<&'a RawValue>,
+    children_array: bool,
+}
 
 impl<'de> Deserialize<'de> for Source<'de> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
@@ -41,7 +44,7 @@ impl<'de> Deserialize<'de> for Source<'de> {
                 let mut title = None;
                 let mut spec = None;
                 let mut kind = None;
-                let mut children = false;
+                let mut children_array = None;
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
                         "DocumentTitle" if title.is_none() => {
@@ -49,10 +52,12 @@ impl<'de> Deserialize<'de> for Source<'de> {
                         }
                         "Spec" if spec.is_none() => spec = Some(map.next_value::<String>()?),
                         "Type" if kind.is_none() => kind = Some(map.next_value::<String>()?),
-                        "Children" if !children => {
-                            children = true;
-                            let nodes = map.next_value::<Vec<Source>>()?;
-                            if nodes.iter().any(|n| n.0.is_some()) {
+                        "Children" if children_array.is_none() => {
+                            // Legacy body leaves may store a nil slice. Track
+                            // presence separately so null cannot hide a duplicate.
+                            let nodes = map.next_value::<Option<Vec<Source>>>()?;
+                            children_array = Some(nodes.is_some());
+                            if nodes.is_some_and(|nodes| nodes.iter().any(|n| n.title.is_some())) {
                                 return Err(de::Error::custom("nested title"));
                             }
                         }
@@ -67,7 +72,10 @@ impl<'de> Deserialize<'de> for Source<'de> {
                 {
                     return Err(de::Error::custom("invalid title owner"));
                 }
-                Ok(Source(title))
+                Ok(Source {
+                    title,
+                    children_array: children_array.unwrap_or(false),
+                })
             }
         }
         d.deserialize_map(Header)
@@ -82,9 +90,12 @@ fn reserved(key: &str) -> bool {
 
 /// Validate raw input before conversion to Value can hide duplicate keys.
 pub fn parse_source(raw: &str) -> Result<Option<RichTitle>> {
-    let Source(source) =
+    let source: Source =
         serde_json::from_str(raw.trim_start_matches('\u{feff}')).map_err(|_| invalid())?;
-    source.map(|s| parse_envelope(s.get())).transpose()
+    if !source.children_array {
+        return Err(invalid());
+    }
+    source.title.map(|s| parse_envelope(s.get())).transpose()
 }
 
 /// For trees that have already passed the duplicate-key checks at import.
@@ -102,11 +113,17 @@ pub fn read(root: &Value) -> Result<Option<RichTitle>> {
             return Err(invalid());
         }
         if let Some(children) = fields.get("Children") {
+            if depth > 0 && children.is_null() {
+                return Ok(());
+            }
             for child in children.as_array().ok_or_else(invalid)? {
                 check(child, depth + 1)?;
             }
         }
         Ok(())
+    }
+    if !root["Children"].is_array() {
+        return Err(invalid());
     }
     check(root, 0)?;
     let Some(source) = root.get("DocumentTitle") else {

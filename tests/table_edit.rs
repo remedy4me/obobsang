@@ -360,3 +360,39 @@ fn reject_large_combined_creations_and_invalidate_cache_on_shift() {
     assert!(db.edit(id, revision, vec![cell(), insert, cell()]).is_err());
     assert_eq!(prior, db.document(id, revision).unwrap());
 }
+
+#[test]
+fn individual_and_workspace_export_use_reimportable_compact_tables() {
+    let (db, id, revision) = markdown();
+    let current = db
+        .edit(
+            id,
+            revision,
+            vec![edit(
+                json!({"kind":"create","index":1,"rows":64,"columns":10}),
+            )],
+        )
+        .unwrap();
+    let (key, bytes) = db.sy_bytes(id, current).unwrap();
+    let doc = db.document(id, current).unwrap();
+    assert_eq!(bytes, serde_json::to_vec(&doc).unwrap());
+    assert!(serde_json::to_vec_pretty(&doc).unwrap().len() > bytes.len() * 2);
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path().join("workspace");
+    db.export_current(1, &out).unwrap();
+    let book_dir = std::fs::read_dir(&out)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    assert_eq!(
+        std::fs::read(book_dir.join(format!("{key}.sy"))).unwrap(),
+        bytes
+    );
+    let mut target = Store::open(":memory:").unwrap();
+    let copy = target
+        .import(1, vec![String::from_utf8(bytes).unwrap()])
+        .unwrap()[0];
+    assert_eq!(target.document(copy, 1).unwrap(), doc);
+}

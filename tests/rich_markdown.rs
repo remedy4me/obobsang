@@ -93,7 +93,10 @@ fn table_projection_keeps_cell_boundaries_and_multiline_code() {
             ]}
         ]),
     );
-    assert!(md.ends_with("| - **一**<br>`a \\| b`<br>`c < d` | a\\|b<br>&lt;span data-type=\"text\">c&lt;/span> |"), "{md}");
+    assert!(
+        md.ends_with("| - **一**<br>`a \\| b`<br>`c < d` | [富文本单元格，详见 .sy] |"),
+        "{md}"
+    );
     let events = Parser::new_ext(&md, Options::ENABLE_TABLES).collect::<Vec<_>>();
     assert_eq!(
         events
@@ -111,5 +114,55 @@ fn table_projection_keeps_cell_boundaries_and_multiline_code() {
         if let Event::Html(html) | Event::InlineHtml(html) = event {
             assert_eq!(html.as_ref(), "<br>");
         }
+    }
+}
+
+fn export_cell(source: &str, projection: Value) -> String {
+    export(
+        json!([{"Type":"NodeText","Data":"表"}]),
+        json!([{"Type":"NodeTable","Children":[
+            {"Type":"NodeTableRow","Children":[{"Type":"NodeTableCell",
+                "TableCellRich":{"spec":1,"format":"kramdown","content":source},
+                "Children":projection}]}
+        ]}]),
+    )
+}
+
+#[test]
+fn simple_cell_source_supersedes_a_stale_projection() {
+    for (source, expected) in [
+        ("新文字 & 甲|乙\r\n第二行", "新文字 &amp; 甲\\|乙<br>第二行"),
+        ("- **最新**\n- *内容*", "- **最新**<br>- *内容*"),
+        ("3. 甲\n4. 乙", "3. 甲<br>4. 乙"),
+        ("__格式__ 与 _强调_", "**格式** 与 *强调*"),
+        ("", ""),
+    ] {
+        for projection in [json!([]), json!([{"Type":"NodeText","Data":"过期数据"}])] {
+            let md = export_cell(source, projection);
+            assert_eq!(md, format!("# 表\n\n| {expected} |\n| --- |"));
+        }
+    }
+}
+
+#[test]
+fn private_kramdown_never_falls_back_to_source() {
+    for source in [
+        r#"注释{: id="20260921000000-code001" custom-note="保密内容"}"#,
+        r#"<span data-type="inline-memo" data-inline-memo-content="保密内容">注释</span>"#,
+        r#"注释&#123;: custom-note="保密内容"&#125;"#,
+        r#"((20260921000000-code001 '保密内容'))"#,
+        r#"[注释](assets/a.png "保密内容")"#,
+    ] {
+        let empty = export_cell(source, json!([]));
+        assert_eq!(empty, "# 表\n\n| [富文本单元格，详见 .sy] |\n| --- |");
+        let visible = export_cell(
+            source,
+            json!([
+                {"Type":"NodeTextMark","TextMarkType":"inline-memo strong","TextMarkTextContent":"注释","TextMarkInlineMemoContent":"隐藏"},
+                {"Type":"NodeKramdownSpanIAL","Data":"隐藏"},
+                {"Type":"NodeInlineHTML","Data":"隐藏"}
+            ]),
+        );
+        assert_eq!(visible, "# 表\n\n| **注释** |\n| --- |");
     }
 }

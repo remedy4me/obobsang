@@ -1,6 +1,7 @@
 const types = {
     NodeDocument:"文档标题", NodeHeading:"标题块", NodeParagraph:"段落",
-    NodeCodeBlock:"代码", NodeMathBlock:"公式", NodeTable:"表格", NodeHTMLBlock:"HTML"
+    NodeCodeBlock:"代码", NodeMathBlock:"公式", NodeTable:"表格", NodeHTMLBlock:"HTML",
+    NodeImage:"图片识别文字（OCR）"
 };
 
 function create(tag, id, text) {
@@ -25,7 +26,7 @@ export async function openSearch(api,book,query,onSelect) {
     const text = create("input","searchText");
     text.type = "search";
     text.value = query || "";
-    text.placeholder = "搜索标题或块内文字";
+    text.placeholder = "搜索标题、块内文字或图片识别文字";
     const submit = create("button","searchSubmit","搜索");
     const notebook = create("select","searchBook");
     notebook.append(new Option("全部笔记本",""),...books.map(b => new Option(b.name,b.id)));

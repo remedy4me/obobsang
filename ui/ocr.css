@@ -1,0 +1,32 @@
+#ocrDialog{width:min(94vw,680px);max-height:92vh;overflow:auto;padding:14px 22px 20px}
+#ocrDialog:has(#ocrImage:not([hidden])){width:min(94vw,970px)}
+#ocrDialog h3{margin:6px 0}
+#ocrPath,#ocrPrivacy,#ocrStatus,#ocrSize,#ocrLanguages{font-size:13px;color:var(--muted);line-height:1.55}
+#ocrPath{overflow-wrap:anywhere;margin:4px 0 14px}
+#ocrWorkspace{display:flex;gap:18px}
+#ocrWorkspace>div{min-width:0;flex:1}
+#ocrDialog #ocrImage{flex:0 1 40%;background:var(--side);border-radius:10px;overflow:auto;max-height:58vh}
+#ocrImage img{display:block;margin:auto;max-width:100%;object-fit:contain}
+#ocrOptions{margin:0;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+#ocrOptions legend,#ocrDialog label{font-size:13px;font-weight:600}
+#ocrLanguages{display:flex;gap:6px;flex-wrap:wrap;max-height:14vh;overflow:auto}
+#ocrLanguages label{cursor:pointer;background:var(--side);padding:5px 9px;border-radius:6px;overflow-wrap:anywhere}
+#ocrLanguages label:has(input:checked){background:var(--active);color:var(--ink)}
+#ocrLanguages input{margin:0 6px 0 0;vertical-align:middle;accent-color:var(--accent)}
+#ocrDialog button{white-space:nowrap}
+#ocrDialog textarea{display:block;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--paper);padding:10px;font-size:16px;line-height:1.55;resize:vertical;min-height:72px;max-height:38vh;margin-top:6px}
+#ocrDialog textarea:focus{outline:2px solid var(--accent)}
+#ocrReview{padding:10px;margin-top:10px;border-radius:8px;background:var(--side)}
+#ocrRecognize,#ocrUse{background:var(--active)}
+#ocrRecognize{margin:10px 0}
+#ocrActions,#ocrDecision{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+#ocrStatus,#ocrDecision span{margin-right:auto}
+#ocrSave{color:white;background:var(--accent);padding:9px 16px}
+#ocrError{overflow-wrap:anywhere}
+#ocrError:empty{display:none}
+#ocrDialog :is(#ocrError,.ocr-over){color:#a3382b}
+:root[data-scheme=dark] #ocrDialog :is(#ocrError,.ocr-over){color:#f8a193}
+#ocrDiscard{background:#a3382b;color:white}
+@media(max-width:800px){#ocrWorkspace{flex-direction:column;gap:8px}#ocrDialog #ocrImage{flex:auto;max-height:22vh}#ocrImage img{max-height:22vh}}
+#reader .ocr-open{display:block;font-size:13px;background:var(--side);color:var(--ink);margin-top:6px}
+#reader .ocr-open:hover{background:var(--active)}

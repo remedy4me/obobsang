@@ -10,13 +10,14 @@ import {titleEditor} from "./title-edit.js";
 import {attributeEditor} from "./attributes.js";
 import {openRepository} from "./repository.js";
 import {openGraph} from "./graph.js";
+import {ocrDialog} from "./ocr.js";
 import {reader} from "./reader.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["import_text","save_attributes","edit_title","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
@@ -122,6 +123,7 @@ async function loadBooks(selected) {
 
 const preview = installPreview(api);
 const finder = documentFind();
+const openOCR = ocrDialog(api, () => refresh());
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
     const id = await api("resolve", {id:note.id, target:targetId});
     if (!id) return notify("目标块尚未导入或已在回收站");
@@ -137,7 +139,10 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
     const file = resources.find(r => ("/" + r.path).endsWith("/storage/av/" + avId + ".json"));
     if (file) await openTable(api,file);
     else notify("此工作空间中缺少对应数据库文件");
-}), id => queue(async () => notify("已保存到 " + await api("download", {id}))));
+}), id => queue(async () => notify("已保存到 " + await api("download", {id}))), asset => {
+    const id = note.id;
+    return transition(() => note?.id === id && !note.trash && openOCR(id, asset));
+});
 
 function hasDynamicAnchor(node) {
     return node.TextMarkBlockRefSubtype === "d" || !!node.Children?.some(hasDynamicAnchor);
@@ -470,6 +475,10 @@ queue(async () => {
     await win.onCloseRequested(event => {
         event.preventDefault();
         if (document.querySelector('dialog[aria-busy="true"]')) return;
+        if ($("ocrDialog")?.open) {
+            $("ocrError").textContent = "请先保存或关闭图片文字校对";
+            return;
+        }
         if ($("titleEditor")?.open) {
             $("titleError").textContent = "请先保存或关闭标题编辑器";
             return;

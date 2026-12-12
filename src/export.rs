@@ -44,6 +44,19 @@ fn destination(id: i64, docs: &HashMap<i64, Document>, book: &str) -> Result<Str
 }
 
 impl Store {
+    // Pretty-printing a deeply nested table can more than double the
+    // serialized size. The native reader accepts compact JSON, and the
+    // same limit must apply both to individual files and whole notebooks.
+    pub fn sy_bytes(&self, id: i64, revision: i64) -> Result<(String, Vec<u8>)> {
+        let doc = self.document(id, revision)?;
+        let key = doc["ID"]
+            .as_str()
+            .ok_or(Error::Invalid("文档缺少 ID"))?
+            .to_owned();
+        let bytes = serde_json::to_vec(&doc).map_err(|_| Error::Invalid("无法序列化文档"))?;
+        crate::siyuan::check_size(bytes.len())?;
+        Ok((key, bytes))
+    }
     fn write_book(
         &self,
         book: i64,
@@ -86,8 +99,7 @@ impl Store {
             if let Some(src) = doc.source.as_ref().and_then(|s| s.strip_suffix(".sy")) {
                 moved.insert(src.to_owned(), target.clone());
             }
-            let payload = serde_json::to_vec_pretty(&self.document(id, doc.revision)?)
-                .map_err(|_| Error::Invalid("无法序列化文档"))?;
+            let (_, payload) = self.sy_bytes(id, doc.revision)?;
             write_file(output, &format!("{target}.sy"), &payload)?;
         }
         let mut assets = self.0.prepare(
@@ -110,6 +122,7 @@ impl Store {
         )?;
         fs::create_dir(output)?;
         let mut moved = HashMap::new();
+        let ocr = crate::ocr::export(&tx, workspace, book)?;
         if let Some(workspace) = workspace {
             let mut stmt = tx.prepare("SELECT id,source_path FROM books WHERE workspace=?")?;
             let books = stmt
@@ -127,6 +140,9 @@ impl Store {
             let mut rows = q.query([workspace])?;
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;
+                if path == "assets/ocr-texts.json" && ocr.is_some() {
+                    continue;
+                }
                 let mut parts = path.split('/');
                 let root = parts.next().unwrap_or_default();
                 let section = parts.next().unwrap_or_default();
@@ -172,6 +188,9 @@ impl Store {
                 config.to_string().as_bytes(),
             )?;
             self.write_book(book, &folder, output, &mut moved)?;
+        }
+        if let Some(cache) = ocr {
+            write_file(output, "assets/ocr-texts.json", &cache)?;
         }
         tx.commit()?;
         Ok(())

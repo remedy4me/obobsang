@@ -15,6 +15,10 @@ pub mod markdown;
 pub mod mcp;
 pub mod md_import;
 pub mod navigation;
+pub mod ocr;
+pub mod ocr_cache;
+pub mod ocr_engine;
+mod ocr_links;
 pub mod organize;
 pub mod plugin_runtime;
 pub mod plugins;
@@ -170,6 +174,7 @@ impl Store {
             // Previous builds refused rich title sources during import.
             tx.execute_batch(include_str!("title_refs.sql"))?;
         }
+        ocr::init(&tx)?;
         local_sync::init(&tx)?;
         plugins::init(&tx)?;
         tx.commit()?;
@@ -218,6 +223,18 @@ impl Store {
             "id IN (SELECT rowid FROM search WHERE search MATCH ?3)"
         } else {
             "(?3='' OR instr(lower(title),lower(?3)) OR instr(lower(body),lower(?3)))"
+        };
+        let clause = if !query.is_empty() && !trash && self.prepare_ocr_search()? {
+            let image_match = if indexed {
+                "SELECT rowid FROM ocr_fts WHERE ocr_fts MATCH ?3"
+            } else {
+                "SELECT asset FROM ocr_texts WHERE instr(lower(text),lower(?3))"
+            };
+            format!(
+                "({clause} OR id IN (SELECT note FROM visible_ocr WHERE asset IN ({image_match})))"
+            )
+        } else {
+            clause.to_owned()
         };
         let needle = if indexed {
             format!("\"{}\"", query.replace('"', "\"\""))

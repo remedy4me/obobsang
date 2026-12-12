@@ -3,6 +3,15 @@ use rusqlite::{Connection, config::DbConfig, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+pub(crate) const MAX_DOCUMENT_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) fn check_size(len: usize) -> Result<()> {
+    if len > MAX_DOCUMENT_BYTES {
+        return Err(Error::Invalid("文档结构超过 32 MiB，请先拆分文档"));
+    }
+    Ok(())
+}
+
 // Native titles are literal IAL text, never Markdown. Lute decodes the
 // newline marker before HTML references, exactly once.
 fn entity(input: &str) -> Option<(char, usize)> {
@@ -226,6 +235,7 @@ struct Title {
 }
 
 pub fn parse(raw: &str) -> Result<(String, Draft)> {
+    check_size(raw.len())?;
     let raw = raw.trim_start_matches('\u{feff}');
     // Derived deserialization rejects shadowed versions and titles before
     // serde_json::Value would retain only the last copy of a duplicate field.

@@ -41,7 +41,7 @@ fn kernel_rich_title_test_paragraph() {
         "A/B boldtargetx+ynote",
     );
     check(json!([]), "");
-    let plain = json!({"Spec":"7","Type":"NodeDocument","Properties":{"DocumentTitle":"metadata","title":"**literal**"}});
+    let plain = json!({"Spec":"7","Type":"NodeDocument","Children":[],"Properties":{"DocumentTitle":"metadata","title":"**literal**"}});
     assert!(parse_source(&plain.to_string()).unwrap().is_none());
     assert!(read(&plain).unwrap().is_none());
 }
@@ -95,7 +95,9 @@ fn malformed_sources_and_shadowed_keys_fail_closed() {
         r#"{"spec":1,"format":"inline-ast"}"#,
         r#"[1,"inline-ast","[]"]"#,
     ] {
-        let raw = format!(r#"{{"Type":"NodeDocument","Spec":"7","DocumentTitle":{envelope}}}"#);
+        let raw = format!(
+            r#"{{"Type":"NodeDocument","Spec":"7","Children":[],"DocumentTitle":{envelope}}}"#
+        );
         assert!(
             !parse_source(&raw)
                 .unwrap_err()
@@ -238,4 +240,76 @@ fn store_keeps_authoritative_source_through_body_edits_restore_and_workspace_exp
         root["DocumentTitle"]
     );
     assert_eq!(store.original(id).unwrap(), raw);
+}
+
+#[test]
+fn only_body_nodes_can_use_null_for_children() {
+    let mut root = doc("[]");
+    root["Children"] = Value::Null;
+    reject(root.clone());
+    root.as_object_mut().unwrap().remove("Children");
+    reject(root);
+    reject(doc(
+        r#"[{"Type":"NodeText","Data":"title","Children":null}]"#,
+    ));
+    reject(doc(
+        r#"[{"Type":"NodeBackslash","Children":[{"Type":"NodeText","Children":null}]}]"#,
+    ));
+
+    let mut root = doc("[]");
+    root["Children"] = json!([{"Type":"NodeParagraph","Children":null}]);
+    let raw = root
+        .to_string()
+        .replace(r#""Children":null"#, r#""Children":null,"Children":[]"#);
+    assert!(parse_source(&raw).is_err());
+    root["Children"][0]["DocumentTitle"] = root["DocumentTitle"].clone();
+    reject(root);
+}
+
+#[test]
+fn title_edit_and_reopen_preserve_legacy_null_body_children() {
+    use obobsang::{Store, title_edit::TitleEdit};
+    for rich in [false, true] {
+        let mut root = doc(
+            r#"[{"Type":"NodeTextMark","TextMarkType":"strong","TextMarkTextContent":"before"}]"#,
+        );
+        if !rich {
+            root.as_object_mut().unwrap().remove("DocumentTitle");
+            root["Spec"] = json!("2");
+            root["Properties"]["title"] = json!("before");
+        }
+        root["Children"] = json!([
+            {"Type":"NodeParagraph","ID":"20261025000001-body001","Children":null},
+            {"Type":"NodeParagraph","ID":"20261025000002-body002","Children":[{"Type":"NodeText","Data":"body","Children":null}]}
+        ]);
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("notes.db");
+        let mut store = Store::open(&db).unwrap();
+        let raw = root.to_string();
+        let id = store.import(1, vec![raw.clone()]).unwrap()[0];
+        let before = store.get(id).unwrap();
+        assert_eq!(store.title_parts(id, 1).unwrap()[0].text, "before");
+        let rev = store
+            .edit_title(
+                id,
+                1,
+                vec![TitleEdit {
+                    index: Some(0),
+                    text: "A & B".into(),
+                    styles: vec!["em".into()],
+                }],
+            )
+            .unwrap();
+        drop(store);
+        let store = Store::open(&db).unwrap();
+        let updated = store.document(id, rev).unwrap();
+        assert_eq!(updated["Children"], root["Children"]);
+        assert_eq!(store.get(id).unwrap().body, before.body);
+        assert_eq!(store.original(id).unwrap(), raw);
+        assert_eq!(store.title_parts(id, rev).unwrap()[0].text, "A & B");
+        let title = read(&updated).unwrap().unwrap();
+        assert_eq!(title.text, "A & B");
+        assert_eq!(title.nodes[0]["TextMarkType"], "em");
+        assert_eq!(parse_source(&updated.to_string()).unwrap().unwrap(), title);
+    }
 }

@@ -109,7 +109,7 @@ export function richCell(cell, node, build) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "rich-source-open";
-    button.title = "查看单元格 Kramdown 源文";
+    button.title = "此处为保存时的预览，最新内容请查看单元格 Kramdown 源文";
     button.setAttribute("aria-label",button.title);
     button.setAttribute("aria-haspopup","dialog");
     button.onclick = () => openSource(source.content);

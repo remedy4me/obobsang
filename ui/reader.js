@@ -87,7 +87,7 @@ function language(node) {
     } catch { return ""; }
 }
 
-export function reader(container, outline, jump, view, download) {
+export function reader(container, outline, jump, view, download, recognize) {
     const title = document.getElementById("richTitle");
     const urls = new Set();
     let observer;
@@ -144,6 +144,16 @@ export function reader(container, outline, jump, view, download) {
                     child.onerror = () => holder.textContent = "无法显示附件 · " + key;
                     child.src = url;
                     holder.replaceChildren(child);
+                    if (recognize && toggle && node.Type === "NodeImage" && ["image/png","image/jpeg"].includes(mime)) {
+                        child.dataset.assetId = String(item.id);
+                        const button = document.createElement("button");
+                        button.type = "button";
+                        button.className = "ocr-open";
+                        button.textContent = "识别文字";
+                        button.title = "在本机识别并校对图片文字";
+                        button.onclick = () => recognize(item.id);
+                        holder.append(button);
+                    }
                 } catch (error) {
                     holder.textContent = String(error);
                 }

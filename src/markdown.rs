@@ -303,18 +303,75 @@ fn rich_inline(node: &Value) -> String {
         "NodeKramdownSpanIAL" | "NodeKramdownBlockIAL" => String::new(),
         k if k.ends_with("Marker") => String::new(),
         _ if !children(node).is_empty() => children(node).iter().map(rich_inline).collect(),
-        _ => escape(data(node)),
+        "NodeText"
+        | "NodeBackslashContent"
+        | "NodeEmojiAlias"
+        | "NodeLinkText"
+        | "NodeBlockRefText"
+        | "NodeBlockRefDynamicText"
+        | "NodeFileAnnotationRefText"
+        | "NodeCodeSpanContent"
+        | "NodeInlineMathContent" => escape(data(node)),
+        _ => String::new(),
     }
+}
+
+// The authoritative source may be newer than the persisted projection.
+// CommonMark treats SiYuan IAL, memo metadata and references as ordinary
+// text. Exclude that syntax *before* accepting its simple event subset.
+fn simple_cell(source: &str) -> Option<String> {
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    fn unsupported(text: &str) -> bool {
+        text.contains(['<', '>', '{', '}', '[', ']', '=', '`', '$', '~', '#'])
+            || text.contains("((")
+            || text.contains("inline-memo")
+            || text.contains("TextMarkInlineMemoContent")
+    }
+    if unsupported(source) {
+        return None;
+    }
+    let mut out = String::new();
+    let mut list = None;
+    for event in Parser::new(source) {
+        match event {
+            Event::Start(Tag::Paragraph) => {}
+            Event::Start(Tag::List(first)) if list.is_none() => list = Some(first),
+            Event::End(TagEnd::List(_)) => list = None,
+            Event::Start(Tag::Item) => match list.as_mut()? {
+                Some(number) => {
+                    out.push_str(&format!("{number}. "));
+                    *number += 1;
+                }
+                None => out.push_str("- "),
+            },
+            Event::End(TagEnd::Item | TagEnd::Paragraph) => {
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            Event::HardBreak | Event::SoftBreak => out.push('\n'),
+            Event::Start(Tag::Strong) | Event::End(TagEnd::Strong) => out.push_str("**"),
+            Event::Start(Tag::Emphasis) | Event::End(TagEnd::Emphasis) => out.push('*'),
+            Event::Text(text) if !unsupported(&text) => out.push_str(&escape(&text)),
+            _ => return None,
+        }
+    }
+    if out.ends_with('\n') {
+        out.pop();
+    }
+    Some(out)
 }
 
 fn cell_markdown(cell: &Value) -> String {
     let body = if let Some(source) = rich_table::source(cell) {
-        let projection: String = children(cell).iter().map(rich_inline).collect();
-        if projection.is_empty() {
-            escape(source)
-        } else {
-            projection
-        }
+        simple_cell(source).unwrap_or_else(|| {
+            let projection: String = children(cell).iter().map(rich_inline).collect();
+            if projection.trim().is_empty() {
+                "[富文本单元格，详见 .sy]".into()
+            } else {
+                projection
+            }
+        })
     } else {
         join(cell, "")
     };

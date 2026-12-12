@@ -9,7 +9,7 @@
             if (condition()) return;
             await new Promise(resolve => setTimeout(resolve, 50));
         }
-        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + [el("pluginError"),el("blockError"),el("titleError")].map(e=>e?.innerText || "").join(" "));
+        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + [el("pluginError"),el("blockError"),el("titleError"),el("ocrError"),el("ocrStatus")].map(e=>e?.innerText || "").join(" "));
     }
     const finish = error => window.__TAURI__.core.invoke("finish", {error});
     try {
@@ -396,6 +396,36 @@
             await wait("keep rich reference", () => !el("titleEditor").open && el("richTitle").textContent === "下周 任务更新后的标题");
             titleLink().click();
             await wait("title reference navigation", () => !el("editor").inert && el("richTitle").hidden && !el("title").hidden && el("title").value === "更新后的标题");
+            if (window.testOCR) {
+                // The binary fixture has no matching text in its filename,
+                // document, source structure or Markdown projection.
+                const payload = new DataTransfer();
+                const bytes = Uint8Array.from(atob(window.testOCR), c => c.charCodeAt(0));
+                payload.items.add(new File([bytes],"scan.png",{type:"image/png"}));
+                el("attachment").files = payload.files;
+                el("attachment").dispatchEvent(new Event("change"));
+                const openImage = () => el("reader").querySelector(".ocr-open");
+                await wait("OCR image load", () => !el("editor").inert && openImage());
+                openImage().click();
+                const language = code => document.querySelector('#ocrLanguages input[value="'+code+'"]');
+                await wait("installed OCR models", () => language("chi_sim")?.checked && language("eng") && !el("ocrRecognize").disabled);
+                language("eng").click();
+                el("ocrRecognize").click();
+                await wait("recognize Chinese and English", () => el("ocrText").value === "本地图片文字识别\nOBOBSANG 90731");
+                input("ocrText",el("ocrText").value+"\n图片校对记录");
+                el("ocrSave").click();
+                await wait("save OCR cache", () => !el("ocrDialog").open);
+                openImage().click();
+                await wait("saved OCR text", () => el("ocrDialog").open && el("ocrText").value.endsWith("图片校对记录"));
+                el("ocrCancel").click();
+                input("search","90731");
+                await wait("OCR list search", () => !el("editor").inert && el("items").children.length === 1 && el("items").textContent.includes("更新后的标题"));
+                el("deepSearch").click();
+                await wait("OCR block search", () => el("searchDialog")?.open && el("searchDialog").innerText.includes("90731"));
+                el("searchClose").click();
+                input("search","");
+                await wait("clear OCR search", () => !el("editor").inert && el("items").children.length > 1);
+            }
             if (window.testTemplates) {
                 el("workspace").click();
                 input("name", window.testTemplates);

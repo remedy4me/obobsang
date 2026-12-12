@@ -206,7 +206,7 @@ impl Loader<'_> {
             .iter()
             .filter(|p| p.is_file() && p.extension().is_some_and(|v| v == "sy"))
         {
-            let raw = String::from_utf8(read(file, 32 * 1024 * 1024)?)
+            let raw = String::from_utf8(read(file, siyuan::MAX_DOCUMENT_BYTES as u64)?)
                 .map_err(|_| Error::Invalid("文档不是 UTF-8"))?;
             let (id, d) = siyuan::parse(&raw)
                 .map_err(|e| Error::File(format!("{} · {e}", file.display())))?;
@@ -310,6 +310,7 @@ impl Store {
             }
         }
         let report = loader.report;
+        crate::ocr::index_workspace(&tx, report.workspace)?;
         crate::local_sync::record_source(&tx, report.workspace, &root)?;
         tx.execute(
             "INSERT INTO workspace_origins(workspace, full_import) VALUES(?,?)",

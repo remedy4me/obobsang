@@ -9,6 +9,22 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    OcrGet {
+        id: i64,
+        asset: i64,
+    },
+    OcrSave {
+        id: i64,
+        asset: i64,
+        version: String,
+        text: String,
+    },
+    OcrLanguages,
+    OcrRecognize {
+        id: i64,
+        asset: i64,
+        language: String,
+    },
     LaunchTarget,
     OpenLink {
         link: String,
@@ -263,6 +279,16 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
+        Action::OcrLanguages => return Ok(json!(obobsang::ocr_engine::languages()?)),
+        Action::OcrRecognize {
+            id,
+            asset,
+            language,
+        } => {
+            // Never hold the SQLite handle during model loading or OCR.
+            let image = lock()?.ocr_image(id, asset)?;
+            return Ok(json!(obobsang::ocr_engine::recognize(&image, &language)?));
+        }
         Action::Preview { text } => return Ok(obobsang::preview::parse(&text)?),
         Action::RunPlugin { name, command } => {
             let request = lock()?.prepare_plugin(&name, command)?;
@@ -354,7 +380,19 @@ fn run(
         Action::InstallPlugin { path } => json!(store.install_plugin(&path)?),
         Action::RemovePlugin { name } => json!(store.remove_plugin(&name)?),
         Action::SetPlugin { name, enabled } => json!(store.set_plugin(&name, enabled)?),
-        Action::Preview { .. }
+        Action::OcrGet { id, asset } => json!(store.ocr_get(id, asset)?),
+        Action::OcrSave {
+            id,
+            asset,
+            version,
+            text,
+        } => {
+            store.ocr_save(id, asset, &version, &text)?;
+            Value::Null
+        }
+        Action::OcrRecognize { .. }
+        | Action::OcrLanguages
+        | Action::Preview { .. }
         | Action::RunPlugin { .. }
         | Action::RepoList { .. }
         | Action::RepoCreate { .. }
@@ -446,7 +484,7 @@ fn run(
             edits,
         } => json!(store.edit(id, revision, edits)?),
         Action::ExportSy { id, revision } => {
-            let doc = store.document(id, revision)?;
+            let (key, bytes) = store.sy_bytes(id, revision)?;
             let dir = app.path().download_dir()?.join("obobsang");
             fs::create_dir_all(&dir)?;
             let stamp = std::time::SystemTime::now()
@@ -454,15 +492,12 @@ fn run(
                 .as_millis();
             let target = dir.join(format!("edited-{stamp}"));
             fs::create_dir(&target)?;
-            let key = doc["ID"]
-                .as_str()
-                .filter(|key| {
-                    !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                })
-                .ok_or("无效文档名")?;
+            if key.is_empty() || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-') {
+                return Err("无效文档名".into());
+            }
             let path = target.join(format!("{key}.sy"));
             let mut out = fs::File::create_new(&path)?;
-            serde_json::to_writer_pretty(&mut out, &doc)?;
+            out.write_all(&bytes)?;
             out.sync_all()?;
             json!(path)
         }
@@ -675,6 +710,14 @@ fn main() {
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_GUIDE") {
                     window
                         .eval(format!("window.testGuide={};", json!(path)))
+                        .unwrap();
+                }
+                if std::env::var_os("OBOBSANG_TEST_OCR").is_some() {
+                    use base64::Engine;
+                    let data = base64::engine::general_purpose::STANDARD
+                        .encode(include_bytes!("../tests/fixtures/ocr-mixed.png"));
+                    window
+                        .eval(format!("window.testOCR={};", json!(data)))
                         .unwrap();
                 }
                 window.eval(include_str!("../tests/desktop.js")).unwrap();

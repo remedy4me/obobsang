@@ -1,7 +1,8 @@
 use crate::{Error, Result, Store};
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashSet;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Cursor {
@@ -48,7 +49,10 @@ const TYPES: &[&str] = &[
 
 fn collect<'a>(node: &'a Value, ancestor: &'a str, tag: &str, out: &mut Vec<Block<'a>>) {
     let kind = node["Type"].as_str().unwrap_or("");
-    let id = node["ID"].as_str().unwrap_or(ancestor);
+    let id = node["ID"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .unwrap_or(ancestor);
     if TYPES[1..].contains(&kind) {
         let mut b = Block {
             id,
@@ -88,7 +92,17 @@ fn inline(node: &Value, tag: &str, b: &mut Block<'_>) {
         }
         "NodeSoftBreak" | "NodeHardBreak" | "NodeBr" => b.text.push('\n'),
         kind if kind.ends_with("Marker") || kind == "NodeKramdownSpanIAL" => return,
-        "NodeTableCell" => (),
+        // Lute's Data on structural nodes is the HTML tag name. Image
+        // alt text belongs to the paragraph, not the OCR result.
+        "NodeTable" | "NodeTableHead" | "NodeTableRow" | "NodeTableCell" => (),
+        "NodeImage" => {
+            if let Some(children) = node["Children"].as_array() {
+                for alt in children.iter().filter(|c| c["Type"] == "NodeLinkText") {
+                    inline(alt, tag, b);
+                }
+            }
+            return;
+        }
         _ => {
             if let Some(text) = node["Data"].as_str() {
                 b.text.push_str(text)
@@ -122,6 +136,23 @@ fn tail(text: &str, n: usize) -> String {
     }
 }
 
+fn fts_literal(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+// Sort only the visible keys. Fetch a bounded snippet for one asset at a
+// time, never OCR bodies in a sorter, GROUP_CONCAT, or the blocks vector.
+// instr and substr both count Unicode characters. The extra character on
+// each side lets head/tail distinguish complete from truncated excerpts.
+const IMAGE_KEYS: &str = "SELECT asset, block FROM visible_ocr
+    WHERE note=?1 ORDER BY asset, block";
+const IMAGE_SNIPPET: &str = "WITH located AS MATERIALIZED (
+    SELECT instr(lower(text), ?2) AS pos FROM ocr_texts WHERE asset=?1
+)
+SELECT substr(text,max(1,pos-49),min(49,pos-1)),
+       substr(text,pos,length(?2)), substr(text,pos+length(?2),81)
+FROM located,ocr_texts WHERE asset=?1 AND pos>0 AND text<>''";
+
 impl Store {
     /// Only decode a bounded set of matching documents per request. A cursor
     /// may point inside a single long document or at the next candidate.
@@ -139,7 +170,7 @@ impl Store {
             || tag.len() > 1024
             || term.contains('\0')
             || tag.contains('\0')
-            || (!kind.is_empty() && !TYPES.contains(&kind))
+            || (!kind.is_empty() && kind != "NodeImage" && !TYPES.contains(&kind))
             || (term.is_empty() && tag.is_empty() && kind.is_empty())
         {
             return Err(Error::Invalid("请输入搜索词、标签或选择块类型"));
@@ -154,7 +185,7 @@ impl Store {
         let (condition, needle) = if needle.chars().count() >= 3 {
             (
                 "n.id IN (SELECT rowid FROM search WHERE search MATCH ?3)",
-                format!("\"{}\"", needle.replace('"', "\"\"")),
+                fts_literal(needle),
             )
         } else {
             (
@@ -162,6 +193,46 @@ impl Store {
                 needle.clone(),
             )
         };
+        let mut page = SearchPage {
+            hits: Vec::new(),
+            next: None,
+        };
+        let images = (kind.is_empty() || kind == "NodeImage") && self.prepare_ocr_search()?;
+        if kind == "NodeImage" && !images {
+            return Ok(page);
+        }
+        // OCR lives outside notes.body. Candidate asset IDs must go
+        // through visible_ocr before joining the scoped/active note set.
+        let mut image_queries = if images {
+            Some((self.0.prepare(IMAGE_KEYS)?, self.0.prepare(IMAGE_SNIPPET)?))
+        } else {
+            None
+        };
+        let mut condition = condition.to_owned();
+        // A tag alone must already match the owner's ordinary block, so
+        // there is no need to add every note with OCR to that candidate set.
+        let mut image_needle = None;
+        if images && (!term.is_empty() || tag.is_empty()) {
+            let (assets, literal) = if term.chars().count() >= 3 {
+                (
+                    "SELECT rowid FROM ocr_fts WHERE ocr_fts MATCH ?4",
+                    fts_literal(&term),
+                )
+            } else {
+                (
+                    "SELECT asset FROM ocr_texts WHERE text<>'' AND (?4='' OR instr(lower(text),?4)>0)",
+                    term.clone(),
+                )
+            };
+            image_needle = Some(literal);
+            let visible =
+                format!("n.id IN (SELECT note FROM visible_ocr WHERE asset IN ({assets}))");
+            condition = if kind == "NodeImage" {
+                visible
+            } else {
+                format!("({condition} OR {visible})")
+            };
+        }
         // Unscoped pages already have an ordered index in the INTEGER PRIMARY
         // KEY. A recency index would sort full JSON rows before applying LIMIT.
         // Scoped pages use active_book. FTS still supplies rowids in either case.
@@ -177,14 +248,11 @@ impl Store {
             ORDER BY n.id DESC LIMIT 65"
         );
         let mut statement = self.0.prepare(&sql)?;
-        let mut rows = statement.query(params![
-            book,
-            cursor.as_ref().map_or(i64::MAX, |c| c.note),
-            needle
-        ])?;
-        let mut page = SearchPage {
-            hits: Vec::new(),
-            next: None,
+        let limit = cursor.as_ref().map_or(i64::MAX, |c| c.note);
+        let mut rows = if let Some(image_needle) = image_needle {
+            statement.query(params![book, limit, needle, image_needle])?
+        } else {
+            statement.query(params![book, limit, needle])?
         };
         let mut decoded = 0;
         while let Some(row) = rows.next()? {
@@ -257,6 +325,61 @@ impl Store {
                         .get(index + 1)
                         .map_or_else(String::new, |v| head(&v.text, 64)),
                 });
+            }
+            // Append image matches after the regular blocks in each note.
+            // The cursor counts all reference keys, even skipped matches.
+            if let Some((keys, snippet)) = &mut image_queries {
+                let owners = (!tag.is_empty()).then(|| {
+                    blocks[1..]
+                        .iter()
+                        .filter(|b| b.tagged)
+                        .map(|b| b.id)
+                        .collect::<HashSet<_>>()
+                });
+                if owners.as_ref().is_some_and(HashSet::is_empty) {
+                    continue;
+                }
+                let refs =
+                    keys.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?;
+                for (offset, reference) in refs.enumerate() {
+                    let (asset, block) = reference?;
+                    let index = blocks.len() + offset;
+                    if index < start
+                        || owners
+                            .as_ref()
+                            .is_some_and(|ids| !ids.contains(block.as_str()))
+                    {
+                        continue;
+                    }
+                    let Some((before, matched, after)) = snippet
+                        .query_row(params![asset, term], |r| {
+                            Ok((
+                                r.get::<_, String>(0)?,
+                                r.get::<_, String>(1)?,
+                                r.get::<_, String>(2)?,
+                            ))
+                        })
+                        .optional()?
+                    else {
+                        continue;
+                    };
+                    if page.hits.len() >= 50 {
+                        page.next = Some(Cursor { note: id, index });
+                        return Ok(page);
+                    }
+                    page.hits.push(Hit {
+                        id,
+                        title: head(&title, 100),
+                        book: book.clone(),
+                        block,
+                        kind: "NodeImage".into(),
+                        before: tail(&before, 48),
+                        matched,
+                        after: head(&after, 80),
+                        previous: String::new(),
+                        following: String::new(),
+                    });
+                }
             }
         }
         Ok(page)

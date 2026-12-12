@@ -240,6 +240,7 @@ impl Store {
         siyuan::write_title(&mut root, &title)?;
         if initialize {
             let raw = serde_json::to_string(&root).map_err(|_| invalid())?;
+            siyuan::check_size(raw.len())?;
             let changed = self.0.execute(
                 "UPDATE notes SET structure=? WHERE id=? AND revision=? AND structure IS NULL",
                 params![raw, id, revision],
@@ -426,6 +427,9 @@ impl Store {
         structure: Option<String>,
     ) -> Result<i64> {
         check(&d)?;
+        if let Some(raw) = &structure {
+            siyuan::check_size(raw.len())?;
+        }
         let changed = self.0.execute(
             "UPDATE notes SET title=?,body=?,structure=?,revision=revision+1,updated=unixepoch()
     WHERE id=? AND revision=? AND trash=0",

@@ -100,6 +100,7 @@ Section: editors
 Priority: optional
 Maintainer: Local Builder <root@localhost>
 Depends: $depends
+Suggests: tesseract-ocr (>= 5), tesseract-ocr-chi-sim, tesseract-ocr-eng
 Installed-Size: $(du -sk "$pkg/usr" | cut -f1)
 Description: Local desktop note editor and command line tools
  Development build of obobsang using Tauri and the system WebKitGTK 4.1.
