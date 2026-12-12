@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         output,
         "\u{feff}模块,路径,原版方法,原版 router.go 行号,Rust 本地分派结果"
     )?;
-    let mut counters = [0; 3];
+    let mut counters = [0; 4];
     for (path, locations) in &paths {
         let component = path.split('/').nth(2).unwrap_or_default();
         let methods = locations
@@ -75,6 +75,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|(_, line)| line.to_string())
             .collect::<Vec<_>>()
             .join(" / ");
+        // Keep the full Go inventory auditable, without probing or counting
+        // excluded AI endpoints as missing implementations.
+        if component == "ai"
+            || matches!(
+                *path,
+                "/api/setting/setAI" | "/api/search/semanticSearchBlock"
+            )
+        {
+            counters[3] += 1;
+            writeln!(output, "{component},{path},{methods},{lines},AI 功能不迁移")?;
+            continue;
+        }
         let body = match *path {
             "/api/notebook/lsNotebooks"
             | "/api/tag/getTag"
@@ -120,8 +132,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(output, "{component},{path},{methods},{lines},{status}")?;
     }
     eprintln!(
-        "{} 个唯一路径，{} 个样本通过，{} 个未接入，{} 个需复核",
+        "{} 个唯一路径，排除 {} 个 AI 路径，范围内 {} 个，{} 个样本通过，{} 个未接入，{} 个需复核",
         paths.len(),
+        counters[3],
+        paths.len() - counters[3],
         counters[0],
         counters[1],
         counters[2]
