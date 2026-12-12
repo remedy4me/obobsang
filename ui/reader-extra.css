@@ -1,0 +1,9 @@
+#reader .internal-link{text-decoration-style:dotted}
+#reader :is(ul,ol){padding-inline-start:1.7em;margin:.45em 0}
+#reader li::marker{color:var(--muted)}
+#reader li.task-item{position:relative;padding-inline-start:1.6em}
+#reader ul>li.task-item{list-style:none;margin-inline-start:-1.6em}
+#reader li.task-item>input[type=checkbox]{position:absolute;inset-inline-start:0;top:.32em;top:calc((1lh - 1em) / 2);margin:0;width:1em;height:1em;padding:0;accent-color:var(--accent);opacity:1}
+#reader li.task-item[data-checked=true]>p:first-of-type{color:var(--muted);text-decoration:line-through}
+#reader pre>code{background:none;padding:0;font-size:inherit;white-space:pre}
+#reader pre[data-language]::before{display:block;content:attr(data-language);font:600 12px/1.4 system-ui,sans-serif;color:var(--muted);margin-bottom:8px;user-select:none}

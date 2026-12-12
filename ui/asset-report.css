@@ -1,0 +1,9 @@
+#assetReport{width:min(650px,94vw)}
+#assetReport p{font-size:14px;color:var(--muted)}
+#assetReport select,#assetReport input{width:auto;background:var(--side)}
+#assetReport input{flex:1;min-width:80px}
+#assetReport>small{margin:10px 0}
+#assetMatches{max-height:50vh;overflow:auto}
+#assetMatches div{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+#assetMatches small{white-space:normal}
+#assetMatches button{color:var(--accent)}

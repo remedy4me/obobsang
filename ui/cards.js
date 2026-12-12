@@ -50,10 +50,15 @@ export async function openCards(api, book, note, onSelect) {
         onSelect(card.note, card.block);
     }
     function browse() {
+        controls.hidden = false;
+        if (create) create.hidden = false;
         const cards = picked();
         const skipped = list.skipped ? " · 工作空间另有 " + list.skipped + " 张非活动或不支持的卡" : "";
         summary.textContent = "本笔记本 " + cards.length + " 张 · 仅显示手动加入的复习集关系" + skipped;
         preview.disabled = !cards.length;
+        const count = cards.filter(card => card.eligible).length;
+        review.disabled = !count || !list.writable;
+        review.textContent = "复习到期卡 · " + count;
         content.replaceChildren();
         if (!cards.length) content.append(node("p", "没有符合条件的块闪卡。"));
         for (const card of cards) {
@@ -67,26 +72,76 @@ export async function openCards(api, book, note, onSelect) {
         }
         content.scrollTop = 0;
     }
-    function practice(cards, index) {
+    function practice(cards, index, scored) {
         const card = cards[index];
         if (!card) return browse();
+        controls.hidden = true;
+        if (create) create.hidden = true;
+        const started = performance.now();
         const answer = node("p", card.content);
         answer.hidden = true;
         answer.className = "cardAnswer";
+        const ratings = row();
+        ratings.hidden = true;
+        async function rate(rating) {
+            if (panel.getAttribute("aria-busy") === "true") return;
+            panel.setAttribute("aria-busy", "true");
+            panel.inert = true;
+            try {
+                const nextDue = await api("review_card", {
+                    book, card:card.id, revision:card.revision, rating,
+                    duration_ms:Math.round(performance.now() - started)
+                });
+                list = await api("cards", {book});
+                footer.textContent = "已评分 · 下次复习 " + new Date(nextDue).toLocaleString();
+                practice(cards, index + 1, true);
+            } catch (error) {
+                footer.textContent = String(error);
+                try {
+                    list = await api("cards", {book});
+                    browse();
+                } catch {
+                    footer.textContent += "。请关闭并重新打开闪卡。";
+                }
+            } finally {
+                panel.inert = false;
+                panel.removeAttribute("aria-busy");
+            }
+        }
+        if (scored) {
+            for (const [key,title] of [["again","重来"],["hard","困难"],["good","良好"],["easy","简单"]]) {
+                const choice = button(title, () => rate(key));
+                choice.dataset.rating = key;
+                ratings.append(choice);
+            }
+        }
         const next = button("显示原文", () => {
-            if (!answer.hidden) return practice(cards, index + 1);
+            if (!answer.hidden) return practice(cards, index + 1, scored);
             answer.hidden = false;
-            next.textContent = index + 1 === cards.length ? "完成" : "下一张";
+            if (scored) {
+                ratings.hidden = false;
+                next.hidden = true;
+                ratings.querySelector('[data-rating="good"]').focus();
+            } else next.textContent = index + 1 === cards.length ? "完成" : "下一张";
         });
+        next.id = "cardReveal";
+        const mode = scored ? "评分将更新本地排期" : "自测不会更改排期";
         content.replaceChildren(
-            row(node("small", (index + 1) + " / " + cards.length + " · 自测不会更改排期"), button("返回列表", browse)),
+            row(node("small", (index + 1) + " / " + cards.length + " · " + mode), button("返回列表", browse)),
             node("h3", card.title || "无标题"), node("p", "试着回想这个块的内容。"), answer,
-            row(button("来源块", () => jump(card)), next)
+            row(button("来源块", () => jump(card)), next), ratings
         );
         content.scrollTop = 0;
         next.focus();
     }
-    const preview = button("自测", () => practice(picked(), 0));
+    const preview = button("自测", () => practice(picked(), 0, false));
+    const review = button("复习到期卡", () => practice(picked().filter(card => card.eligible), 0, true));
+    review.id = "cardReview";
+    const controls = row(filter, label, preview, review);
+    let create;
+    panel.oncancel = event => {
+        if (panel.getAttribute("aria-busy") === "true") event.preventDefault();
+    };
     filter.onchange = due.onchange = browse;
     panel.append(row(node("h3", "块闪卡"), button("关闭", () => panel.close())));
     if (list.writable && note && note.book === book && !note.trash) {
@@ -120,12 +175,13 @@ export async function openCards(api, book, note, onSelect) {
         add.id = "cardAdd";
         add.disabled = true;
         picker.onchange = () => { add.disabled = !picker.value; };
-        panel.append(row(picker, add));
+        create = row(picker, add);
+        panel.append(create);
     } else if (!list.writable) {
         footer.textContent = "请导入完整工作空间。旧版卡库需先在思源中迁移到 v2。";
     }
     content.className = "cardList";
-    panel.append(row(filter, label, preview), summary, content, footer);
+    panel.append(controls, summary, content, footer);
     browse();
     document.body.append(panel);
     panel.showModal();

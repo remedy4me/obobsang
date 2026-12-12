@@ -1,0 +1,69 @@
+.markdown-layout { display: contents; }
+#previewToggle[aria-pressed="true"] { background: var(--active); }
+#editor.has-preview { width: min(calc(100% - 48px), calc(var(--editor-width, 800px) * 2)); }
+.markdown-layout.is-previewing {
+    display: grid;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+    gap: 16px;
+}
+.markdown-layout.is-previewing #body { min-height: 0; width: 100%; }
+#markdownPreview {
+    border-inline-start: 1px solid var(--line);
+    padding-inline: 18px 6px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    font-size: var(--editor-size, 17px);
+    line-height: var(--editor-line, 1.9);
+}
+#markdownPreview > :first-child { margin-top: 0; }
+#markdownPreview :is(h1,h2,h3,h4,h5,h6) { line-height: 1.35; margin: 1.1em 0 .4em; }
+#markdownPreview p { margin: .52em 0; }
+#markdownPreview :is(ol,ul) { padding-inline-start: 1.5em; }
+#markdownPreview .md-task { list-style: none; }
+#markdownPreview .md-task input { margin: 0 .45em 0 -1.3em; accent-color: var(--accent); }
+#markdownPreview blockquote {
+    border-inline-start: 3px solid var(--accent);
+    padding: .2em .85em;
+    margin: .8em 0;
+    background: var(--side);
+}
+#markdownPreview hr { border: 0; border-top: 1px solid var(--line); }
+#markdownPreview :is(pre, code) {
+    background: var(--side);
+    border-radius: 5px;
+    font-family: ui-monospace, monospace;
+}
+#markdownPreview pre { padding: .8em; overflow: auto; }
+#markdownPreview pre[data-language]::before {
+    display: block;
+    content: attr(data-language);
+    margin-bottom: .4em;
+    font-size: .78em;
+    color: var(--muted);
+}
+#markdownPreview code { font-size: .92em; }
+#markdownPreview :not(pre) > code { padding: .1em .3em; }
+#markdownPreview table { display: block; overflow: auto; border-collapse: collapse; }
+#markdownPreview :is(th,td) { padding: .25em .55em; border: 1px solid var(--line); text-align: left; }
+#markdownPreview th { background: var(--side); }
+#markdownPreview [data-align="right"] { text-align: right; }
+#markdownPreview [data-align="center"] { text-align: center; }
+#markdownPreview .md-link { color: var(--link, var(--ink)); text-decoration: underline; text-underline-offset: 3px; }
+#markdownPreview .md-image { border-radius: 5px; padding: 2px 6px; background: var(--side); color: var(--muted); }
+#markdownPreview .md-image::before { content: "图片　"; }
+#markdownPreview .md-status { color: var(--muted); font-size: .88em; }
+@media (max-width: 900px) {
+    .markdown-layout.is-previewing {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+    }
+    #markdownPreview {
+        border-inline-start: none;
+        border-top: 1px solid var(--line);
+        padding: 10px 0 0;
+    }
+}

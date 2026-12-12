@@ -2,7 +2,7 @@ use crate::{Error, Result, Store, blocks};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 type Labels = HashMap<(String, String), String>;
 
 #[derive(Serialize, Debug)]
@@ -22,7 +22,15 @@ pub struct Row {
     pub cells: Vec<Cell>,
 }
 #[derive(Serialize, Debug)]
+pub struct TableView {
+    pub id: String,
+    pub name: String,
+}
+#[derive(Serialize, Debug)]
 pub struct Table {
+    pub view: String,
+    pub views: Vec<TableView>,
+    pub can_add_view: bool,
     pub revision: i64,
     pub name: String,
     pub columns: Vec<Column>,
@@ -112,6 +120,117 @@ fn row_order(view: &Value) -> &[Value] {
     }
 }
 
+fn table_layout(view: &Value) -> bool {
+    view["type"] == "table" && view["table"].is_object()
+}
+
+fn checked_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 4096 || name.chars().any(char::is_control) {
+        return Err(Error::Invalid("请输入有效的视图名称"));
+    }
+    Ok(name)
+}
+
+fn can_add_view(doc: &Value) -> bool {
+    let views = array(&doc["views"]);
+    let mut ids = HashSet::new();
+    let mut primary = 0;
+    if !matches!(doc["spec"].as_u64(), Some(1..=17)) || views.is_empty() {
+        return false;
+    }
+    for field in array(&doc["keyValues"]) {
+        let id = text(&field["key"]["id"]);
+        if id.is_empty() || !ids.insert(id) {
+            return false;
+        }
+        primary += usize::from(field["key"]["type"] == "block");
+    }
+    let mut view_ids = HashSet::new();
+    primary == 1
+        && views.iter().all(|v| {
+            let id = text(&v["id"]);
+            !id.is_empty() && view_ids.insert(id)
+        })
+        && (table_layout(&views[0])
+            || (views[0]["type"] == "gallery" && views[0]["gallery"].is_object()))
+}
+
+// Old schemas store the row order in the layout; later versions use view.itemIds.
+// New views inherit the first view's field order, column widths and alignment,
+// but not its hidden columns, sorting, filters or grouping.
+fn new_table_view(doc: &Value, id: &str, layout: &str, name: &str) -> Result<Value> {
+    let spec = doc["spec"].as_u64().ok_or_else(invalid)?;
+    let source = &doc["views"][0];
+    let from_table = table_layout(source);
+    let mut cols = vec![];
+    let fields = array(&doc["keyValues"]);
+    let keys: HashSet<_> = fields.iter().map(|f| text(&f["key"]["id"])).collect();
+    let mut seen = HashSet::new();
+    let configs = if from_table {
+        array(&source["table"]["columns"])
+    } else {
+        array(&source["gallery"]["fields"])
+    };
+    for config in configs {
+        let key = text(&config["id"]);
+        if !keys.contains(key) || !seen.insert(key) {
+            return Err(invalid());
+        }
+        let mut col = json!({"id":key,"wrap":false,"hidden":false,"pin":false,"width":""});
+        if from_table {
+            col["width"] = json!(text(&config["width"]));
+            if matches!(text(&config["align"]), "left" | "center" | "right") {
+                col["align"] = config["align"].clone();
+            }
+        }
+        cols.push(col);
+    }
+    for field in fields {
+        let key = text(&field["key"]["id"]);
+        if seen.insert(key) {
+            cols.push(json!({"id":key,"wrap":false,"hidden":false,"pin":false,"width":""}));
+        }
+    }
+    let mut rows = row_order(source).to_vec();
+    if rows.is_empty() {
+        let primary = fields
+            .iter()
+            .find(|f| f["key"]["type"] == "block")
+            .ok_or_else(invalid)?;
+        rows.extend(
+            array(&primary["values"])
+                .iter()
+                .map(|cell| cell["blockID"].clone()),
+        );
+    }
+    if rows.iter().any(|r| text(r).is_empty()) {
+        return Err(invalid());
+    }
+    let mut view = json!({
+        "id":id,"name":name,"type":"table","icon":"","hideAttrViewName":false,"desc":"",
+        "table":{"id":layout,"spec":0,"showIcon":true,"wrapField":false,"columns":cols}
+    });
+    if spec < 3 {
+        view["table"]["rowIds"] = Value::Array(rows);
+    } else {
+        view["itemIds"] = Value::Array(rows);
+    }
+    let container = if spec < 2 {
+        &mut view["table"]
+    } else {
+        &mut view
+    };
+    container["pageSize"] = json!(50);
+    container["sorts"] = json!([]);
+    container["filters"] = if spec < 5 {
+        json!([])
+    } else {
+        json!([{"column":"","operator":"","value":null,"combination":"and"}])
+    };
+    Ok(view)
+}
+
 // Only handle layouts where appending a detached item needs no group or filter defaults.
 fn can_add_row(doc: &Value) -> bool {
     let mut primary = 0;
@@ -193,28 +312,58 @@ impl Store {
         Ok(labels)
     }
     pub fn table(&self, id: i64) -> Result<Table> {
+        self.table_view(id, "")
+    }
+    // The selected view belongs to the caller's window. SiYuan removed the
+    // database-wide selection in spec 7, so switching never rewrites the file.
+    pub fn table_view(&self, id: i64, view: &str) -> Result<Table> {
         let (workspace, revision, doc) = self.av(id)?;
+        let layouts = array(&doc["views"]);
+        let views = layouts
+            .iter()
+            .filter(|v| table_layout(v) && !text(&v["id"]).is_empty())
+            .map(|v| TableView {
+                id: text(&v["id"]).into(),
+                name: text(&v["name"]).into(),
+            })
+            .collect();
+        let selected = if view.is_empty() {
+            let legacy = doc["spec"].as_u64().is_some_and(|spec| spec < 7);
+            layouts
+                .iter()
+                .find(|v| {
+                    legacy && table_layout(v) && v["id"].is_string() && v["id"] == doc["viewID"]
+                })
+                .or_else(|| layouts.iter().find(|v| table_layout(v)))
+        } else {
+            let mut matches = layouts.iter().filter(|v| v["id"] == view);
+            let chosen = matches
+                .next()
+                .filter(|v| table_layout(v))
+                .ok_or(Error::Invalid("未找到表格视图"))?;
+            if matches.next().is_some() {
+                return Err(invalid());
+            }
+            Some(chosen)
+        };
         let fields = array(&doc["keyValues"]);
         let labels = self.linked_labels(workspace, &doc)?;
         let mut columns = Vec::new();
         let mut cells = HashMap::new();
         let mut order = Vec::new();
         let mut seen = std::collections::HashSet::new();
-        if let Some(table) = array(&doc["views"]).iter().find(|v| v["type"] == "table") {
+        if let Some(table) = selected {
             for row in row_order(table) {
                 if row.is_string() && seen.insert(text(row)) {
                     order.push(text(row))
                 }
             }
         }
+        // Keep hidden fields available to dependent rollups.
+        let mut by_id = HashMap::new();
         for field in fields {
-            let key = &field["key"];
-            let key_id = text(&key["id"]);
-            columns.push(Column {
-                id: key_id.into(),
-                kind: text(&key["type"]).into(),
-                name: text(&key["name"]).into(),
-            });
+            let key_id = text(&field["key"]["id"]);
+            by_id.insert(key_id, field);
             for cell in array(&field["values"]) {
                 let row = text(&cell["blockID"]);
                 if row.is_empty() {
@@ -226,10 +375,33 @@ impl Store {
                 cells.insert((key_id, row), cell);
             }
         }
+        let mut ordered = Vec::new();
+        if let Some(table) = selected {
+            for config in array(&table["table"]["columns"]) {
+                if let Some(field) = by_id.remove(text(&config["id"]))
+                    && config["hidden"] != true
+                {
+                    ordered.push(field);
+                }
+            }
+        }
+        for field in fields {
+            if by_id.remove(text(&field["key"]["id"])).is_some() {
+                ordered.push(field);
+            }
+        }
+        for field in &ordered {
+            let key = &field["key"];
+            columns.push(Column {
+                id: text(&key["id"]).into(),
+                kind: text(&key["type"]).into(),
+                name: text(&key["name"]).into(),
+            });
+        }
         let rows = order
             .into_iter()
             .map(|row| {
-                let values = fields
+                let values = ordered
                     .iter()
                     .map(|field| {
                         let key = &field["key"];
@@ -261,12 +433,64 @@ impl Store {
             })
             .collect();
         Ok(Table {
+            view: selected.map(|v| text(&v["id"])).unwrap_or_default().into(),
+            views,
+            can_add_view: can_add_view(&doc),
             name: text(&doc["name"]).into(),
             columns,
             rows,
             can_add_row: can_add_row(&doc),
             revision,
         })
+    }
+    pub fn add_table_view(&self, id: i64, revision: i64, name: &str) -> Result<String> {
+        let (_, current, mut doc) = self.av(id)?;
+        if current != revision {
+            return Err(Error::Conflict);
+        }
+        if !can_add_view(&doc) {
+            return Err(Error::Invalid("此数据库暂不支持添加视图"));
+        }
+        let name = checked_name(name)?;
+        let stamp = blocks::stamp(&self.0)?;
+        let view = blocks::new_id(&self.0, &stamp)?;
+        let layout = blocks::new_id(&self.0, &stamp)?;
+        if view == layout
+            || array(&doc["views"])
+                .iter()
+                .any(|v| v["id"] == view || v["table"]["id"] == layout)
+        {
+            return Err(invalid());
+        }
+        let added = new_table_view(&doc, &view, &layout, name)?;
+        doc["views"].as_array_mut().ok_or_else(invalid)?.push(added);
+        self.write_table(id, revision, &doc)?;
+        Ok(view)
+    }
+
+    pub fn rename_table_view(&self, id: i64, revision: i64, view: &str, name: &str) -> Result<()> {
+        let (_, current, mut doc) = self.av(id)?;
+        if current != revision {
+            return Err(Error::Conflict);
+        }
+        let name = checked_name(name)?;
+        if view.is_empty() || !matches!(doc["spec"].as_u64(), Some(1..=17)) {
+            return Err(invalid());
+        }
+        let mut matches = doc["views"]
+            .as_array_mut()
+            .ok_or_else(invalid)?
+            .iter_mut()
+            .filter(|v| v["id"] == view);
+        let selected = matches
+            .next()
+            .filter(|v| table_layout(v))
+            .ok_or(Error::Invalid("未找到表格视图"))?;
+        if matches.next().is_some() {
+            return Err(invalid());
+        }
+        selected["name"] = json!(name);
+        self.write_table(id, revision, &doc)
     }
     pub fn save_table(&self, id: i64, revision: i64, edits: Vec<CellEdit>) -> Result<()> {
         let (_, current, mut doc) = self.av(id)?;

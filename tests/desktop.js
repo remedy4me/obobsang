@@ -58,6 +58,13 @@
             await wait("dark", () => document.documentElement.dataset.scheme === "dark" && !el("appearanceDialog")?.open);
             el("new").click();
             await wait("created", () => !el("editor").hidden && !el("editor").inert);
+            el("previewToggle").click();
+            input("body", "## 预览标题\n\n**强调**\n\n- [x] 完成\n\n<img src=x onerror=alert(1)>");
+            const preview = el("markdownPreview");
+            await wait("live preview", () => preview.querySelector("strong")?.textContent === "强调" &&
+                preview.querySelector("h2")?.textContent === "预览标题" && preview.querySelector("input:checked") &&
+                !preview.querySelector("img") && preview.clientWidth > 50 && el("body").clientWidth > 50);
+            el("previewToggle").click();
             input("title", "测试笔记");
             input("body", "Rust 保存到磁盘");
             await wait("saved", () => el("items").innerText.includes("测试笔记"));
@@ -100,7 +107,14 @@
             await wait("import", () => el("body").value === "目标段落");
             el("graph").click();
             await wait("graph", () => document.querySelector("#graphDialog .graph-open"));
-            document.querySelector("#graphDialog .graph-open").click();
+            el("graphGlobal").click();
+            await wait("global graph", () => el("globalResults")?.children.length >= 2 && el("globalCanvas").clientWidth > 0);
+            el("graphScope").value = "book";
+            el("graphScope").dispatchEvent(new Event("change"));
+            await wait("graph scope", () => el("globalStatus").textContent.includes("条有向引用"));
+            input("graphGlobalFilter", "test-a");
+            await wait("graph filter", () => el("globalResults").children.length === 1);
+            el("globalResults").querySelector(".graph-open").click();
             await wait("graph jump", () => el("title").value === "test-a");
             el("graph").click();
             await wait("graph reopened", () => document.querySelector("#graphDialog[open] .graph-open"));
@@ -246,6 +260,27 @@
             el("repoSubmit").click();
             await wait("restore snapshot", () => el("repoOutput").value.includes("restored") && !el("repoSecret").value);
             el("repoClose").click();
+            const data = new DataTransfer();
+            const linked = "20260901123000-zzzzzzz";
+            const docsToRead = [
+                {ID:linked, Children:[{Type:"NodeParagraph", Data:"内链目的地"}]},
+                {ID:"reader", Children:[
+                    {Type:"NodeList",ListData:{Typ:1,Start:3},Children:[{Type:"NodeListItem",Children:[{Type:"NodeText",Data:"三"}]}]},
+                    {Type:"NodeList",ListData:{Typ:3},Children:[{Type:"NodeListItem",Children:[{Type:"NodeTaskListItemMarker",TaskListItemChecked:true}]}]},
+                    {Type:"NodeCodeBlock",CodeBlockInfo:btoa("rust"),Data:"let i = 42;"},
+                    {Type:"NodeTextMark",TextMarkAHref:"siyuan://blocks/" + linked + "?focus=1",TextMarkTextContent:"内部链接"}
+                ]}
+            ];
+            for (const doc of docsToRead) {
+                data.items.add(new File([JSON.stringify({Type:"NodeDocument",Spec:"2",...doc})],doc.ID + ".sy"));
+            }
+            el("files").files = data.files;
+            el("files").dispatchEvent(new Event("change"));
+            await wait("task, language, order and link", () => el("reader").querySelector("li.task-item > input:disabled:checked") &&
+                el("reader").querySelector('ol[start="3"]') && el("reader").querySelector('pre[data-language="rust"] > code') &&
+                el("reader").querySelector(".internal-link[data-target]"));
+            el("reader").querySelector(".internal-link").click();
+            await wait("internal jump", () => el("title").value === linked);
             if (window.testTemplates) {
                 el("workspace").click();
                 input("name", window.testTemplates);
@@ -263,6 +298,12 @@
                 el("cardBlock").dispatchEvent(new Event("change"));
                 el("cardAdd").click();
                 await wait("first card", () => document.querySelector(".cardEntry")?.innerText.includes("讨论事项"));
+                el("cardReview").click();
+                await wait("review prompt", () => el("cardReveal") && document.querySelector(".cardAnswer").hidden);
+                el("cardReveal").click();
+                document.querySelector('[data-rating="good"]').click();
+                await wait("scored", () => document.querySelector(".cardEntry") && el("cardReview").disabled &&
+                    el("cardBrowser").innerText.includes("下次复习"));
                 document.querySelector(".cardEntry").click();
                 await wait("card jump", () => !el("cardBrowser")?.open && el("reader").innerText.includes("讨论事项"));
                 el("localSync").click();
@@ -280,14 +321,31 @@
                 el("resources").click();
                 const authors = () => [...el("versions").querySelectorAll("button")].find(b => b.textContent.includes("20240208155809-en6nazm"));
                 await wait("resources", authors);
+                el("inspectAssets").click();
+                await wait("referenced assets", () => document.querySelector('#assetMatches [data-status="referenced"]'));
+                el("assetReportClose").click();
                 authors().click();
                 await wait("table", () => el("database").open && el("tableRows").children.length === 2);
+                const initialView = el("tableView").value;
+                input("tableViewName", "备用表格");
+                el("tableAddView").click();
+                await wait("new table view", () => !el("database").inert && el("tableView").selectedOptions[0].textContent === "备用表格");
+                const createdView = el("tableView").value;
+                input("tableViewName", "另一张表");
+                el("tableRenameView").click();
+                await wait("renamed view", () => !el("database").inert && el("tableView").selectedOptions[0].textContent === "另一张表");
+                el("tableView").value = initialView;
+                el("tableView").dispatchEvent(new Event("change"));
+                await wait("select old view", () => !el("database").inert && el("tableView").value === initialView);
                 el("tableHeads").querySelector("button").click();
                 input("tableFilter", "刘慈欣");
                 await wait("filtered", () => el("tableRows").children.length === 1);
                 const cell = el("tableRows").querySelector("input");
                 cell.value = "桌面端验证";
                 cell.dispatchEvent(new Event("input"));
+                el("tableView").value = createdView;
+                el("tableView").dispatchEvent(new Event("change"));
+                await wait("view selection protected", () => el("tableView").value === initialView && el("tableError").textContent);
                 el("tableSave").click();
                 await wait("table saved", () => !el("database").open);
                 authors().click();

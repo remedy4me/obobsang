@@ -74,7 +74,23 @@ with (work/'kernel.log').open('wb') as log:
             time.sleep(0.5)
         else:
             raise TimeoutError('boot')
-        if card:
+        if card in ("inspect", "control"):
+            result=[]
+            for item in json.loads((work/'requests.json').read_text()):
+                identity=item['id']
+                if card=='control':
+                    review=post('flashcard/reviewCard',operationID='control-'+identity,cardID=identity,rating=item['rating'],reviewedAt=item['at'],durationMS=321,reviewMode='normal')
+                    current=review['afterState']
+                else:
+                    current=post('flashcard/getEntity',entityType='reviewState',entityID=identity)['revision']['payload']
+                    history=post('flashcard/getCardHistory',cardID=identity,limit=10,offset=0)['events']
+                    payload=next(e['payload'] for e in history if e['eventType']=='review')
+                    assert payload['rating']==item['rating'] and payload['durationMS']==321,payload
+                    assert payload['afterState']['due']==current['due']==item['due']
+                result.append(dict(id=identity,rating=item['rating'],at=current['lastReview'],state=current))
+            (work/'results.json').write_text(json.dumps(result))
+            print('Verified ratings',card,post('system/version'))
+        elif card:
             for kind in ['card','reviewState']:
                 row=post('flashcard/getEntity',entityType=kind,entityID=card)
                 assert row['found'],row
@@ -188,4 +204,128 @@ fn roundtrip(native_initialization: bool, native_review: bool) {
         .unwrap();
     assert_eq!(reviewed["state"], returned.state);
     assert_eq!(reviewed["due"], returned.due);
+}
+
+fn sample_ratings(root: &Path) -> Vec<serde_json::Value> {
+    let data = root.join("input");
+    seed(&data);
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(&data).unwrap().books[0];
+    let note = db
+        .create(
+            book,
+            Draft {
+                title: "Quiz".into(),
+                body: "A\n\nB\n\nC\n\nD".into(),
+            },
+        )
+        .unwrap();
+    for block in db.document(note, 1).unwrap()["Children"]
+        .as_array()
+        .unwrap()
+    {
+        db.create_card(note, 1, block["ID"].as_str().unwrap())
+            .unwrap();
+    }
+    let due = db.due_cards(book).unwrap();
+    assert_eq!(due.len(), 4);
+    let control = root.join("control");
+    fs::create_dir(&control).unwrap();
+    db.export_current(book, &control.join("data")).unwrap();
+    let mut results = vec![];
+    for (card, rating) in due.iter().zip(["again", "hard", "good", "easy"]) {
+        assert!(
+            db.review_card(book, &card.id, &card.revision, "invalid", 0)
+                .is_err()
+        );
+        assert!(
+            db.review_card(book, &card.id, &card.revision, rating, -1)
+                .is_err()
+        );
+        assert!(
+            db.review_card(1, &card.id, &card.revision, rating, 0)
+                .is_err()
+        );
+        let next = db
+            .review_card(book, &card.id, &card.revision, rating, 321)
+            .unwrap();
+        assert!(next > card.due);
+        assert!(
+            db.review_card(book, &card.id, &card.revision, rating, 0)
+                .is_err()
+        );
+        results.push(serde_json::json!({"id":card.id,"rating":rating,"due":next}));
+    }
+    assert!(db.due_cards(book).unwrap().is_empty());
+    let updated = db.cards(book).unwrap().cards;
+    assert_eq!(updated.len(), 4);
+    for card in updated {
+        assert!(!card.eligible);
+        assert!(
+            db.review_card(book, &card.id, &card.revision, "again", 0)
+                .is_err()
+        );
+    }
+    let inspect = root.join("inspect");
+    fs::create_dir(&inspect).unwrap();
+    db.export_current(book, &inspect.join("data")).unwrap();
+    results
+}
+
+#[test]
+fn ratings_update_due_and_reject_conflicts() {
+    let root = tempdir().unwrap();
+    sample_ratings(root.path());
+    let mut restored = Store::open(":memory:").unwrap();
+    let book = restored
+        .import_workspace(&root.path().join("inspect"))
+        .unwrap()
+        .books[0];
+    assert!(restored.due_cards(book).unwrap().is_empty());
+    let list = restored.cards(book).unwrap();
+    assert_eq!(list.cards.len(), 4);
+    assert_eq!(list.cards[0].state, "learning");
+    assert_eq!(list.cards[3].state, "review");
+}
+
+#[test]
+#[ignore = "requires OBOBSANG_CARD_KERNEL and OBOBSANG_CARD_APP"]
+fn four_ratings_match_original_scheduler() {
+    let root = tempdir().unwrap();
+    let requests = sample_ratings(root.path());
+    let run = |mode: &str, requests: &[serde_json::Value]| -> Vec<serde_json::Value> {
+        let dir = root.path().join(mode);
+        fs::write(
+            dir.join("requests.json"),
+            serde_json::to_vec(requests).unwrap(),
+        )
+        .unwrap();
+        native_profile(&dir, mode);
+        serde_json::from_slice(&fs::read(dir.join("results.json")).unwrap()).unwrap()
+    };
+    let actual = run("inspect", &requests);
+    let expected = run("control", &actual);
+    assert_eq!(actual.len(), 4);
+    for (a, b) in actual.iter().zip(expected) {
+        assert_eq!(a["id"], b["id"]);
+        for key in [
+            "state",
+            "due",
+            "lastReview",
+            "elapsedDays",
+            "scheduledDays",
+            "lapses",
+            "reps",
+            "suspended",
+        ] {
+            assert_eq!(a["state"][key], b["state"][key], "{key}");
+        }
+        for key in ["difficulty", "stability"] {
+            assert!(
+                (a["state"][key].as_f64().unwrap() - b["state"][key].as_f64().unwrap()).abs()
+                    < 1e-10,
+                "{key}"
+            );
+        }
+    }
 }

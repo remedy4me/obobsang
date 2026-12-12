@@ -86,3 +86,140 @@ impl Store {
         Ok(graph)
     }
 }
+
+/// A bounded subgraph of recent documents. Omitted nodes are deliberately not
+/// counted: a graph request need not scan the entire reference index.
+#[derive(Debug, Serialize)]
+pub struct GlobalGraph {
+    pub nodes: Vec<GraphNode>,
+    pub edges: Vec<GraphEdge>,
+    pub truncated: bool,
+    pub nodes_truncated: bool,
+    pub edges_truncated: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct GraphNode {
+    pub id: i64,
+    pub title: String,
+    pub book: String,
+    pub book_id: i64,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct GraphEdge {
+    pub source: i64,
+    pub target: i64,
+    pub weight: usize,
+}
+
+const MAX_NODES: usize = 400;
+const MAX_EDGES: usize = 1200;
+// Count actual joined index rows so dangling targets and duplicate block IDs
+// also consume the budget. Never guess a winner for a partially read target.
+const MAX_CANDIDATES: usize = 8192;
+
+impl Store {
+    /// With workspace=false, restrict to book. Otherwise include all notebooks
+    /// with the same workspace ID (NULL for locally created notebooks).
+    pub fn global_graph(&self, book: i64, workspace: bool) -> Result<GlobalGraph> {
+        use rusqlite::{OptionalExtension, params};
+        use std::collections::{BTreeMap, HashSet};
+
+        let tx = self.0.unchecked_transaction()?;
+        let ws: Option<i64> = tx
+            .query_row("SELECT workspace FROM books WHERE id=?", [book], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or(Error::Invalid("笔记本不存在"))?;
+        let (scope, key) = if workspace {
+            ("b.workspace IS ?1", ws)
+        } else {
+            ("n.book=?1", Some(book))
+        };
+        let sql = format!(
+            "SELECT n.id,n.title,substr(b.name,1,160),n.book
+             FROM notes n JOIN books b ON b.id=n.book
+             WHERE n.trash=0 AND {scope} ORDER BY n.updated DESC,n.id DESC LIMIT ?2"
+        );
+        let mut nodes = tx
+            .prepare(&sql)?
+            .query_map(params![key, MAX_NODES + 1], |row| {
+                Ok(GraphNode {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    book: row.get(2)?,
+                    book_id: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let nodes_truncated = nodes.len() > MAX_NODES;
+        nodes.truncate(MAX_NODES);
+        let visible: HashSet<_> = nodes.iter().map(|n| n.id).collect();
+        let mut counts = BTreeMap::new();
+        let mut budget = MAX_CANDIDATES;
+        let mut edges_truncated = false;
+        // source_refs(note,target) emits each target's candidates together.
+        // Resolve even offscreen duplicates before filtering to visible nodes.
+        let mut query = tx.prepare(
+            "SELECT r.rowid,d.id,b.id FROM source_refs r
+             LEFT JOIN source_blocks s ON s.block=r.target
+             LEFT JOIN notes d ON d.id=s.note AND d.trash=0
+             LEFT JOIN books b ON b.id=d.book AND b.workspace IS ?2
+             WHERE r.note=?1 ORDER BY r.target LIMIT ?3",
+        )?;
+        'sources: for node in &nodes {
+            let mut rows = query.query(params![node.id, ws, budget + 1])?;
+            let mut previous = None;
+            let mut best = None;
+            let mut record = |choice: Option<(bool, bool, i64)>| {
+                if let Some((_, _, target)) = choice
+                    && target != node.id
+                    && visible.contains(&target)
+                {
+                    *counts.entry((node.id, target)).or_insert(0usize) += 1;
+                }
+            };
+            while let Some(row) = rows.next()? {
+                let reference: i64 = row.get(0)?;
+                if previous != Some(reference) {
+                    record(best.take());
+                    previous = Some(reference);
+                }
+                if budget == 0 {
+                    edges_truncated = true;
+                    break 'sources;
+                }
+                budget -= 1;
+                if let Some(target_book) = row.get::<_, Option<i64>>(2)? {
+                    let id: i64 = row.get(1)?;
+                    // Same precedence as resolve_block: self, same book, lowest ID.
+                    let priority = (id != node.id, target_book != node.book_id, id);
+                    if best.is_none_or(|old| priority < old) {
+                        best = Some(priority);
+                    }
+                }
+            }
+            record(best);
+        }
+        let mut edges: Vec<_> = counts
+            .into_iter()
+            .map(|((source, target), weight)| GraphEdge {
+                source,
+                target,
+                weight,
+            })
+            .collect();
+        edges.sort_by_key(|e| std::cmp::Reverse(e.weight));
+        edges_truncated |= edges.len() > MAX_EDGES;
+        edges.truncate(MAX_EDGES);
+        Ok(GlobalGraph {
+            nodes,
+            edges,
+            truncated: nodes_truncated || edges_truncated,
+            nodes_truncated,
+            edges_truncated,
+        })
+    }
+}

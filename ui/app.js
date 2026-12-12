@@ -1,3 +1,5 @@
+import {installPreview} from "./preview.js";
+import {assetReport} from "./asset-report.js";
 import {openPlugins} from "./plugins.js";
 import {openAppearance} from "./appearance.js";
 import {openLocalSync} from "./local_sync.js";
@@ -104,6 +106,7 @@ async function loadBooks(selected) {
     $("book").value = selected || "";
 }
 
+const preview = installPreview(api);
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
     const id = await api("resolve", {id:note.id, target:targetId});
     if (!id) return notify("目标块尚未导入或已在回收站");
@@ -133,6 +136,7 @@ async function show(id) {
         $("empty").querySelector("h1").textContent = trash ? "回收站为空" : $("search").value ? "没有找到笔记" : "从一条笔记开始";
         $("empty").querySelector("p").hidden = trash || !!$("search").value;
         $("begin").hidden = trash;
+        preview.sync();
         return;
     }
     $("title").value = note.title;
@@ -158,6 +162,7 @@ async function show(id) {
     $("meta").textContent = books.find(b => b.id === note.book)?.name +
         (note.structured ? "　/　块文档" : "　/　Markdown");
     updateCount();
+    preview.sync();
 }
 
 async function refresh(reset = false) {
@@ -404,6 +409,21 @@ queue(async () => {
         await show(Number(opened[1]));
         trash = note.trash;
     }
+    if (win.label === "main") {
+        try {
+            const target = await api("launch_target");
+            if (target) {
+                await show(target.id);
+                await refresh();
+                focusBlock(target.block);
+                return;
+            }
+        } catch (error) {
+            await refresh(true);
+            notify(String(error));
+            return;
+        }
+    }
     await refresh(!opened);
 });
 
@@ -507,7 +527,7 @@ $("graph").onclick = () => transition(() => openGraph(api, note.id, id => transi
     $("book").value = "";
     await show(id);
     await refresh();
-})));
+}), note.book));
 $("templates").onclick = () => transition(async () => {
     const book = selectedBook();
     const files = await api("templates", {book});
@@ -548,6 +568,19 @@ $("resources").onclick = () => transition(async () => {
         $("dialog").close();
         queue(async () => notify("已导出至 " + await api("snapshot", {book, current: false})));
     }));
+    const inspect = item("检查附件引用", "仅分析本地副本，包含回收站和历史记录", () =>
+        queue(() => assetReport(api, book, id => {
+            $("dialog").close();
+            transition(async () => {
+                resetView();
+                await show(id);
+                trash = note.trash;
+                if (selectedBook() !== note.book) $("book").value = "";
+                await refresh();
+            });
+        })));
+    inspect.id = "inspectAssets";
+    $("versions").append(inspect);
     const views = files.filter(file => /(^|\/)storage\/av\/[^/]+\.json$/.test(file.path));
     for (const file of views) {
         $("versions").append(item("打开数据库 · " + file.path.split("/").at(-1), file.path, () => {
@@ -568,6 +601,7 @@ $("flatten").onclick = () => {
     $("body").hidden = false;
     $("body").readOnly = false;
     $("flatten").hidden = true;
+    preview.sync();
     $("body").focus();
 };
 const openBlocks = blockEditor(api, async id => {

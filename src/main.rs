@@ -9,6 +9,39 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    LaunchTarget,
+    Preview {
+        text: String,
+    },
+    GlobalGraph {
+        book: i64,
+        workspace: bool,
+    },
+    ReviewCard {
+        book: i64,
+        card: String,
+        revision: String,
+        rating: String,
+        duration_ms: i64,
+    },
+    AssetUsage {
+        book: i64,
+    },
+    TableView {
+        id: i64,
+        view: String,
+    },
+    AddTableView {
+        id: i64,
+        revision: i64,
+        name: String,
+    },
+    RenameTableView {
+        id: i64,
+        revision: i64,
+        view: String,
+        name: String,
+    },
     Plugins,
     InstallPlugin {
         path: std::path::PathBuf,
@@ -209,6 +242,7 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
+        Action::Preview { text } => return Ok(obobsang::preview::parse(&text)?),
         Action::RunPlugin { name, command } => {
             let request = lock()?.prepare_plugin(&name, command)?;
             return Ok(json!(request.run()?));
@@ -265,11 +299,41 @@ fn run(
         Action::ApplyLocalSync { book, path, token } => {
             json!(store.apply_local_sync(book, &path, &token)?)
         }
+        Action::LaunchTarget => {
+            let link = std::env::args_os()
+                .skip(1)
+                .filter_map(|arg| arg.into_string().ok())
+                .find(|arg| arg.starts_with("siyuan://"));
+            json!(link.map(|url| store.launch_target(&url)).transpose()?)
+        }
+        Action::GlobalGraph { book, workspace } => json!(store.global_graph(book, workspace)?),
+        Action::AssetUsage { book } => json!(store.asset_usage(book)?),
+        Action::ReviewCard {
+            book,
+            card,
+            revision,
+            rating,
+            duration_ms,
+        } => json!(store.review_card(book, &card, &revision, &rating, duration_ms)?),
+        Action::TableView { id, view } => json!(store.table_view(id, &view)?),
+        Action::AddTableView { id, revision, name } => {
+            json!(store.add_table_view(id, revision, &name)?)
+        }
+        Action::RenameTableView {
+            id,
+            revision,
+            view,
+            name,
+        } => {
+            store.rename_table_view(id, revision, &view, &name)?;
+            Value::Null
+        }
         Action::Plugins => json!(store.plugins()?),
         Action::InstallPlugin { path } => json!(store.install_plugin(&path)?),
         Action::RemovePlugin { name } => json!(store.remove_plugin(&name)?),
         Action::SetPlugin { name, enabled } => json!(store.set_plugin(&name, enabled)?),
-        Action::RunPlugin { .. }
+        Action::Preview { .. }
+        | Action::RunPlugin { .. }
         | Action::RepoList { .. }
         | Action::RepoCreate { .. }
         | Action::RepoRestore { .. } => {

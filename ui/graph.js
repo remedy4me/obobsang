@@ -69,7 +69,7 @@ function draw(canvas, list, graph, rows, select) {
     node(graph,0,0,true);
 }
 
-export async function openGraph(api, id, onSelect) {
+export async function openGraph(api, id, onSelect, book) {
     const graph = await api("graph", {id});
     const panel = control("dialog");
     panel.id = "graphDialog";
@@ -104,6 +104,15 @@ export async function openGraph(api, id, onSelect) {
     if (graph.total > graph.neighbors.length) {
         hint.textContent += "共 " + graph.total + " 篇，仅展示引用块数量最多的 " + graph.neighbors.length + " 篇。";
     }
+    const modes = control("div","","graph-modes");
+    const local = control("button","局部图"), global = control("button","全局图");
+    local.id = "graphLocal";
+    global.id = "graphGlobal";
+    local.setAttribute("aria-pressed","true");
+    global.setAttribute("aria-pressed","false");
+    modes.append(local,global);
+    modes.hidden = !book;
+    header.insertBefore(modes,close);
     panel.append(header,filters,body,navigation,hint);
     const select = target => {
         panel.close();
@@ -128,9 +137,292 @@ export async function openGraph(api, id, onSelect) {
     query.oninput = filter.onchange = () => { page = 0; render(); };
     prev.onclick = () => { page--; render(); };
     next.onclick = () => { page++; render(); };
+    let atlas;
+    function changeMode(all) {
+        local.setAttribute("aria-pressed",String(!all));
+        global.setAttribute("aria-pressed",String(all));
+        heading.textContent = all ? "全局关系图" : "局部关系图 · " + titleOf(graph);
+        for (const el of [filters,body,navigation,hint]) el.hidden = all;
+        if (all && !atlas) atlas = globalView(api,panel,id,book,select);
+        if (atlas) atlas.hidden = !all;
+        (all ? atlas.querySelector("input") : query).focus();
+    }
+    local.onclick = () => changeMode(false);
+    global.onclick = () => changeMode(true);
     panel.onclose = () => panel.remove();
     render();
     document.body.append(panel);
     panel.showModal();
     query.focus();
+}
+
+// Fixed, degree-ranked spiral layout. No physics timer or per-edge DOM nodes.
+function globalView(api,panel,id,book,select) {
+    const view = control("div");
+    const tools = control("div","","row graph-global-tools");
+    const query = control("input");
+    query.type = "search";
+    query.placeholder = "筛选标题或笔记本";
+    query.setAttribute("aria-label",query.placeholder);
+    query.id = "graphGlobalFilter";
+    const scope = control("select");
+    scope.id = "graphScope";
+    scope.setAttribute("aria-label","全局图范围");
+    scope.append(new Option("所在工作空间","workspace"),new Option("所在笔记本","book"));
+    const isolated = control("input");
+    isolated.id = "graphHideIsolated";
+    isolated.type = "checkbox";
+    const hide = control("label");
+    hide.append(isolated," 隐藏孤立文档");
+    tools.append(query,scope,hide);
+    const body = control("div","","graph-body");
+    const canvas = control("canvas");
+    canvas.id = "globalCanvas";
+    canvas.setAttribute("aria-hidden","true");
+    const list = control("nav");
+    list.id = "globalResults";
+    list.setAttribute("aria-label","打开图中文档");
+    body.append(canvas,list);
+    const nav = control("div","","row");
+    const status = control("span");
+    status.id = "globalStatus";
+    status.setAttribute("role","status");
+    const smaller = control("button","−"), larger = control("button","＋"), reset = control("button","复位");
+    smaller.setAttribute("aria-label","缩小");
+    larger.setAttribute("aria-label","放大");
+    nav.append(smaller,larger,reset,status);
+    const hint = control("p");
+    view.append(tools,body,nav,hint);
+    panel.append(view);
+
+    const ctx = canvas.getContext("2d");
+    let data, points = [], edges = [], focus, request = 0, frame, timer;
+    let zoom = 1, dx = 0, dy = 0, drag;
+    function invalidate() {
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+            frame = null;
+            if (panel.open && !view.hidden) paint();
+        });
+    }
+    function home() {
+        zoom = 1;
+        dx = dy = 0;
+        invalidate();
+    }
+    function paint() {
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w || !h) return;
+        const ratio = Math.min(devicePixelRatio || 1,2);
+        if (canvas.width !== Math.round(w*ratio)) canvas.width = Math.round(w*ratio);
+        if (canvas.height !== Math.round(h*ratio)) canvas.height = Math.round(h*ratio);
+        ctx.setTransform(ratio,0,0,ratio,0,0);
+        ctx.clearRect(0,0,w,h);
+        const style = getComputedStyle(canvas);
+        const color = name => style.getPropertyValue("--"+name).trim();
+        const active = focus && focus.neighbors;
+        for (const p of points) {
+            p.x = w/2 + dx + p.u*(w/2-32)*zoom;
+            p.y = h/2 + dy + p.v*(h/2-25)*zoom;
+            p.r = Math.min(14,(points.length > 120 ? 3 : 5) + Math.log2(1+p.neighbors.size)*0.7 + zoom-1);
+        }
+        // The base edges are one batched path. Only the highlighted
+        // neighborhood gets direction arrows, reducing clutter on dense maps.
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = color("muted");
+        ctx.globalAlpha = active ? 0.09 : 0.27;
+        ctx.beginPath();
+        for (const {a,b} of edges) {
+            ctx.moveTo(a.x,a.y);
+            ctx.lineTo(b.x,b.y);
+        }
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        if (focus) {
+            ctx.strokeStyle = ctx.fillStyle = "#c17736";
+            for (const {a,b,weight} of edges) {
+                if (a !== focus && b !== focus) continue;
+                const gap = Math.hypot(b.x-a.x,b.y-a.y);
+                if (gap < 1) continue;
+                const x = (b.x-a.x)/gap, y = (b.y-a.y)/gap;
+                const tx = b.x-x*b.r, ty = b.y-y*b.r;
+                ctx.lineWidth = Math.min(4,1 + Math.log2(weight));
+                ctx.beginPath();
+                ctx.moveTo(a.x,a.y);
+                ctx.lineTo(tx,ty);
+                ctx.stroke();
+                ctx.beginPath();
+                ctx.moveTo(tx,ty);
+                ctx.lineTo(tx-8*x+4*y,ty-8*y-4*x);
+                ctx.lineTo(tx-8*x-4*y,ty-8*y+4*x);
+                ctx.fill();
+            }
+        }
+        const plain = color("muted"), linked = color("link") || color("ink");
+        for (const p of points) {
+            ctx.globalAlpha = active && focus !== p && !active.has(p) ? 0.25 : 1;
+            ctx.fillStyle = p === focus || p.id === id ? "#c17736" : p.neighbors.size ? linked : plain;
+            ctx.beginPath();
+            ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+            ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.font = "13px system-ui,sans-serif";
+        ctx.textAlign = "center";
+        const labels = focus ? [focus] : points.slice(0,points.length <= 12 ? points.length : 1);
+        for (const p of labels) {
+            if (p.x < 0 || p.x > w || p.y < 0 || p.y > h) continue;
+            const chars = Array.from(titleOf(p));
+            const text = chars.length > 14 ? chars.slice(0,13).join("") + "…" : titleOf(p);
+            const width = Math.min(w,ctx.measureText(text).width+14);
+            const x = Math.max(width/2,Math.min(w-width/2,p.x));
+            const y = p.y+p.r+26 > h ? p.y-p.r-12 : p.y+p.r+12;
+            ctx.fillStyle = color("paper");
+            ctx.fillRect(x-width/2,y-10,width,20);
+            ctx.fillStyle = color("ink");
+            ctx.fillText(text,x,y+5,width-12);
+        }
+    }
+
+    function highlight(p) {
+        if (p === focus) return;
+        focus?.button.classList.remove("highlight");
+        focus = p;
+        focus?.button.classList.add("highlight");
+        canvas.title = p ? titleOf(p)+" · "+p.book : "";
+        invalidate();
+    }
+
+    function render() {
+        if (!data) return;
+        highlight(null);
+        const term = query.value.trim().toLowerCase();
+        const matching = data.nodes.filter(n => (titleOf(n)+" "+n.book).toLowerCase().includes(term));
+        const byId = new Map(matching.map(n => [n.id,{...n,neighbors:new Set(),incoming:0,outgoing:0}]));
+        edges = [];
+        for (const edge of data.edges) {
+            const a = byId.get(edge.source), b = byId.get(edge.target);
+            if (!a || !b) continue;
+            a.neighbors.add(b);
+            b.neighbors.add(a);
+            a.outgoing += edge.weight;
+            b.incoming += edge.weight;
+            edges.push({a,b,weight:edge.weight});
+        }
+        points = Array.from(byId.values()).filter(p => !isolated.checked || p.neighbors.size);
+        points.sort((a,b) => Number(b.id===id)-Number(a.id===id) || b.neighbors.size-a.neighbors.size);
+        const buttons = points.map((p,i) => {
+            const radius = Math.sqrt(i/points.length);
+            const angle = i*Math.PI*(3-Math.sqrt(5));
+            p.u = radius*Math.cos(angle);
+            p.v = radius*Math.sin(angle);
+            const btn = control("button","","graph-open");
+            p.button = btn;
+            btn.dataset.id = p.id;
+            btn.append(control("b",titleOf(p)),control("small",p.book+" · 入 "+p.incoming+" / 出 "+p.outgoing));
+            btn.title = titleOf(p)+" · "+p.book;
+            btn.onclick = () => select(p.id);
+            btn.onmouseenter = btn.onfocus = () => highlight(p);
+            btn.onmouseleave = btn.onblur = () => highlight(null);
+            return btn;
+        });
+        list.replaceChildren(...buttons);
+        list.scrollTop = 0;
+        status.textContent = points.length+" 篇文档 · "+edges.length+" 条有向引用";
+        hint.textContent = "悬停查看引用方向，点击打开。数字按不同目标块统计，滚轮缩放，拖动平移。";
+        if (data.truncated || data.nodes_truncated || data.edges_truncated) {
+            hint.textContent += "部分数据已截断。最多载入最近 400 篇和 1200 条引用，仅在已载入部分筛选。";
+        }
+        home();
+    }
+
+    async function load() {
+        const current = ++request;
+        data = null;
+        highlight(null);
+        points = [];
+        edges = [];
+        list.replaceChildren();
+        status.textContent = "正在读取…";
+        hint.textContent = "";
+        invalidate();
+        try {
+            const graph = await api("global_graph",{book,workspace:scope.value==="workspace"});
+            if (current !== request || !panel.open) return;
+            data = graph;
+            render();
+        } catch (error) {
+            if (current === request) status.textContent = String(error);
+        }
+    }
+    function hit(x,y) {
+        let nearest, best = Infinity;
+        for (const p of points) {
+            const distance = (p.x-x)**2 + (p.y-y)**2;
+            if (distance < best && distance < (p.r+5)**2) {
+                best = distance;
+                nearest = p;
+            }
+        }
+        return nearest;
+    }
+    function scale(factor,x=canvas.clientWidth/2,y=canvas.clientHeight/2) {
+        const next = Math.max(1,Math.min(6,zoom*factor));
+        dx += (x-canvas.clientWidth/2-dx)*(1-next/zoom);
+        dy += (y-canvas.clientHeight/2-dy)*(1-next/zoom);
+        zoom = next;
+        invalidate();
+    }
+    smaller.onclick = () => scale(0.8);
+    larger.onclick = () => scale(1.25);
+    reset.onclick = home;
+    canvas.onwheel = event => {
+        event.preventDefault();
+        scale(event.deltaY > 0 ? 0.85 : 1.18,event.offsetX,event.offsetY);
+    };
+    canvas.onpointerdown = event => {
+        if (event.button !== 0 || drag) return;
+        canvas.setPointerCapture(event.pointerId);
+        drag = {pointer:event.pointerId,x:event.offsetX,y:event.offsetY,dx,dy,moved:false};
+    };
+    canvas.onpointermove = event => {
+        if (drag) {
+            if (drag.pointer !== event.pointerId) return;
+            const x = event.offsetX-drag.x, y = event.offsetY-drag.y;
+            if (Math.abs(x)+Math.abs(y)>4) drag.moved = true;
+            if (drag.moved) {
+                dx = drag.dx+x;
+                dy = drag.dy+y;
+                invalidate();
+            }
+        } else {
+            highlight(hit(event.offsetX,event.offsetY));
+            canvas.classList.toggle("on-point",Boolean(focus));
+        }
+    };
+    canvas.onpointerup = event => {
+        if (!drag || drag.pointer !== event.pointerId) return;
+        const click = !drag.moved;
+        drag = null;
+        const p = hit(event.offsetX,event.offsetY);
+        if (click && p) select(p.id);
+    };
+    canvas.onlostpointercapture = () => { drag = null; };
+    canvas.onpointerleave = () => highlight(null);
+    query.oninput = () => {
+        clearTimeout(timer);
+        timer = setTimeout(render,120);
+    };
+    isolated.onchange = render;
+    scope.onchange = load;
+    const resize = new ResizeObserver(invalidate);
+    resize.observe(canvas);
+    panel.addEventListener("close", () => {
+        request++;
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        resize.disconnect();
+    });
+    load();
+    return view;
 }

@@ -39,7 +39,7 @@ impl Store {
     }
 }
 
-fn valid(id: &str) -> bool {
+pub(crate) fn valid(id: &str) -> bool {
     let b = id.as_bytes();
     b.len() == 22
         && b[14] == b'-'

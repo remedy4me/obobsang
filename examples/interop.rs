@@ -29,6 +29,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }],
                     )?;
                     db.add_table_row(file.id, t.revision + 1, "obobsang-new-author")?;
+                    let view = db.add_table_view(file.id, t.revision + 2, "obobsang-new-view")?;
+                    db.rename_table_view(file.id, t.revision + 3, &view, "obobsang-renamed-view")?;
+                    assert_eq!(db.table_view(file.id, &view)?.rows.len(), 3);
                 }
             }
         }

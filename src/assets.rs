@@ -1,7 +1,9 @@
+mod usage;
 use crate::{Error, Result, Store, blocks, siyuan};
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
+pub use usage::AssetUsage;
 #[derive(Debug, Serialize)]
 pub struct Asset {
     pub id: i64,

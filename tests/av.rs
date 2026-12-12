@@ -180,3 +180,143 @@ fn legacy_order_and_rich_sources_are_preserved() {
             .is_err()
     );
 }
+
+fn view_fixture() -> serde_json::Value {
+    json!({"id":"a","spec":8,"name":"books","keyValues":[
+      {"key":{"id":"title","name":"书名","type":"block"},"values":[
+          {"type":"block","blockID":"first","isDetached":true,"block":{"content":"A"}},
+          {"type":"block","blockID":"second","isDetached":true,"block":{"content":"B"}}]},
+      {"key":{"id":"related","type":"relation"},"values":[
+          {"type":"relation","blockID":"second","relation":{"blockIDs":["abc","def"]}}]},
+      {"key":{"id":"total","type":"rollup","rollup":{"relationKeyID":"related","calc":{"operator":"Count all"}}}}],
+      "views":[
+          {"id":"overview","name":"概览","type":"table","itemIds":["second","first"],"table":{
+             "id":"layout1","columns":[{"id":"title"},{"id":"total","width":"150px","align":"right","pin":true},{"id":"related","hidden":true}]}},
+          {"id":"details","name":"详情","type":"table","itemIds":["first","second"],"table":{
+             "id":"layout2","columns":[{"id":"title"},{"id":"related"},{"id":"total"}]}},
+          {"id":"covers","name":"封面","type":"gallery","itemIds":["second","first"],"gallery":{"id":"layout3"}}],
+      "custom":{"keep":true}})
+}
+
+#[test]
+fn table_views_project_visible_columns_and_keep_dependent_values() {
+    let doc = view_fixture();
+    let (db, book, id) = av_fixture(&doc);
+    let initial = db.table(id).unwrap();
+    assert_eq!(initial.view, "overview");
+    assert!(initial.can_add_view);
+    assert_eq!(initial.views.len(), 2);
+    assert_eq!(initial.columns.len(), 2);
+    assert_eq!(initial.columns[1].id, "total");
+    assert_eq!(initial.rows[0].cells[0].text, "B");
+    assert_eq!(initial.rows[0].cells[1].text, "2");
+    let details = db.table_view(id, "details").unwrap();
+    assert_eq!(details.view, "details");
+    assert_eq!(details.rows[0].cells[0].text, "A");
+    assert_eq!(details.rows[1].cells[1].text, "abc、def");
+    assert_eq!(details.revision, initial.revision);
+    assert_eq!(db.table(id).unwrap().view, "overview");
+    assert!(db.table_view(id, "covers").is_err());
+    assert!(db.table_view(id, "missing").is_err());
+    let new = db.add_table_view(id, initial.revision, "  新表  ").unwrap();
+    let added = db.table_view(id, &new).unwrap();
+    assert_eq!(added.views[2].name, "新表");
+    assert_eq!(added.columns.len(), 3);
+    assert_eq!(added.rows[0].cells[2].text, "abc、def");
+    assert_eq!(added.rows[0].cells[1].text, "2");
+    assert!(matches!(
+        db.rename_table_view(id, initial.revision, &new, "过期"),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        db.add_table_view(id, initial.revision, "过期"),
+        Err(Error::Conflict)
+    ));
+    assert!(
+        db.rename_table_view(id, added.revision, "covers", "不可改")
+            .is_err()
+    );
+    assert!(db.rename_table_view(id, added.revision, &new, " ").is_err());
+    db.rename_table_view(id, added.revision, &new, "改名")
+        .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("current");
+    db.export_current(book, &out).unwrap();
+    let data: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("storage/av/a.json")).unwrap()).unwrap();
+    let view = &data["views"][3];
+    assert_eq!(view["id"], new);
+    assert_eq!(view["name"], "改名");
+    assert_eq!(view["itemIds"], doc["views"][0]["itemIds"]);
+    assert_eq!(view["pageSize"], 50);
+    assert_eq!(view["filters"][0]["combination"], "and");
+    assert!(view["table"].get("rowIds").is_none());
+    assert_eq!(view["table"]["columns"][1]["width"], "150px");
+    assert_eq!(view["table"]["columns"][1]["align"], "right");
+    assert_eq!(view["table"]["columns"][1]["pin"], false);
+    assert_ne!(view["table"]["id"], view["id"]);
+    assert_eq!(data["keyValues"], doc["keyValues"]);
+    assert_eq!(data["custom"], doc["custom"]);
+    assert!(data.get("viewID").is_none());
+    for i in 0..3 {
+        assert_eq!(data["views"][i], doc["views"][i]);
+    }
+    let mut imported = Store::open(":memory:").unwrap();
+    let book = imported.import_workspace(&out).unwrap().books[0];
+    let resource = imported
+        .resources(book)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.path.ends_with("a.json"))
+        .unwrap();
+    let table = imported.table_view(resource.id, &new).unwrap();
+    assert_eq!(table.views[2].name, "改名");
+    assert_eq!(table.rows[0].cells[1].text, "2");
+}
+
+#[test]
+fn legacy_table_addition_keeps_the_legacy_order_format_and_selection() {
+    let mut doc = view_fixture();
+    doc["spec"] = json!(1);
+    doc["viewID"] = json!("details");
+    for view in doc["views"].as_array_mut().unwrap() {
+        let rows = view.as_object_mut().unwrap().remove("itemIds").unwrap();
+        if view["type"] == "table" {
+            view["table"]["rowIds"] = rows;
+        } else {
+            view["gallery"]["cardIds"] = rows;
+        }
+    }
+    let (db, book, id) = av_fixture(&doc);
+    assert_eq!(db.table(id).unwrap().view, "details");
+    let new = db.add_table_view(id, 1, "新增").unwrap();
+    assert_eq!(db.table_view(id, &new).unwrap().rows[0].id, "second");
+    let row = db.add_table_row(id, 2, "C").unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let out = tmp.path().join("current");
+    db.export_current(book, &out).unwrap();
+    let data: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("storage/av/a.json")).unwrap()).unwrap();
+    assert_eq!(data["viewID"], "details");
+    let view = &data["views"][3];
+    assert_eq!(view["table"]["pageSize"], 50);
+    assert_eq!(view["table"]["rowIds"], json!(["second", "first", row]));
+    assert!(view.get("itemIds").is_none());
+}
+
+#[test]
+fn ambiguous_or_unsupported_views_reject_modifications() {
+    let mut doc = view_fixture();
+    doc["views"][1]["id"] = json!("overview");
+    let (db, _, id) = av_fixture(&doc);
+    assert!(!db.table(id).unwrap().can_add_view);
+    assert!(db.table_view(id, "overview").is_err());
+    assert!(db.rename_table_view(id, 1, "overview", "新名").is_err());
+    assert!(db.add_table_view(id, 1, "新表").is_err());
+    assert_eq!(db.table(id).unwrap().revision, 1);
+    doc["spec"] = json!(99);
+    doc["views"][1]["id"] = json!("other");
+    let (db, _, id) = av_fixture(&doc);
+    assert!(db.rename_table_view(id, 1, "overview", "新名").is_err());
+    assert!(db.add_table_view(id, 1, "新表").is_err());
+}

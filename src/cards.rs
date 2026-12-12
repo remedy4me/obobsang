@@ -1,5 +1,7 @@
 // SiYuan kernel/flashcard v2. The immutable JSON segments, not the optional
 // SQLite snapshots, are authoritative. Never open imported snapshot databases.
+mod fsrs;
+mod review;
 use crate::{Error, Result, Store};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -27,6 +29,8 @@ pub struct CardList {
 
 #[derive(Serialize)]
 pub struct Card {
+    pub revision: String,
+    pub eligible: bool,
     pub id: String,
     pub note: i64,
     pub title: String,
@@ -121,6 +125,7 @@ struct Revision {
 }
 #[derive(Default)]
 struct Journal {
+    history: review::History,
     initialize: bool,
     active: bool,
     diverged: bool,
@@ -156,7 +161,7 @@ impl Journal {
                     Some("event") => match change["event"]["eventType"].as_str() {
                         Some("migrationActivated") => self.active = true,
                         Some("legacyDiverged") => self.diverged = true,
-                        _ => (),
+                        _ => self.history.event(&change["event"]),
                     },
                     Some("entityRevision") => {
                         let rev: Revision = serde_json::from_value(change["revision"].take())
@@ -171,8 +176,15 @@ impl Journal {
                                 | "reviewState"
                                 | "reviewSet"
                                 | "reviewSetMembership"
+                                | "schedulerPreset"
+                                | "studyPolicy"
+                                | "tag"
+                                | "tagAssignment"
                         ) {
                             continue;
+                        }
+                        if rev.kind == "schedulerPreset" {
+                            self.history.preset(&rev.revision, &rev.id);
                         }
                         // Writers can be replayed out of order. Retain only heads,
                         // including competing heads, instead of every old payload.
@@ -197,10 +209,15 @@ impl Journal {
         }
         Ok(())
     }
-    fn get(&self, kind: &str, id: &str) -> Option<&Value> {
+    fn head(&self, kind: &str, id: &str) -> Option<&Revision> {
         let mut heads = self.entries.get(&(kind.into(), id.into()))?.values();
         let head = heads.next()?;
-        (!head.deleted && heads.next().is_none()).then_some(&head.payload)
+        heads.next().is_none().then_some(head)
+    }
+    fn get(&self, kind: &str, id: &str) -> Option<&Value> {
+        self.head(kind, id)
+            .filter(|head| !head.deleted)
+            .map(|head| &head.payload)
     }
     fn writable(&self) -> bool {
         self.initialize
@@ -483,7 +500,11 @@ impl Store {
     }
 
     pub fn cards(&self, book: i64) -> Result<CardList> {
-        let journal = self.journal(book)?;
+        self.card_list(book, &self.journal(book)?, None)
+    }
+
+    fn card_list(&self, book: i64, journal: &Journal, only: Option<&str>) -> Result<CardList> {
+        let now = review::now(&self.0)?;
         let mut result = CardList {
             cards: vec![],
             sets: vec![],
@@ -510,7 +531,7 @@ impl Store {
         }
         let mut query=self.0.prepare("SELECT n.id,n.title,n.structure FROM notes n JOIN source_blocks s ON s.note=n.id WHERE n.trash=0 AND n.book=? AND s.block=? LIMIT 2")?;
         for (kind, id) in journal.entries.keys() {
-            if kind != "card" {
+            if kind != "card" || only.is_some_and(|selected| id != selected) {
                 continue;
             }
             let resolve = || {
@@ -552,7 +573,15 @@ impl Store {
             }
             let mut content = String::new();
             text(node, &mut content);
+            let revision = state["stateRevisionID"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let eligible =
+                journal.ready(id, now) && journal.preset_for(&self.0, note, id)?.is_some();
             result.cards.push(Card {
+                revision,
+                eligible,
                 id: id.clone(),
                 note,
                 title,

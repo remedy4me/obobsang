@@ -15,12 +15,21 @@ const mediaTypes = new Map(Object.entries({
     webp:"image/webp", wav:"audio/wav", mp3:"audio/mpeg", mp4:"video/mp4", webm:"video/webm"
 }));
 
+// Extract only a local block ID. No part of the original URI is navigated.
+function blockTarget(href) {
+    if (typeof href !== "string") return null;
+    return /^siyuan:\/\/blocks\/(\d{14}-[a-z0-9]{7})(?:[?#][^\s]*)?$/.exec(href)?.[1];
+}
+
 function mark(node, jump) {
-    const anchor = node.TextMarkBlockRefID;
+    const target = blockTarget(node.TextMarkAHref);
+    const anchor = node.TextMarkBlockRefID || target;
     let el = document.createElement(anchor ? "button" : "span");
     el.textContent = node.TextMarkTextContent || node.TextMarkInlineMathContent || anchor || "";
     if (anchor) {
-        el.className = "reference";
+        el.type = "button";
+        el.className = target === anchor ? "reference internal-link" : "reference";
+        el.dataset.target = anchor;
         el.title = anchor;
         el.onclick = () => jump(anchor);
     }
@@ -31,6 +40,39 @@ function mark(node, jump) {
         el = wrap;
     }
     return el;
+}
+
+function orderedStart(node) {
+    const item = node.Children?.find(child => child.Type === "NodeListItem");
+    // Old documents can contain Num = -1. Fall back to normal numbering.
+    return [node.ListData?.Start, node.ListData?.Num, item?.ListData?.Num]
+        .find(n => Number.isInteger(n) && n >= 0 && n <= 2147483647) ?? 1;
+}
+
+function taskMarker(item, node) {
+    const marker = node.Children?.find(child => child.Type === "NodeTaskListItemMarker");
+    if (!marker && node.ListData?.Typ !== 3 && typeof node.ListData?.Checked !== "boolean") return;
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.disabled = true;
+    box.checked = marker
+        ? marker.TaskListItemChecked === true || /^\[x\]$/i.test(marker.Data)
+        : node.ListData?.Checked === true;
+    box.setAttribute("aria-label",box.checked ? "任务已完成" : "任务未完成");
+    item.classList.add("task-item");
+    item.dataset.checked = String(box.checked);
+    item.append(box);
+}
+
+function language(node) {
+    const info = node.Children?.find(child => child.Type === "NodeCodeBlockFenceInfoMarker");
+    const encoded = info?.CodeBlockInfo || node.CodeBlockInfo;
+    if (typeof encoded !== "string" || encoded.length > 256) return "";
+    // Lute serializes the fence info as base64. Only display a language token.
+    try {
+        const token = atob(encoded).trim().split(/\s+/)[0];
+        return /^[a-zA-Z0-9+#_.-]{1,40}$/.test(token) ? token : "";
+    } catch { return ""; }
 }
 
 export function reader(container, outline, jump, view, download) {
@@ -95,7 +137,7 @@ export function reader(container, outline, jump, view, download) {
         }
         function build(node) {
             const kind = node.Type;
-            if (kind === "NodeTextMark" && assets.has(node.TextMarkAHref)) {
+            if (kind === "NodeTextMark" && !blockTarget(node.TextMarkAHref) && assets.has(node.TextMarkAHref)) {
                 const file = assets.get(node.TextMarkAHref);
                 const btn = document.createElement("button");
                 btn.className = "attachment";
@@ -105,6 +147,13 @@ export function reader(container, outline, jump, view, download) {
                 return btn;
             }
             if (kind === "NodeTextMark") return mark(node, jump);
+            if (kind === "NodeLink") {
+                const href = node.Children?.find(child => child.Type === "NodeLinkDest")?.Data;
+                if (blockTarget(href)) {
+                    const label = node.Children.find(child => child.Type === "NodeLinkText")?.Data;
+                    return mark({TextMarkAHref:href,TextMarkTextContent:label},jump);
+                }
+            }
             if (["NodeImage","NodeAudio","NodeVideo"].includes(kind)) return media(node);
             if (kind === "NodeAttributeView") {
                 const btn = document.createElement("button");
@@ -116,10 +165,26 @@ export function reader(container, outline, jump, view, download) {
             let tag = tags.get(kind);
             if (kind === "NodeHeading") tag = "h" + Math.min(6,Math.max(1,Number(node.HeadingLevel) || 1));
             if (kind === "NodeList") tag = node.ListData?.Typ === 1 ? "ol" : "ul";
+            if (kind === "NodeCodeSpan") tag = node.Children?.length ? "span" : "code";
             if (kind === "NodeTableCell") tag = node.Data === "th" ? "th" : "td";
             if (!tag && !node.Children?.length) return document.createTextNode(node.Data || "");
             const el = document.createElement(tag || "div");
             if (node.ID) el.dataset.block = node.ID;
+            if (tag === "ol") el.start = orderedStart(node);
+            if (kind === "NodeListItem") taskMarker(el,node);
+            if (kind === "NodeCodeBlock") {
+                const lang = language(node);
+                if (lang) {
+                    el.dataset.language = lang;
+                    el.setAttribute("aria-label",lang + " 代码");
+                }
+                if (!node.Children?.length) {
+                    const code = document.createElement("code");
+                    code.textContent = node.Data || "";
+                    el.append(code);
+                    return el;
+                }
+            }
             if (node.Children?.length) {
                 for (const child of node.Children) el.append(build(child));
             } else if (node.Data && kind !== "NodeTableCell") el.textContent = node.Data;
