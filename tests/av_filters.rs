@@ -350,7 +350,7 @@ fn stale_revision_and_invalid_rules_never_replace_a_saved_filter() {
     for filters in [
         json!({}),
         rules("xor", vec![valid.clone()]),
-        rules("or", vec![rules("and", vec![valid.clone()])[0].clone()]),
+        rules("or", vec![rules("xor", vec![valid.clone()])[0].clone()]),
         rules("and", vec![valid; 65]),
     ] {
         assert!(
@@ -363,11 +363,11 @@ fn stale_revision_and_invalid_rules_never_replace_a_saved_filter() {
 }
 
 #[test]
-fn existing_extensions_and_nested_rules_are_not_silently_replaced() {
+fn existing_extensions_at_any_depth_are_not_silently_replaced() {
     let valid = leaf("text", "=", json!("重要"));
     let mut extra = rules("and", vec![valid.clone()]);
     extra[0]["filters"][0]["value"]["text"]["extension"] = json!(42);
-    let nested = rules(
+    let mut nested = rules(
         "and",
         vec![
             valid.clone(),
@@ -378,6 +378,7 @@ fn existing_extensions_and_nested_rules_are_not_silently_replaced() {
             .clone(),
         ],
     );
+    nested[0]["filters"][1]["extension"] = json!({"private":true});
     for filters in [extra, nested] {
         let mut doc = sample();
         doc["views"][0]["filters"] = filters.clone();
@@ -414,7 +415,7 @@ fn nested_native_gallery_rules_filter_once_before_multi_select_projection() {
     let (db, book, id) = fixture(&doc);
     let gallery = db.gallery_view(id, "g").unwrap();
     assert!(gallery.has_filters && gallery.filter_error.is_none());
-    assert!(!gallery.can_edit_filters);
+    assert!(gallery.can_edit_filters);
     assert_eq!(gallery.total_rows, 4);
     assert_eq!(ids(&gallery), ["r1", "r3"]);
     let groups = gallery.grouping.unwrap().groups;
@@ -518,4 +519,190 @@ fn unsupported_writes_never_clear_an_existing_rule_by_accident() {
     }
     assert_eq!(db.table(id).unwrap().revision, 2);
     assert_eq!(current(&db, book), saved);
+}
+
+fn branch(mode: &str, items: Vec<Value>) -> Value {
+    rules(mode, items)[0].clone()
+}
+fn depth_four() -> Value {
+    branch(
+        "and",
+        vec![
+            branch(
+                "or",
+                vec![
+                    leaf("block", "=", json!("Beta")),
+                    branch(
+                        "and",
+                        vec![
+                            leaf("text", "=", json!("重要")),
+                            branch(
+                                "or",
+                                vec![
+                                    leaf("number", "=", json!(0)),
+                                    leaf("select", "=", json!([{"content":"B","color":"2"}])),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+            leaf("checkbox", "Is true", Value::Null),
+        ],
+    )
+}
+
+#[test]
+fn all_four_group_levels_are_editable_and_preview_is_non_mutating() {
+    let mut source = sample();
+    let first = depth_four();
+    source["views"][0]["filters"] = json!([first]);
+    source["views"][1]["filters"] = rules("or", vec![leaf("phone", "Starts with", json!("2"))]);
+    let (db, book, id) = fixture(&source);
+    let view = db.table(id).unwrap();
+    assert!(view.can_edit_filters);
+    assert_eq!(ids(&view), ["r3", "r1"]);
+    let mut edit = first;
+    edit["filters"].as_array_mut().unwrap().reverse();
+    edit["combination"] = json!("or");
+    let filters = json!([edit]);
+    assert_eq!(
+        db.preview_table_filters(id, 1, "v", filters.clone())
+            .unwrap(),
+        3
+    );
+    assert_eq!(db.preview_table_filters(id, 1, "v", json!([])).unwrap(), 4);
+    assert_eq!(current(&db, book), source);
+    db.set_table_filters(id, 1, "v", filters.clone()).unwrap();
+    assert_eq!(ids(&db.table(id).unwrap()), ["r3", "r2", "r1"]);
+    assert_eq!(ids(&db.gallery_view(id, "g").unwrap()), ["r4", "r3"]);
+    assert!(matches!(
+        db.preview_table_filters(id, 1, "v", json!([])),
+        Err(Error::Conflict)
+    ));
+    assert!(matches!(
+        db.set_table_filters(id, 1, "v", json!([])),
+        Err(Error::Conflict)
+    ));
+    db.set_table_filters(id, 2, "v", filters.clone()).unwrap();
+    assert_eq!(db.table(id).unwrap().revision, 2);
+    source["views"][0]["filters"] = filters;
+    let exported = current(&db, book);
+    assert_eq!(exported, source);
+    let (reopened, _, file) = fixture(&exported);
+    assert_eq!(ids(&reopened.table(file).unwrap()), ["r3", "r2", "r1"]);
+    reopened.set_table_filters(file, 1, "v", json!([])).unwrap();
+    assert_eq!(reopened.table(file).unwrap().rows.len(), 4);
+}
+
+#[test]
+fn implicit_root_is_counted_and_a_broken_branch_cannot_hide_behind_a_match() {
+    let (db, book, id) = fixture(&sample());
+    let yes = leaf("block", "Is not empty", Value::Null);
+    let one = leaf("number", "=", json!(0));
+    let two = leaf("select", "=", json!([{"content":"A","color":"99"}]));
+    let children = vec![branch("or", vec![one, two]), yes.clone()];
+    db.set_table_filters(id, 1, "v", json!(children)).unwrap();
+    let before = current(&db, book);
+    let saved = &before["views"][0]["filters"][0];
+    assert_eq!(saved["combination"], "and");
+    assert_eq!(
+        saved["filters"][0]["filters"][1]["value"]["mSelect"][0]["color"],
+        "1"
+    );
+    assert_eq!(ids(&db.table(id).unwrap()), ["r2", "r1"]);
+    let groups = vec![
+        branch("and", vec![yes.clone(); 32]),
+        branch("or", vec![yes.clone(); 32]),
+    ];
+    assert_eq!(
+        db.preview_table_filters(id, 2, "v", json!(groups)).unwrap(),
+        4
+    );
+    for invalid in [
+        json!([depth_four(), yes.clone()]),
+        rules(
+            "and",
+            vec![
+                branch("or", vec![yes.clone(); 33]),
+                branch("or", vec![yes.clone(); 32]),
+            ],
+        ),
+        rules("and", vec![branch("and", vec![yes.clone()]); 64]),
+        rules("or", vec![yes.clone(), branch("or", vec![])]),
+        rules("or", vec![yes.clone(), branch("and", vec![])]),
+        rules("or", vec![yes.clone(), branch("xor", vec![yes.clone()])]),
+        rules(
+            "or",
+            vec![yes.clone(), json!({"combination":"and","filters":false})],
+        ),
+        rules(
+            "or",
+            vec![
+                yes.clone(),
+                json!({"combination":"and","column":"number","filters":[yes]}),
+            ],
+        ),
+        rules("or", vec![yes.clone(), branch("and", vec![Value::Null])]),
+        rules(
+            "or",
+            vec![
+                yes.clone(),
+                branch(
+                    "or",
+                    vec![json!({"column":"missing","operator":"=","value":{}})],
+                ),
+            ],
+        ),
+    ] {
+        assert!(
+            db.preview_table_filters(id, 2, "v", invalid.clone())
+                .is_err(),
+            "{invalid}"
+        );
+        assert!(
+            db.set_table_filters(id, 2, "v", invalid.clone()).is_err(),
+            "{invalid}"
+        );
+    }
+    assert_eq!(db.table(id).unwrap().revision, 2);
+    assert_eq!(current(&db, book), before);
+}
+
+#[test]
+fn nested_date_filters_and_repeated_columns_remain_independent() {
+    let mut source = sample();
+    let start = 1_777_777_777_000_i64;
+    source["keyValues"].as_array_mut().unwrap().push(json!({
+        "key":{"id":"when","type":"date","name":"起止"},"values":[
+        {"id":"d1","blockID":"r1","keyID":"when","type":"date","date":{"content":start,"isNotEmpty":true,"content2":start+604800000,"hasEndDate":true,"isNotEmpty2":true,"isNotTime":true}},
+        {"id":"d2","blockID":"r2","keyID":"when","type":"date","date":{"content":start,"isNotEmpty":true,"isNotTime":true}}]
+    }));
+    let (db, book, id) = fixture(&source);
+    let at = |side: &str| json!({"column":"when","operator":"=","valueSource":"stored","dateEndpoint":side,"value":{"type":"date","date":{"content":start,"isNotEmpty":true,"isNotTime":true}}});
+    let dynamic = json!({"column":"when","operator":"Is between","dateEndpoint":"end","relativeDate":{"direction":-1,"count":2,"unit":1},"relativeDate2":{"direction":1,"count":3,"unit":2},"value":{"type":"date"}});
+    let tree = rules(
+        "and",
+        vec![
+            at("start"),
+            branch(
+                "or",
+                vec![
+                    at("end"),
+                    branch("and", vec![dynamic, leaf("block", "=", json!("missing"))]),
+                ],
+            ),
+        ],
+    );
+    assert_eq!(
+        db.preview_table_filters(id, 1, "v", tree.clone()).unwrap(),
+        1
+    );
+    db.set_table_filters(id, 1, "v", tree.clone()).unwrap();
+    assert_eq!(ids(&db.table(id).unwrap()), ["r2"]);
+    source["views"][0]["filters"] = tree.clone();
+    let mut broken = tree;
+    broken[0]["filters"][1]["filters"][1]["filters"][0]["relativeDate2"]["count"] = json!(1000);
+    assert!(db.set_table_filters(id, 2, "v", broken).is_err());
+    assert_eq!(current(&db, book), source);
 }

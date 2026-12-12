@@ -1,0 +1,631 @@
+{
+  "version": "3.9.0-beta.11",
+  "views": [
+    "table",
+    "gallery",
+    "kanban",
+    "calendar"
+  ],
+  "before": {
+    "table": [
+      "20240208155931-cr0e00b"
+    ],
+    "gallery": [
+      "20240208160855-iv1fsnu",
+      "20240208155931-cr0e00b",
+      "20240208161625-9lg8l80"
+    ],
+    "kanban": [
+      "20240208155931-cr0e00b",
+      "20240208160855-iv1fsnu",
+      "20240208161625-9lg8l80"
+    ]
+  },
+  "after": {
+    "rules": {
+      "table": [
+        {
+          "column": "",
+          "operator": "",
+          "value": null,
+          "combination": "or",
+          "filters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "待审核",
+                        "color": "3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20261028000000-date001",
+                  "operator": "Is between",
+                  "value": {
+                    "type": "date",
+                    "date": {
+                      "content": 1772859600000,
+                      "isNotEmpty": true,
+                      "hasEndDate": true,
+                      "isNotTime": true,
+                      "content2": 1772946000000,
+                      "isNotEmpty2": true,
+                      "formattedContent": ""
+                    }
+                  },
+                  "dateEndpoint": "end"
+                }
+              ]
+            },
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "获奖",
+                        "color": "4"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "and",
+                  "filters": [
+                    {
+                      "column": "20240208155918-gex3vhc",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "block",
+                        "block": {
+                          "content": "三体"
+                        }
+                      }
+                    },
+                    {
+                      "column": "",
+                      "operator": "",
+                      "value": null,
+                      "combination": "or",
+                      "filters": [
+                        {
+                          "column": "20261028000000-date001",
+                          "operator": "Is between",
+                          "value": {
+                            "type": "date",
+                            "date": {
+                              "content": 0,
+                              "isNotEmpty": false,
+                              "hasEndDate": false,
+                              "isNotTime": true,
+                              "content2": 0,
+                              "isNotEmpty2": false,
+                              "formattedContent": ""
+                            }
+                          },
+                          "relativeDate": {
+                            "count": 1,
+                            "unit": 3,
+                            "direction": -1
+                          },
+                          "relativeDate2": {
+                            "count": 1,
+                            "unit": 3,
+                            "direction": 1
+                          },
+                          "dateEndpoint": "end"
+                        },
+                        {
+                          "column": "20261028000000-date001",
+                          "operator": "Is between",
+                          "value": {
+                            "type": "date",
+                            "date": {
+                              "content": 1772859600000,
+                              "isNotEmpty": true,
+                              "hasEndDate": true,
+                              "isNotTime": true,
+                              "content2": 1772946000000,
+                              "isNotEmpty2": true,
+                              "formattedContent": ""
+                            }
+                          },
+                          "dateEndpoint": "end"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "column": "20261028000000-date001",
+              "operator": "Is empty",
+              "value": {
+                "type": "date",
+                "date": {
+                  "content": 0,
+                  "isNotEmpty": false,
+                  "hasEndDate": false,
+                  "isNotTime": true,
+                  "content2": 0,
+                  "isNotEmpty2": false,
+                  "formattedContent": ""
+                }
+              },
+              "dateEndpoint": "start"
+            }
+          ]
+        }
+      ],
+      "gallery": [
+        {
+          "column": "",
+          "operator": "",
+          "value": null,
+          "combination": "or",
+          "filters": [
+            {
+              "column": "20261028000000-date001",
+              "operator": "Is empty",
+              "value": {
+                "type": "date",
+                "date": {
+                  "content": 0,
+                  "isNotEmpty": false,
+                  "hasEndDate": false,
+                  "isNotTime": true,
+                  "content2": 0,
+                  "isNotEmpty2": false,
+                  "formattedContent": ""
+                }
+              },
+              "dateEndpoint": "start"
+            },
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "获奖",
+                        "color": "4"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "and",
+                  "filters": [
+                    {
+                      "column": "20240208155918-gex3vhc",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "block",
+                        "block": {
+                          "content": "三体"
+                        }
+                      }
+                    },
+                    {
+                      "column": "",
+                      "operator": "",
+                      "value": null,
+                      "combination": "or",
+                      "filters": [
+                        {
+                          "column": "20261028000000-date001",
+                          "operator": "Is between",
+                          "value": {
+                            "type": "date",
+                            "date": {
+                              "content": 0,
+                              "isNotEmpty": false,
+                              "hasEndDate": false,
+                              "isNotTime": true,
+                              "content2": 0,
+                              "isNotEmpty2": false,
+                              "formattedContent": ""
+                            }
+                          },
+                          "relativeDate": {
+                            "count": 1,
+                            "unit": 3,
+                            "direction": -1
+                          },
+                          "relativeDate2": {
+                            "count": 1,
+                            "unit": 3,
+                            "direction": 1
+                          },
+                          "dateEndpoint": "end"
+                        },
+                        {
+                          "column": "20261028000000-date001",
+                          "operator": "Is between",
+                          "value": {
+                            "type": "date",
+                            "date": {
+                              "content": 1772859600000,
+                              "isNotEmpty": true,
+                              "hasEndDate": true,
+                              "isNotTime": true,
+                              "content2": 1772946000000,
+                              "isNotEmpty2": true,
+                              "formattedContent": ""
+                            }
+                          },
+                          "dateEndpoint": "end"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "待审核",
+                        "color": "3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20261028000000-date001",
+                  "operator": "Is between",
+                  "value": {
+                    "type": "date",
+                    "date": {
+                      "content": 1772859600000,
+                      "isNotEmpty": true,
+                      "hasEndDate": true,
+                      "isNotTime": true,
+                      "content2": 1772946000000,
+                      "isNotEmpty2": true,
+                      "formattedContent": ""
+                    }
+                  },
+                  "dateEndpoint": "end"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "kanban": [
+        {
+          "column": "",
+          "operator": "",
+          "value": null,
+          "combination": "and",
+          "filters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "获奖",
+                        "color": "4"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20261028000000-date001",
+                  "operator": "Is empty",
+                  "value": {
+                    "type": "date",
+                    "date": {
+                      "content": 0,
+                      "isNotEmpty": false,
+                      "hasEndDate": false,
+                      "isNotTime": true,
+                      "content2": 0,
+                      "isNotEmpty2": false,
+                      "formattedContent": ""
+                    }
+                  },
+                  "dateEndpoint": "start"
+                }
+              ]
+            },
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20240208155918-gex3vhc",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "block",
+                    "block": {
+                      "content": "三体"
+                    }
+                  }
+                },
+                {
+                  "column": "20261028000000-date001",
+                  "operator": "Is between",
+                  "value": {
+                    "type": "date",
+                    "date": {
+                      "content": 1772859600000,
+                      "isNotEmpty": true,
+                      "hasEndDate": true,
+                      "isNotTime": true,
+                      "content2": 1772946000000,
+                      "isNotEmpty2": true,
+                      "formattedContent": ""
+                    }
+                  },
+                  "dateEndpoint": "end"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "calendar": [
+        {
+          "column": "",
+          "operator": "",
+          "value": null,
+          "combination": "and",
+          "filters": [
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "or",
+              "filters": [
+                {
+                  "column": "20240208160021-bpcl3hm",
+                  "operator": "Contains",
+                  "value": {
+                    "type": "mSelect",
+                    "mSelect": [
+                      {
+                        "content": "获奖",
+                        "color": "4"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "",
+                  "operator": "",
+                  "value": null,
+                  "combination": "and",
+                  "filters": [
+                    {
+                      "column": "20240208155918-gex3vhc",
+                      "operator": "Contains",
+                      "value": {
+                        "type": "block",
+                        "block": {
+                          "content": "三体"
+                        }
+                      }
+                    },
+                    {
+                      "column": "",
+                      "operator": "",
+                      "value": null,
+                      "combination": "or",
+                      "filters": [
+                        {
+                          "column": "20261028000000-date001",
+                          "operator": "Is between",
+                          "value": {
+                            "type": "date",
+                            "date": {
+                              "content": 0,
+                              "isNotEmpty": false,
+                              "hasEndDate": false,
+                              "isNotTime": true,
+                              "content2": 0,
+                              "isNotEmpty2": false,
+                              "formattedContent": ""
+                            }
+                          },
+                          "relativeDate": {
+                            "count": 1,
+                            "unit": 3,
+                            "direction": -1
+                          },
+                          "relativeDate2": {
+                            "count": 1,
+                            "unit": 3,
+                            "direction": 1
+                          },
+                          "dateEndpoint": "end"
+                        },
+                        {
+                          "column": "20261028000000-date001",
+                          "operator": "Is between",
+                          "value": {
+                            "type": "date",
+                            "date": {
+                              "content": 1772859600000,
+                              "isNotEmpty": true,
+                              "hasEndDate": true,
+                              "isNotTime": true,
+                              "content2": 1772946000000,
+                              "isNotEmpty2": true,
+                              "formattedContent": ""
+                            }
+                          },
+                          "dateEndpoint": "end"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "column": "",
+              "operator": "",
+              "value": null,
+              "combination": "and",
+              "filters": [
+                {
+                  "column": "20261025000000-status1",
+                  "operator": "=",
+                  "value": {
+                    "type": "select",
+                    "mSelect": [
+                      {
+                        "content": "待审核",
+                        "color": "3"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "column": "20261028000000-date001",
+                  "operator": "Is between",
+                  "value": {
+                    "type": "date",
+                    "date": {
+                      "content": 1772859600000,
+                      "isNotEmpty": true,
+                      "hasEndDate": true,
+                      "isNotTime": true,
+                      "content2": 1772946000000,
+                      "isNotEmpty2": true,
+                      "formattedContent": ""
+                    }
+                  },
+                  "dateEndpoint": "end"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "rows": {
+      "table": [
+        "20240208160855-iv1fsnu",
+        "20240208155931-cr0e00b",
+        "20240208161625-9lg8l80"
+      ],
+      "gallery": [
+        "20240208160855-iv1fsnu",
+        "20240208155931-cr0e00b",
+        "20240208161625-9lg8l80"
+      ],
+      "kanban": [
+        "20240208155931-cr0e00b"
+      ]
+    },
+    "groups": [
+      [
+        "获奖",
+        [
+          "20240208155931-cr0e00b"
+        ]
+      ],
+      [
+        "改编",
+        []
+      ],
+      [
+        "科幻",
+        [
+          "20240208155931-cr0e00b"
+        ]
+      ],
+      [
+        "",
+        []
+      ]
+    ],
+    "calendar": [
+      [
+        "20240208155931-cr0e00b"
+      ],
+      [
+        "20240208155931-cr0e00b"
+      ],
+      []
+    ]
+  },
+  "reimport": {
+    "table": [
+      "20240208160855-iv1fsnu",
+      "20240208155931-cr0e00b",
+      "20240208161625-9lg8l80"
+    ],
+    "gallery": [
+      "20240208155931-cr0e00b"
+    ],
+    "kanban": [
+      "20240208155931-cr0e00b"
+    ]
+  },
+  "calendar_reimport": [
+    [
+      "20240208155931-cr0e00b",
+      "20240208160855-iv1fsnu"
+    ],
+    [
+      "20240208155931-cr0e00b"
+    ],
+    []
+  ]
+}

@@ -1,8 +1,9 @@
 //! Write the subset of native view filters representable by the editor.
-//! Reading supports nested rules. Never flatten an existing tree on save.
+//! Normalize every supported group without flattening or sorting its children.
 use super::{
     Column, Error, Result, Store, array, choices, filter, has_filters, text, writable_view_index,
 };
+use rusqlite::{Transaction, TransactionBehavior};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -213,80 +214,120 @@ fn validate_date(leaf: &Value) -> Result<()> {
     Ok(())
 }
 
-// Native setters wrap flat legacy conditions in an implicit AND root, even
-// when clearing. Empty OR is a genuine reject-all filter and is read only.
-fn normalize(doc: &Value, input: Value) -> Result<Value> {
-    let Value::Array(mut conditions) = input else {
-        return Err(INVALID);
-    };
-    let mut combination = "and";
-    if conditions.len() == 1
-        && (conditions[0].get("combination").is_some() || conditions[0].get("filters").is_some())
-    {
-        let mut root = conditions.pop().ok_or(INVALID)?;
-        known(
-            &root,
-            &["column", "operator", "value", "combination", "filters"],
-        )?;
-        if root.get("column").is_some_and(|v| v != "")
-            || root.get("operator").is_some_and(|v| v != "")
-            || !root["value"].is_null()
-        {
-            return Err(INVALID);
+// kernel/av.MaxFilterNestingDepth counts group levels from zero at the
+// canonical root. The implicit root around a legacy list counts too.
+const LAST_GROUP: usize = 3;
+struct Schema<'a> {
+    keys: HashMap<&'a str, &'a Value>,
+    groups: usize,
+    leaves: usize,
+}
+
+fn grouped(node: &Value) -> bool {
+    node.get("combination").is_some() || node.get("filters").is_some()
+}
+
+impl Schema<'_> {
+    fn leaf(&mut self, leaf: &mut Value) -> Result<()> {
+        self.leaves += 1;
+        if self.leaves > LIMIT {
+            return Err(Error::Invalid("最多可编辑 64 条筛选条件"));
         }
-        combination = match root["combination"].as_str() {
-            Some("and") => "and",
-            Some("or") => "or",
-            _ => return Err(INVALID),
-        };
-        conditions = match root["filters"].take() {
-            Value::Null => vec![],
-            Value::Array(children) => children,
-            _ => return Err(INVALID),
-        };
-    }
-    let mut root = json!({"column":"","operator":"","value":null,"combination":combination});
-    if conditions.is_empty() {
-        return if combination == "and" {
-            Ok(json!([root]))
-        } else {
-            Err(INVALID)
-        };
-    }
-    if conditions.len() > LIMIT {
-        return Err(Error::Invalid("最多可编辑 64 条筛选条件"));
-    }
-    let keys: HashMap<_, _> = array(&doc["keyValues"])
-        .iter()
-        .map(|entry| &entry["key"])
-        .map(|key| (text(&key["id"]), key))
-        .collect();
-    for leaf in &mut conditions {
         if leaf
             .get("valueSource")
             .is_some_and(|s| s != "" && s != "stored")
         {
             return Err(INVALID);
         }
-        let key = keys
+        let key = self
+            .keys
             .get(text(&leaf["column"]))
             .filter(|key| supported(key))
             .ok_or(INVALID)?;
         if key["type"] == "date" {
-            validate_date(leaf)?;
-            continue;
+            return validate_date(leaf);
         }
         known(leaf, &["column", "operator", "value", "valueSource"])?;
         let op = leaf["operator"].as_str().ok_or(INVALID)?.to_owned();
-        validate_value(key, &op, &mut leaf["value"])?;
+        validate_value(key, &op, &mut leaf["value"])
     }
-    root["filters"] = Value::Array(conditions);
+
+    fn group(&mut self, node: &mut Value, depth: usize) -> Result<()> {
+        self.groups += 1;
+        if depth > LAST_GROUP {
+            return Err(Error::Invalid("筛选条件最多支持四级分组"));
+        }
+        if self.groups > LIMIT {
+            return Err(Error::Invalid("筛选条件组总数不能超过 64"));
+        }
+        known(
+            node,
+            &["column", "operator", "value", "combination", "filters"],
+        )?;
+        if node.get("column").is_some_and(|v| v != "")
+            || node.get("operator").is_some_and(|v| v != "")
+            || !node["value"].is_null()
+            || !matches!(text(&node["combination"]), "and" | "or")
+        {
+            return Err(INVALID);
+        }
+        node["column"] = json!("");
+        node["operator"] = json!("");
+        node["value"] = Value::Null;
+        if node["filters"].is_null() || node["filters"].as_array().is_some_and(Vec::is_empty) {
+            // Empty AND clears the root. An empty OR hides every row and an
+            // empty nested AND can silently override a sibling under OR.
+            if depth > 0 || node["combination"] != "and" {
+                return Err(Error::Invalid("请补全或移除空的条件组"));
+            }
+            node.as_object_mut().ok_or(INVALID)?.remove("filters");
+            return Ok(());
+        }
+        let children = node["filters"].as_array_mut().ok_or(INVALID)?;
+        if children.len() > LIMIT * 2 {
+            return Err(INVALID);
+        }
+        for child in children {
+            if grouped(child) {
+                self.group(child, depth + 1)?;
+            } else {
+                self.leaf(child)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn normalize(doc: &Value, input: Value) -> Result<Value> {
+    let Value::Array(mut conditions) = input else {
+        return Err(INVALID);
+    };
+    let mut root = if conditions.len() == 1 && grouped(&conditions[0]) {
+        conditions.pop().ok_or(INVALID)?
+    } else {
+        let mut root = json!({"combination":"and"});
+        root["filters"] = Value::Array(conditions);
+        root
+    };
+    let keys = array(&doc["keyValues"])
+        .iter()
+        .map(|entry| &entry["key"])
+        .map(|key| (text(&key["id"]), key))
+        .collect();
+    Schema {
+        keys,
+        groups: 0,
+        leaves: 0,
+    }
+    .group(&mut root, 0)?;
     Ok(Value::Array(vec![root]))
 }
 
 pub(super) fn editable(doc: &Value, view: &Value) -> bool {
     let layout_rules = &view[text(&view["type"])]["filters"];
     if writable_view_index(doc, text(&view["id"])).is_err()
+        || !super::fields::canonical(view, &["filters", "type", "id", "subItemsDisplay"])
+        || !super::fields::canonical(&view[text(&view["type"])], &["filters"])
         || doc["subItems"]["enabled"] == true
         || view["subItemsDisplay"] == "nested"
         || !layout_rules.is_null() && !layout_rules.as_array().is_some_and(Vec::is_empty)
@@ -302,6 +343,18 @@ pub(super) fn editable(doc: &Value, view: &Value) -> bool {
 }
 
 impl Store {
+    /// Counts unique primary rows, independent of multi-select group membership
+    /// and the window's temporary keyword. Does not persist any changes.
+    pub fn preview_table_filters(
+        &self,
+        id: i64,
+        revision: i64,
+        view: &str,
+        filters: Value,
+    ) -> Result<usize> {
+        self.check_filters(id, revision, view, filters, false)
+    }
+
     pub fn set_table_filters(
         &self,
         id: i64,
@@ -309,6 +362,26 @@ impl Store {
         view: &str,
         filters: Value,
     ) -> Result<()> {
+        self.check_filters(id, revision, view, filters, true)
+            .map(|_| ())
+    }
+
+    fn check_filters(
+        &self,
+        id: i64,
+        revision: i64,
+        view: &str,
+        filters: Value,
+        save: bool,
+    ) -> Result<usize> {
+        let tx = Transaction::new_unchecked(
+            &self.0,
+            if save {
+                TransactionBehavior::Immediate
+            } else {
+                TransactionBehavior::Deferred
+            },
+        )?;
         let (_, current, mut doc) = self.av(id)?;
         if current != revision {
             return Err(Error::Conflict);
@@ -322,18 +395,25 @@ impl Store {
             filter::evaluate(&doc, selected)?;
         }
         let replacement = normalize(&doc, filters)?;
-        if selected["filters"] == replacement
-            || !has_filters(selected) && replacement[0]["filters"].is_null()
-        {
-            return Ok(());
-        }
+        let changed = selected["filters"] != replacement
+            && (has_filters(selected) || !replacement[0]["filters"].is_null());
         // The source kernel keeps groupItemIds, groupHidden, and groupCreated
         // unchanged on a filter-only update. Visibility is a render-time result.
         doc["views"][i]["filters"] = replacement;
         let updated = &doc["views"][i];
-        if has_filters(updated) {
-            filter::evaluate(&doc, updated)?;
+        let matched = if has_filters(updated) {
+            filter::evaluate(&doc, updated)?.len()
+        } else {
+            let primary = array(&doc["keyValues"])
+                .iter()
+                .find(|kv| kv["key"]["type"] == "block")
+                .ok_or(INVALID)?;
+            array(&primary["values"]).len()
+        };
+        if save && changed {
+            self.write_table(id, revision, &doc)?;
+            tx.commit()?;
         }
-        self.write_table(id, revision, &doc)
+        Ok(matched)
     }
 }

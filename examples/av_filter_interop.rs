@@ -120,7 +120,7 @@ fn main() -> Result<()> {
             assert!(
                 books
                     .db
-                    .set_table_filters(books.file, before, TABLE, json!([]))
+                    .set_table_filters(books.file,before,TABLE,json!([{"combination":"and","filters":[{"combination":"or","extension":true}]}]))
                     .is_err()
             );
             assert_eq!(books.revision()?, before);

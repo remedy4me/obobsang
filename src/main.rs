@@ -299,6 +299,12 @@ enum Action {
         field: String,
         edit: obobsang::av::OptionEdit,
     },
+    PreviewTableFilters {
+        id: i64,
+        revision: i64,
+        view: String,
+        filters: Value,
+    },
     SetTableFilters {
         id: i64,
         revision: i64,
@@ -1065,6 +1071,14 @@ fn run(
         } => {
             store.edit_table_option(id, revision, &field, edit)?;
             Value::Null
+        }
+        Action::PreviewTableFilters {
+            id,
+            revision,
+            view,
+            filters,
+        } => {
+            json!(store.preview_table_filters(id, revision, &view, filters)?)
         }
         Action::SetTableFilters {
             id,
@@ -2095,6 +2109,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_filter_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_nested_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_date_desktop.js"))

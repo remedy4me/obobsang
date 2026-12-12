@@ -1,3 +1,4 @@
+import {parseTree,positions,canMove,move,collectTree,limit,maxDepth} from "./av-filter-tree.js";
 import {dateEditor, dateSupported, describeDate} from "./av-filter-date.js";
 
 // The native filter tree is persisted per view. The keyword box in table.js
@@ -59,25 +60,6 @@ function supported(rule, field) {
     if (kind === "checkbox") return only(part, ["checked"]) && typeof part.checked === "boolean"
         && (!unary(operator) || part.checked === (operator === "Is true"));
     return only(part, ["content"]) && (unary(operator) ? !part.content : validText(part.content) && !!part.content);
-}
-
-// Represent only flat AND/OR or a list of top-level leaves (implicit AND).
-// A nested or unknown condition must never disappear on the next save.
-function read(table, fields) {
-    const rules = table.filters ?? [];
-    if (!Array.isArray(rules)) return null;
-    let leaves = rules, mode = "and";
-    if (rules.length === 1 && (rules[0]?.combination || rules[0]?.filters)) {
-        const group = rules[0];
-        if (!only(group, ["column","operator","value","combination","filters"]) ||
-            group.column || group.operator || group.value != null) return null;
-        mode = group.combination || "and";
-        leaves = group.filters ?? [];
-    }
-    if (!["and","or"].includes(mode) || !Array.isArray(leaves) || leaves.length > 64 ||
-        (!leaves.length && (table.has_filters || mode === "or")) ||
-        leaves.some(rule => !supported(rule, fields.get(rule?.column)))) return null;
-    return {mode, leaves};
 }
 
 function el(tag, className, content) {
@@ -173,7 +155,7 @@ function valueEditor(host, field, operator, initial) {
     };
 }
 
-function edit(fields, config, save) {
+function edit(fields, root, save, preview, total) {
     if (document.getElementById("avFilterDialog")) return;
     const panel = el("dialog");
     panel.id = "avFilterDialog";
@@ -184,28 +166,24 @@ function edit(fields, config, save) {
         <p>保存后只影响当前视图。关键词会在筛选结果中继续查找。</p>
         <div class="row"><select id="avFilterMode" aria-label="组合方式">
           <option value="and">满足全部条件</option><option value="or">满足任一条件</option>
-        </select><button id="avFilterAdd">＋ 添加条件</button></div>
+        </select><button id="avFilterAdd">＋ 添加条件</button><button id="avFilterAddGroup">＋ 条件组</button>
+          <small id="avFilterUsage"></small></div>
         <div id="avFilterRules"></div><div id="avFilterError" role="alert"></div>
         <div class="row"><button id="avFilterClear">清空条件</button>
+          <small role="status" id="avFilterResult"></small><button id="avFilterPreview">预览匹配</button>
           <button id="avFilterCancel">取消</button><button id="avFilterApply">保存筛选</button></div>`;
     const $ = name => panel.querySelector("#avFilter" + name);
-    const mode = $("Mode"), list = $("Rules"), error = $("Error");
-    const rules = new Map();
+    const error=$("Error"), result=$("Result");
     const choices = [...fields.values()];
-    mode.value = config.mode;
-    function update() {
-        error.textContent = "";
-        $("Add").disabled = rules.size >= 64;
-        $("Clear").disabled = mode.disabled = !rules.size;
-        $("Apply").textContent = rules.size ? "保存筛选" : "清空并保存";
-    }
-    function add(rule) {
-        if (rules.size >= 64) return;
+    const invalidate=()=>{result.textContent=error.textContent="";};
+    panel.addEventListener("input",invalidate,true);
+    panel.addEventListener("change",invalidate,true);
+    function makeLeaf(node) {
+        const rule=node.rule;
         const row = el("div","av-filter-rule");
         const field = el("select","av-filter-field");
         const op = el("select","av-filter-op");
         const value = el("div","av-filter-input");
-        const remove = el("button","av-filter-delete","移除");
         field.setAttribute("aria-label","筛选字段");
         op.setAttribute("aria-label","比较方式");
         for (const item of choices) field.append(new Option(item.name || item.kind,item.id));
@@ -225,48 +203,155 @@ function edit(fields, config, save) {
             else if (unary(previous) || unary(op.value)) collect = valueEditor(value,fields.get(field.value),op.value);
             previous = op.value;
         };
-        remove.onclick = () => { rules.delete(row); row.remove(); update(); };
         if (rule) field.value = rule.column;
         choose(rule);
-        row.append(field,op,value,remove);
-        list.append(row);
-        rules.set(row, () => {
+        row.append(field,op,value);
+        node.el=row;
+        function read() {
             const input = date ? date.read() : {value:{type:fields.get(field.value).kind,...collect()}};
             const leaf = {column:field.value,operator:op.value,...input};
             if (rule?.valueSource !== undefined && field.value === rule.column) leaf.valueSource = rule.valueSource;
             return leaf;
-        });
-        update();
-    }
-    if (config.leaves.length) config.leaves.forEach(add);
-    else add();
-    $("Add").onclick = () => { add(); list.lastElementChild?.scrollIntoView({block:"nearest"}); };
-    $("Clear").onclick = () => { rules.clear(); list.replaceChildren(); update(); };
-
-    function close() { panel.close(); panel.remove(); }
-    $("Cancel").onclick = close;
-    panel.oncancel = event => { if (panel.inert) event.preventDefault(); };
-    panel.onclose = () => panel.remove();
-    $("Apply").onclick = async () => {
-        if (panel.inert || !panel.open) return;
-        error.textContent = "";
-        try {
-            const leaves = [];
-            for (const [row, collect] of rules) {
-                try { leaves.push(collect()); }
-                catch (reason) { row.scrollIntoView({block:"nearest"}); throw reason; }
-            }
-            const filters = leaves.length ? [{column:"",operator:"",value:null,combination:mode.value,filters:leaves}] : [];
-            panel.inert = true;
-            panel.setAttribute("aria-busy","true");
-            await save(filters);
-            close();
-        } catch (reason) {
-            panel.inert = false;
-            panel.setAttribute("aria-busy","false");
-            error.textContent = String(reason);
         }
+        // Editing another branch or moving a node must not round dates or
+        // rewrite the representation of a previously stored operand.
+        const baseline=rule?JSON.stringify(read()):null;
+        node.read=()=>{
+            try {
+                const leaf=read();
+                return rule && JSON.stringify(leaf)===baseline ? rule : leaf;
+            }catch(e){row.scrollIntoView({block:"nearest"});throw e;}
+        };
+    }
+    function makeNode(node){
+        if(node.children){
+            const group=el("div","av-filter-branch");
+            const header=el("div","row av-filter-header");
+            const mode=el("select","av-filter-mode");
+            mode.setAttribute("aria-label","子组组合方式");
+            mode.append(new Option("满足全部条件","and"),new Option("满足任一条件","or"));
+            const list=el("div","av-filter-children");
+            Object.assign(node,{el:group,list,modeSelect:mode,
+                label:el("strong","av-filter-label"),add:el("button","av-filter-add","＋ 条件"),
+                addGroup:el("button","av-filter-add-group","＋ 子组")});
+            header.append(node.label,mode,node.add,node.addGroup);
+            group.append(header,list);
+            bindGroup(node);
+        }else makeLeaf(node);
+        const actions=el("div","row av-filter-actions");
+        const up=el("button","av-filter-up","↑"), down=el("button","av-filter-down","↓");
+        up.title="上移"; down.title="下移";
+        up.setAttribute("aria-label","上移");
+        down.setAttribute("aria-label","下移");
+        const to=el("select","av-filter-move");
+        to.setAttribute("aria-label","移动到其他组");
+        const remove=el("button","av-filter-delete",node.children?"移除组":"移除");
+        actions.append(up,down,to,remove);
+        Object.assign(node,{up,down,to,remove});
+        if(node.children)node.el.firstElementChild.append(actions);
+        else node.el.append(actions);
+        remove.onclick=()=>{
+            if(node.children?.length&&!confirm("移除此条件组和组内所有条件？"))return;
+            const {parent,index}=positions(root).get(node);
+            parent.children.splice(index,1);
+            node.el.remove();
+            update();
+        };
+        function relocate(target,index){
+            if(!move(root,node,target,index))return;
+            update();
+            node.el.scrollIntoView({block:"nearest"});
+        }
+        function nudge(by){
+            const {parent,index}=positions(root).get(node);
+            relocate(parent,index+by);
+        }
+        up.onclick=()=>nudge(-1);
+        down.onclick=()=>nudge(1);
+        to.onchange=()=>{
+            const pair=[...positions(root)].find(([,p])=>("g"+p.path)===to.value);
+            if(pair)relocate(pair[0]);
+        };
+    }
+    function bindGroup(node){
+        node.modeSelect.value=node.mode;
+        node.modeSelect.onchange=()=>{node.mode=node.modeSelect.value;invalidate();};
+        node.children.forEach(makeNode);
+        function add(child){
+            node.children.push(child);
+            makeNode(child);
+            update();
+            child.el.scrollIntoView({block:"nearest"});
+        }
+        node.add.onclick=()=>add({});
+        node.addGroup.onclick=()=>add({mode:"and",children:[{}]});
+    }
+    function update(){
+        invalidate();
+        const map=positions(root);
+        const groups=[...map].filter(([node])=>node.children);
+        const leaves=map.size-groups.length;
+        $("Usage").textContent=leaves+" / "+limit+" 条条件";
+        $("Clear").disabled=root.modeSelect.disabled=!root.children.length;
+        $("Apply").textContent=root.children.length?"保存筛选":"清空并保存";
+        for(const [node,position] of map){
+            const {parent,depth,index,path}=position;
+            if(node.children){
+                node.add.disabled=leaves>=limit;
+                node.addGroup.disabled=node.add.disabled||depth>=maxDepth||groups.length>=limit;
+                node.addGroup.title=depth>=maxDepth?"最多支持四级条件组":"添加子组";
+                if(node===root)continue;
+                node.label.textContent="组 "+path;
+            }
+            node.el.dataset.path=path;
+            node.up.disabled=index===0;
+            node.down.disabled=index===parent.children.length-1;
+            node.to.replaceChildren(new Option("移至…",""));
+            for(const [target,p] of groups){
+                if(target!==parent && canMove(map,node,target)){
+                    node.to.add(new Option(p.path?"组 "+p.path:"最外层","g"+p.path));
+                }
+            }
+            node.to.hidden=node.to.options.length===1;
+            // Reparent existing controls, including any incomplete input.
+            if(parent.list.children[index]!==node.el)
+                parent.list.insertBefore(node.el,parent.list.children[index]??null);
+        }
+    }
+    Object.assign(root,{list:$("Rules"),modeSelect:$("Mode"),add:$("Add"),addGroup:$("AddGroup")});
+    if(!root.children.length)root.children.push({});
+    bindGroup(root);
+    update();
+    $("Clear").onclick=()=>{
+        root.children=[];
+        root.mode=root.modeSelect.value="and";
+        root.list.replaceChildren();
+        update();
     };
+    function close(){panel.close();panel.remove();}
+    $("Cancel").onclick=()=>{if(!panel.inert)close();};
+    panel.oncancel=event=>{if(panel.inert)event.preventDefault();};
+    panel.onclose=()=>panel.remove();
+    async function submit(commit){
+        if(panel.inert||!panel.open)return;
+        invalidate();
+        try {
+            const filters=collectTree(root);
+            panel.inert=true;
+            panel.setAttribute("aria-busy","true");
+            if(commit){
+                await save(filters);
+                close();
+            }else{
+                const count=await preview(filters);
+                result.textContent="匹配 "+count+" / "+total+" 行";
+            }
+        }catch(reason){error.textContent=String(reason);}
+        finally{panel.inert=false;panel.setAttribute("aria-busy","false");}
+    }
+    $("Preview").hidden=!preview;
+    $("Preview").onclick=()=>submit(false);
+    $("Apply").onclick=()=>submit(true);
     document.body.append(panel);
     panel.showModal();
 }
@@ -344,11 +429,12 @@ function inspect(table, fields) {
     panel.showModal();
 }
 
-export function filterControls(table, ready, save) {
+export function filterControls(table, ready, save, preview) {
     const open = document.getElementById("tableFilterOpen");
     const notice = document.getElementById("tableFilterNotice");
     const fields = new Map((table.filter_fields || []).filter(f => operators.has(f.kind)).map(f => [f.id,f]));
-    const config = read(table,fields);
+    const draft=()=>parseTree(table.filters??[],rule=>supported(rule,fields.get(rule.column)));
+    const config=draft();
     const locked = !table.can_edit_filters || !config || !!table.filter_error || !fields.size;
     const viewOnly = locked && table.has_filters && !table.filter_error;
     open.hidden = !table.view || (!fields.size && !table.has_filters && !table.filter_error);
@@ -357,12 +443,12 @@ export function filterControls(table, ready, save) {
     open.setAttribute("aria-pressed", String(!!table.has_filters && !table.filter_error));
     open.onclick = () => {
         if (viewOnly) inspect(table,fields);
-        else if (!locked && ready()) edit(fields,config,save);
+        else if (!locked && ready()) edit(fields,draft(),save,preview,table.total_rows);
     };
     const message = [];
     if (table.filter_error) message.push("原视图筛选未应用，保留全部行。" + table.filter_error);
     else if (table.has_filters) message.push("视图筛选 · " + table.rows.length + " / " + table.total_rows + " 行");
-    if (!config && !table.filter_error) message.push("当前规则包含嵌套条件或无法编辑的值，已保留原规则。");
+    if (!config && !table.filter_error) message.push("此筛选包含无法编辑的规则或扩展设置，已保留原配置。");
     else if (!open.hidden && locked && !table.filter_error) message.push("当前视图的筛选规则只读。");
     notice.textContent = message.join(" ");
     notice.hidden = !message.length;

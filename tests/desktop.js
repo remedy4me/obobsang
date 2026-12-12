@@ -701,6 +701,7 @@
                 await wait("save restored choices", () => !el("database").open);
                 await window.runGroupSmoke(el,input,wait);
                 await window.runFilterSmoke(el,input,wait);
+                await window.runNestedFilterSmoke(el,input,wait);
                 await window.runDateSmoke(el,input,wait);
                 await window.runOptionSmoke(el,input,wait);
                 await window.runRelationSmoke(el,input,wait);

@@ -403,7 +403,8 @@ function renderTable(api, file, table, state = {}) {
             dialog.inert = false;
         }
     }
-    filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"));
+    filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"),
+        filters=>api("preview_table_filters",{...identity,view:active,filters}));
     $("tableRenameDatabase").onclick=()=>{
         if (ready()) renameDatabase(table.name,name=>saveSettings("rename_database",{name},"数据库名称"));
     };

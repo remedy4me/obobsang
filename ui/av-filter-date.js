@@ -85,7 +85,7 @@ function relativeInput(side,label,initial) {
     row.append(direction,count,unit);
     return {row,read() {
         const part = {direction:Number(direction.value),unit:Number(unit.value),
-            count:count.hidden ? 1 : count.valueAsNumber};
+            count:count.hidden ? (initial?.direction===0 ? initial.count : 1) : count.valueAsNumber};
         if (!relativeAllowed(part)) throw Error("相对日期数量须为 1 到 999 的整数。");
         return part;
     }};
