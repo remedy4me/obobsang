@@ -1,0 +1,25 @@
+#referencesDialog{width:min(94vw,660px);max-height:90vh;padding:18px 22px;overflow:auto}
+#referencesDialog[open]{display:flex;flex-direction:column;gap:12px}
+#referencesHeading{margin:0;font-size:18px}
+#referencesFilters{display:flex;gap:8px;flex-wrap:wrap}
+#referencesDirection{flex:0 1 auto;background:var(--side);padding:9px}
+#referencesSearch{flex:1 1 210px;border:1px solid var(--line);padding:9px 12px}
+#referencesStatus,.reference-action{font-size:12px;color:var(--muted)}
+#referencesResults{min-height:min(100px,30vh);overflow:auto;overscroll-behavior:contain}
+#referencesResults:empty{display:none}
+#referencesDialog .reference-item{display:flex;flex-direction:column;width:100%;text-align:left;gap:6px;padding:13px 12px;line-height:1.5;overflow-wrap:anywhere}
+.reference-item+.reference-item{border-top:1px solid var(--line)}
+.reference-summary{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.reference-summary span{font-size:12px;color:var(--ink);background:var(--active);padding:2px 7px;border-radius:5px}
+.reference-summary strong{font-size:15px;flex:1 1 12em}
+.reference-anchor,.reference-context,.reference-summary strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.reference-anchor{font-weight:500}
+.reference-context{color:var(--muted);-webkit-line-clamp:3;white-space:pre-wrap}
+.reference-action{align-self:flex-end}
+#referencesMore{background:var(--side);font-weight:500}
+#referencesMore:hover{background:var(--active)}
+@media(max-width:460px){
+    #referencesDialog{padding:12px;max-height:94vh}
+    #referencesDirection,#referencesSearch{flex-basis:100%}
+    #referencesDialog .reference-item{padding:12px 6px}
+}

@@ -149,6 +149,7 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 ### 文档组织和导出
 
 - 在选定笔记本中点「移动」，选择目标笔记本和父文档。可在本地笔记本之间或同批导入的工作空间内部移动整棵子树。回收站内的子文档也随之移动。若移动会改变笔记本专属附件或数据库的解析结果，应用会拒绝移动。原始快照保留导入时的目录。
+- 「引用」逐条显示已保存的锚文字、所在段落摘要及标题内引用。可以按方向或未解析状态筛选，也可以搜索标题、摘要、锚文本和块 ID。点击反向引用跳到来源段落，点击正向引用跳到目标。未解析项定位到来源，便于手动检查。一次显示最多 500 条，每次加载 40 条。候选文档累计读取上限为 64 MiB。达到上限时会提示结果不完整。
 - 「关系图」按方向显示与本文直接关联的文档，可在前 250 条结果中搜索、筛选并跳转。数字按引用的不同目标块计数。
 - 导入整份工作空间后，选择笔记本并点「从模板新建」。可预览 templates 下的 UTF-8 Markdown 文件，支持本地时间表达式 `.action{now | date "2006-01-02"}`、日期偏移、ISO 周、变量和当前笔记的标题、属性与路径。未知指令会报错，不运行脚本、SQL 或网络请求。
 - 支持在部分常规数据库视图中添加独立行，先保存单元格更改。新行暂不支持分组、复杂筛选、自动填充日期等功能。
@@ -197,13 +198,30 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-- `/api/notebook/lsNotebooks`
-- `/api/block/checkBlockExist`、`/api/block/checkBlocksExist`、`/api/block/getBlockInfo`
-- `/api/block/getBlockKramdown`、`/api/block/getBlockKramdowns`（仅常见块的 md 模式）
-- `/api/attr/getBlockAttrs`
-- `/api/filetree/getPathByID`、`/api/filetree/getHPathByID`、`/api/filetree/getFullHPathByID`
+目前支持以下 32 条只读路径。同一行的接口名共用第一列中的前缀。
 
-查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。接口为原版的只读子集，部分参数和统计字段尚不支持。
+| 前缀 | 接口名 |
+|---|---|
+| `/api/notebook/` | `lsNotebooks` |
+| `/api/attr/` | `getBlockAttrs` |
+| `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
+| `/api/block/` | `checkBlockExist`、`checkBlocksExist`、`getBlockInfo`、`getBlockKramdown`、`getBlockKramdowns` |
+| `/api/block/` | `getDocInfo`、`getDocsInfo`、`getDocTitle`、`getBlockIndex`、`getBlocksIndexes`、`getDocBlocksOrders`、`getBlockSiblingID` |
+| `/api/block/` | `getHeadingChildrenIDs`、`getChildBlocks`、`getTailChildBlocks`、`getUnfoldedParentID`、`checkBlockFold` |
+| `/api/block/` | `getRefIDs`、`getRefText`、`getBlockDefIDsByRefText`、`getContentWordCount`、`getBlocksWordCount`、`getTreeStat` |
+
+查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。支持未加密的普通笔记本，不能模拟发布权限、加密租约或笔记本本身作为文档。查询仅访问已保存的本地副本。
+
+- 单个块或文档通常传 `id`，批量传 `ids`。`getDocsInfo` 还需要布尔值 `refCount` 和 `av`。`getDocPaths` 需要 `notebook` 和 1 到 128 个文档 ID。常规批量查询最多 500 个 ID，Kramdown 批量最多 50 个，支持常见块的 md 模式。
+- `getBlockDefIDsByRefText` 传 `anchor`，按已保存的锚文本、名称、别名和文档标题精确匹配。默认忽略 ASCII 大小写，空值不返回匹配。名称和别名没有专用索引，大库查询可能耗时。多重归属、复杂容器和跨层标题的引用合并可能与原版有差异。
+- `getContentWordCount` 传 `content`，接受文本或 BlockDOM。只读统计不执行嵌入查询。`getTreeStat` 只返回正文统计，即使传入 `includeEmbed: true`。复杂 HTML、图片文字识别内容和部分货币格式尚未完全对齐。
+
+有对应版本的思源内核与 app 资源时，可运行以下对照。测试创建临时工作空间及 SQLite 库，使用一次性令牌对照本机服务。笔记本列表只比较双方都导入的样本笔记本，批量路径按内容排序后比对，详情见 [迁移清单](MIGRATION.md)。
+
+```sh
+cargo build --locked --no-default-features --features server --bin obobsang-cli
+python3 tests/api_native.py --http "${CARGO_TARGET_DIR:-target}/debug/obobsang-cli"
+```
 
 ### 本地更新与历史快照
 

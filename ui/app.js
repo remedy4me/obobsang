@@ -10,6 +10,7 @@ import {openSearch} from "./search.js";
 import {titleEditor} from "./title-edit.js";
 import {attributeEditor} from "./attributes.js";
 import {openRepository} from "./repository.js";
+import {openReferences} from "./references.js";
 import {openGraph} from "./graph.js";
 import {ocrDialog} from "./ocr.js";
 import {reader} from "./reader.js";
@@ -412,21 +413,8 @@ $("confirm").onclick = event => {
     });
 };
 $("links").onclick = () => transition(async () => {
-    const links = await api("links", {id: note.id});
-    if (!links.length) return notify("没有匹配到其他文档中的引用");
-    dialog(true);
-    $("heading").textContent = "文档中的块引用";
-    for (const link of links) {
-        $("versions").append(item(link.title, link.incoming ? "引用了本文" : "本文引用", () => {
-            $("dialog").close();
-            transition(async () => {
-                resetView();
-                $("book").value = "";
-                await show(link.id);
-                await refresh();
-            });
-        }));
-    }
+    const result = await api("references", identity());
+    openReferences(result, jumpToBlock);
 });
 $("history").onclick = () => transition(async () => {
     const key = identity();

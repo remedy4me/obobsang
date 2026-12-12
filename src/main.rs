@@ -259,6 +259,10 @@ enum Action {
         parent: Option<i64>,
         book: i64,
     },
+    References {
+        id: i64,
+        revision: i64,
+    },
     Links {
         id: i64,
     },
@@ -529,6 +533,7 @@ fn run(
             store.backup(&target)?;
             json!(target)
         }
+        Action::References { id, revision } => json!(store.references(id, revision)?),
         Action::Links { id } => json!(store.links(id)?),
         Action::Workspace { path } => json!(store.import_workspace(&path)?),
         Action::Snapshot { book, current } => {

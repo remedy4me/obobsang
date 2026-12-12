@@ -106,8 +106,12 @@
             if (document.documentElement.dataset.palette !== "ocean") throw Error("appearance not persisted");
             const files = new DataTransfer();
             const docs = [
-                {ID: "test-a", Children: [{Type: "NodeTextMark", TextMarkBlockRefID: "test-b"}]},
-                {ID: "test-b", Children: [{Type: "NodeText", Data: "目标段落"}]}
+                {ID: "test-a", Children: [{Type:"NodeParagraph", ID:"source-p", Children:[
+                    {Type:"NodeText",Data:"来源前文 "},
+                    {Type:"NodeTextMark",TextMarkType:"block-ref",TextMarkBlockRefID:"target-p",TextMarkTextContent:"指向段落",TextMarkBlockRefSubtype:"s"},
+                    {Type:"NodeTextMark",TextMarkType:"block-ref",TextMarkBlockRefID:"missing-p",TextMarkTextContent:"未导入内容",TextMarkBlockRefSubtype:"s"}
+                ]}]},
+                {ID: "test-b", Children: [{Type:"NodeParagraph", ID:"target-p", Children:[{Type:"NodeText",Data:"目标段落"}]}]}
             ];
             for (const doc of docs) {
                 const data = JSON.stringify({Type: "NodeDocument", Spec: "2", ...doc});
@@ -132,9 +136,28 @@
             document.querySelector("#graphDialog .graph-open").click();
             await wait("graph return", () => el("title").value === "test-b");
             el("links").click();
-            await wait("backlinks", () => el("versions").innerText.includes("test-a"));
-            el("versions").firstElementChild.click();
-            await wait("navigate", () => el("title").value === "test-a");
+            const ref = () => document.querySelector("#referencesDialog[open] .reference-item");
+            await wait("backlinks", () => ref()?.innerText.includes("test-a") && ref().innerText.includes("来源前文"));
+            if (ref().dataset.sourceBlock !== "source-p" || ref().dataset.targetBlock !== "target-p") throw Error("incorrect reference endpoints");
+            input("referencesSearch", "无匹配的锚文本");
+            await wait("ref filter", () => !ref());
+            input("referencesSearch", "指向段落");
+            await wait("ref match", ref);
+            ref().click();
+            await wait("navigate", () => el("title").value === "test-a" && !el("editor").inert);
+            el("links").click();
+            await wait("outgoing references", () => document.querySelectorAll("#referencesDialog[open] .reference-item").length === 2);
+            el("referencesDirection").value = "unresolved";
+            el("referencesDirection").dispatchEvent(new Event("change"));
+            await wait("unresolved filter", () => ref()?.dataset.targetBlock === "missing-p" && !ref().nextElementSibling);
+            el("referencesDirection").value = "all";
+            el("referencesDirection").dispatchEvent(new Event("change"));
+            document.querySelector('.reference-item[data-target-block="target-p"]').click();
+            await wait("jump to target", () => el("title").value === "test-b" && !el("editor").inert);
+            el("links").click();
+            await wait("reference return", ref);
+            ref().click();
+            await wait("jump to source", () => el("title").value === "test-a" && !el("editor").inert);
             el("blocks").click();
             await wait("open blocks", () => el("blockList").children.length === 1);
             el("insert").click();
