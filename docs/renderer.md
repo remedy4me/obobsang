@@ -43,7 +43,9 @@ cargo run --locked --features original-ui --bin obobsang-siyuan -- --import-work
 | webpack 与上游桌面源文件适配 | [build.cjs](../renderer/build.cjs)、[upstream-loader.cjs](../renderer/upstream-loader.cjs) |
 | 请求顺序、会话通知、错误 | [bridge.js](../renderer/bridge.js)、[Tauri 配置](../renderer/tauri.conf.json) |
 | 窗口控件、拖动和导航约束 | [上游转换](../renderer/platform.cjs)、[标题栏](../renderer/window.js)、[窗口命令](../src/renderer/window.rs) |
-| 上传、本地资源与数据库 | [图片](renderer-media.md)、[数据库事务](av-renderer-transactions.md) |
+| 关窗、失败恢复与切换 | [恢复与复测](renderer-recovery.md)、[工作空间](renderer-workspace.md) |
+| 上传、本地资源与数据库 | [图片](renderer-media.md)、[数据库事务](av-renderer-transactions.md)、[分组和预览](renderer-av-ops.md) |
+| 过滤 AI 功能和旧资源 | [上游转换与构建检查](renderer-no-ai.md) |
 | Tauri 命令和路由分派 | [main.rs](../src/renderer/main.rs)、[布局持久化](../src/renderer/prefs.rs) |
 | 已打开的文档与版本绑定 | [renderer.rs](../src/api/renderer.rs)、[文本事务](renderer-transactions.md) |
 | 文档读取和原生结构 | [page.rs](../src/api/page.rs)、[BlockDOM](../BLOCKDOM.md) |
@@ -53,16 +55,20 @@ cargo run --locked --features original-ui --bin obobsang-siyuan -- --import-work
 
 ```sh
 node renderer/window.test.cjs
+node renderer/workspace.test.cjs
+node renderer/saves.test.cjs
+node renderer/no-ai.test.cjs renderer/.work/e92*/app renderer
 cargo fmt --all --check
 cargo test --locked --no-default-features --features server \
   --test renderer_config --test renderer_tree --test renderer_books \
   --test renderer_transactions --test renderer_sessions --test api_protyle --test api_av \
-  --test renderer_recent --test renderer_styles --test renderer_nav --test renderer_media --test renderer_edit
+  --test renderer_recent --test renderer_styles --test renderer_nav --test renderer_media --test renderer_edit \
+  --test renderer_workspace --test renderer_formats --test av_visual --test av_groups --test av_row_flow --test av_options
 cargo test --locked --features original-ui --bin obobsang-siyuan
 cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
-在真实窗口里新建或打开一篇笔记，输入一段能精确识别的文字，换行，撤销再重做。改标题，切换文档，退出，再从相同配置启动。核对打开的标签、展开的树、正文、引用、标题和状态栏。另开临时副本测试同一文档的并发冲突和写入失败，确认旧版本没有覆盖新版本。
+先按[桌面脚本](renderer-recovery.md)在独立 Linux 显示器中执行空白首篇、快速退出和冲突恢复。再在真实窗口里新建或打开一篇笔记，输入一段能精确识别的文字，换行，撤销再重做。改标题，切换文档，退出，再从相同配置启动。核对打开的标签、展开的树、正文、引用、标题和状态栏。另开临时副本测试同一文档的并发冲突和写入失败，确认旧版本没有覆盖新版本。
 
 ## 原版内核对照
 
@@ -73,7 +79,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 cargo build --locked --no-default-features --features server \
   --bin obobsang-cli --example api_fixture --example api_inventory \
   --example renderer_probe --example renderer_tree_interop \
-  --example renderer_recent_probe --example renderer_styles --example renderer_av_write
+  --example renderer_recent_probe --example renderer_styles --example renderer_av_write --example renderer_av_ops
 python3 -B tests/renderer_native.py --probe "$CARGO_TARGET_DIR/debug/examples/renderer_probe"
 python3 -B tests/renderer_recent_native.py "$CARGO_TARGET_DIR/debug/examples/renderer_recent_probe"
 python3 -B tests/renderer_styles_native.py "$CARGO_TARGET_DIR/debug/examples/renderer_styles"
@@ -81,10 +87,14 @@ python3 -B tests/renderer_tree_compat.py
 python3 -B tests/renderer_books_compat.py
 python3 -B tests/renderer_nav_compat.py
 python3 -B tests/renderer_av_write_native.py
+python3 -B tests/renderer_av_ops_native.py
 python3 -B tests/renderer_transactions_native.py
+python3 -B tests/renderer_formats_native.py
 python3 -B tests/api_protyle_native.py
 python3 -B tests/api_av_render_native.py
 ```
+
+编辑器格式专项会用合成数据核对代码块、数学公式、任务列表、基础表格及引用的事务响应与 DOM。它和事务专项都会自行运行需要原版回放数据的 Rust 测试。另一个 `tests/renderer_edit_native.py` 需要同一篇合成文档及匹配的操作记录，普通发布构建不输出正文，不要用用户资料生成跟踪记录。
 
 ## 更新接口清单
 

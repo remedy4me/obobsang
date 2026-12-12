@@ -181,6 +181,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/av/getAttributeViewKeysByAvID" | "/api/av/getMirrorDatabaseBlocks" => {
                 json!({"avID":av})
             }
+            "/api/av/getAttributeViewAddingBlockDefaultValues" => {
+                json!({"avID":av,"blockID":carrier,"viewID":view,"groupID":"","previousID":item})
+            }
+            "/api/av/getAttributeViewRowSort" => {
+                json!({"avID":av,"blockID":carrier,"viewID":view,"itemIDs":[item],"groupID":"","previousID":"","nextID":""})
+            }
             "/api/av/getAttributeViewKeysByID" => json!({"avID":av,"keyIDs":[key]}),
             "/api/av/getAttributeViewFieldViews" => json!({"avID":av,"keyID":key}),
             "/api/av/getAttributeViewItemIDsByBoundIDs" => json!({"avID":av,"blockIDs":[bound]}),

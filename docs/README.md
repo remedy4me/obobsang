@@ -2,6 +2,7 @@
 
 | 要做的事 | 从哪里开始 |
 |---|---|
+| 查看暂停点和验证结果 | [0.2.0 开发版](v0.2.0.md) |
 | 会话中断后接着开发 | [交接记录](handoff.md) · [仓库约定](../AGENTS.md) |
 | 选择下一个功能，查看剩余工作 | [功能清单与验收条件](roadmap.md) |
 | 运行原版界面及复测 | [构建与回归](renderer.md) |
@@ -12,7 +13,7 @@
 
 ## 直接使用原版前端
 
-[构建原版思源界面并回归测试](renderer.md) · [原版前端的本地配置](renderer-config.md) · [原版文件树与本地 Store](renderer-tree.md) · [原版笔记本协议](renderer-books.md) · [Protyle 文本事务](renderer-transactions.md) · [离线渲染器的样式与片段](renderer-styles.md) · [思源前端的最近文档、视图状态与文档历史](renderer-recent.md) · [原版编辑器的本地图片](renderer-media.md) · [原版文档导航与本地回收](renderer-nav.md) · [原版编辑器的数据库事务](av-renderer-transactions.md)
+[obobsang 0.2.0 开发版](v0.2.0.md) · [构建原版思源界面并回归测试](renderer.md) · [原版前端的本地配置](renderer-config.md) · [原版文件树与本地 Store](renderer-tree.md) · [原版笔记本协议](renderer-books.md) · [Protyle 文本事务](renderer-transactions.md) · [离线渲染器的样式与片段](renderer-styles.md) · [思源前端的最近文档、视图状态与文档历史](renderer-recent.md) · [原版编辑器的本地图片](renderer-media.md) · [原版文档导航与本地回收](renderer-nav.md) · [关窗保存与未确认的编辑](renderer-recovery.md) · [原版桌面前端的 AI 功能排除](renderer-no-ai.md) · [原版编辑器的数据库事务](av-renderer-transactions.md) · [原版编辑器的数据库操作](renderer-av-ops.md) · [原版桌面工作空间](renderer-workspace.md)
 
 ## 文档、工作空间与导出
 

@@ -131,7 +131,7 @@ av,/api/av/createAttributeViewItemWithMarkdown,POST,942,未接入
 av,/api/av/createAttributeViewRelationItem,POST,941,未接入
 av,/api/av/duplicateAttributeViewBlock,POST,930,未接入
 av,/api/av/getAttributeView,POST,904,样本通过，契约待核对
-av,/api/av/getAttributeViewAddingBlockDefaultValues,POST,936,未接入
+av,/api/av/getAttributeViewAddingBlockDefaultValues,POST,936,样本通过，契约待核对
 av,/api/av/getAttributeViewBacklinks,POST,900,样本通过，契约待核对
 av,/api/av/getAttributeViewBoundBlockIDsByItemIDs,POST,937,样本通过，契约待核对
 av,/api/av/getAttributeViewCalendarUndated,POST,893,未接入
@@ -145,7 +145,7 @@ av,/api/av/getAttributeViewKeysByID,POST,929,样本通过，契约待核对
 av,/api/av/getAttributeViewPasteRows,POST,910,未接入
 av,/api/av/getAttributeViewPrimaryKeyValues,POST,924,样本通过，契约待核对
 av,/api/av/getAttributeViewRelationCandidates,POST,925,未接入
-av,/api/av/getAttributeViewRowSort,POST,917,未接入
+av,/api/av/getAttributeViewRowSort,POST,917,样本通过，契约待核对
 av,/api/av/getAttributeViewSearchTarget,POST,898,样本通过，契约待核对
 av,/api/av/getCurrentAttrViewImages,POST,932,未接入
 av,/api/av/getMirrorDatabaseBlocks,POST,927,样本通过，契约待核对

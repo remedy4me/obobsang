@@ -23,18 +23,11 @@
 
 同一配置根只允许一个桌面进程管理列表。创建先用独立随机目录导入，成功后校验原列表并原子替换 `.renderer-profiles/index.json`。名称冲突、导入失败、目录链接和列表损坏时拒绝写入。启动会检查已选副本的关键文件和 SQLite 表，缺失或异常时回到默认配置并提示，不自动重建同名数据库。检查不替代完整数据库校验。列表本身损坏或默认配置也不可用时会停止启动，须恢复备份。进程被强制终止可能留下未登记目录，不会自动删除。导入期间请保持原目录不变，并预留足够的可用空间。
 
-## 宿主接线
+## 当前实现
 
-在 `renderer/upstream-loader.cjs` 解析出 `file` 后执行 `source = require("./workspace.cjs")(file, source);`。webpack 随即引入 `workspace.js`。在 `src/renderer/main.rs` 声明 `mod workspace;` 并将 `workspace::renderer_workspace` 加入 `tauri::generate_handler!`。在解析应用数据目录或 `OBOBSANG_PROFILE` 后、打开数据库之前执行以下操作。
+构建时由 [上游适配](../renderer/upstream-loader.cjs) 接入工作空间菜单。[桌面入口](../src/renderer/main.rs) 打开配置列表并确定工作空间，再用选中的目录建立数据库、[恢复记录](renderer-recovery.md)、偏好、最近文档和样式。对支持此接口的平台，WebView 数据目录也分开保存。
 
-```rust
-let cli_import = std::env::args_os().skip(1).any(|v| v == "--import-workspace");
-let profiles = workspace::Workspaces::open(&dir, cli_import)?;
-let dir = profiles.dir().to_owned();
-app.manage(profiles);
-```
-
-后续按选中的 `dir` 建立 Store、偏好、最近文档和样式。给 WebviewWindowBuilder 设置 `.data_directory(dir.join("webview"))`，使支持该接口的平台也隔离 WebView 数据。切换请求调用标准 `window.close()`。在主程序处理关闭请求时，保存失败或用户取消后调用 `profiles.finish(false)`。确认保存成功后、实际关闭前只调用一次 `profiles.finish(true)`。返回 `Ok(true)` 应调用 `app.request_restart()`，`Ok(false)` 走正常退出，`Err(message)` 应保留本窗口、解除关闭锁并提示。不要在失败后强制销毁窗口。
+[工作空间命令](../src/renderer/workspace.rs) 只接受本地窗口的操作请求。切换先登记目标，再经过正常的[关窗保存](../src/renderer/close.rs)。成功后写入下次启动项并按当前模式重启或退出。取消或保存失败时清除本轮切换意图。Linux 离线窗口已实测菜单中新建工作空间，重新启动后在副本中新建笔记本、输入首篇标题和正文、退出后再读。图形选择器的导入和自动重启还需逐项实测。
 
 ## 回归
 

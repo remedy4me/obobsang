@@ -4,6 +4,10 @@
 
 项目迁移范围见[桌面与内核迁移清单](MIGRATION.md)。AI 功能不在迁移和验收范围内。
 
+## 0.2.0 开发版
+
+[本版变更和限制](docs/v0.2.0.md)包括原版窗口的关窗保存、写入冲突恢复、独立工作空间和数据库操作。按[原版界面构建步骤](docs/renderer.md)准备资源，再运行 `cargo run --locked --features original-ui --bin obobsang-siyuan`。单独运行 `cargo run` 仍进入早期回退界面。
+
 ## 从原版界面继续开发
 
 当前方向是直接复用思源 3.9.0-beta.11 的桌面前端，由 Tauri 和 Rust 承载。参阅 [开发文档索引](docs/README.md)、[会话交接](docs/handoff.md)、[功能清单](docs/roadmap.md) 和 [构建与测试](docs/renderer.md)。请用独立配置和资料副本试用。下文保留回退版的用法和能力说明。

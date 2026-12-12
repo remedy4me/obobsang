@@ -58,13 +58,13 @@ printf '%s\n' '{"id":"20240208155918-uylgwbj","blockID":"20261027000000-avtab01"
 
 ## 复现和清单核对
 
-从仓库根目录运行。原版应用和源码位于同级 `siyuanVIP`，测试用可执行文件位于同级 `.siyuan-dev/SiYuan-Kernel`。六套差分测试使用临时合成工作空间。以下环境变量沿用 Cargo 默认目录或已有设置。
+从仓库根目录运行。原版应用和源码位于同级 `siyuanVIP`，测试用可执行文件位于同级 `.siyuan-dev/SiYuan-Kernel`。六套独立接口测试和[原版编辑器专项](renderer-av-ops.md)使用临时合成工作空间。以下环境变量沿用 Cargo 默认目录或已有设置。
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export PYTHONDONTWRITEBYTECODE=1
 cargo build --locked --offline --no-default-features --features server \
-  --bin obobsang-cli --example api_inventory --example api_fixture
+  --bin obobsang-cli --example api_inventory --example api_fixture --example renderer_av_ops
 cargo test --locked --offline --no-default-features --features server --test api_av -- --include-ignored
 python3 tests/av_contract_schema.py ../siyuanVIP/kernel | cmp src/api/av/schema.json -
 python3 tests/api_native.py --http
@@ -73,15 +73,18 @@ python3 tests/api_av_render_native.py
 python3 tests/api_doc_native.py
 python3 tests/api_files_native.py
 python3 tests/api_sql_native.py
+python3 tests/renderer_av_ops_native.py
 "$CARGO_TARGET_DIR/debug/examples/api_inventory" ../siyuanVIP/kernel/api/router.go |
   PYTHONPATH=tests python3 -c '
 import csv, sys, api_native, api_av_native, api_av_render_native, api_doc_native, api_files_native, api_sql_native
 cases = api_native.CASES + api_av_native.CASES + api_doc_native.CASES + api_files_native.CASES + api_sql_native.CASES
 paths = {"/api/" + endpoint for endpoint, _ in cases}
 paths.add("/api/" + api_av_render_native.ROUTE)
+import renderer_av_ops_native as ops
+paths.update({"/api/" + op for op in (ops.DEFAULTS, ops.PREVIEW)})
 inventory = {row[1] for row in csv.reader(sys.stdin) if row[-1].startswith("样本通过")}
 assert paths == inventory, paths ^ inventory
-print(len(cases) + 6 + 2 * len(list(api_av_render_native.requests())), len(paths))'
+print(len(paths), "read paths")'
 ```
 
-在 SiYuan 3.9.0-beta.11 上，通用脚本核对 70 条路径的 296 次请求，AV 专项核对 16 条路径的 198 次请求，[文档导航专项](api-doc.md)核对 16 条路径的 186 次请求，[资源与模板专项](api-files.md)核对 13 条路径的 122 次请求，[SQL 与嵌入专项](api-sql.md)核对 3 条路径的 218 次请求，另有数据库渲染专项 1 条路径的 42 次请求，合计 119 条路径、1062 次请求。AV 专项在带隐藏列筛选、缺少标量值的两套样本中各运行 99 次，逐字段比较 Go、CLI 和 HTTP。仅空单元格随机 ID 后缀在校验格式后归一化。清单核对的是路径集合。样本通过不表示任意参数与原版完全一致。额外的 Rust 指南用例需要原版五套内置指南，可去掉 `-- --include-ignored` 单独运行合成回归。
+在 SiYuan 3.9.0-beta.11 上，通用脚本核对 70 条路径的 296 次请求，AV 专项核对 16 条路径的 198 次请求，[文档导航专项](api-doc.md)核对 16 条路径的 186 次请求，[资源与模板专项](api-files.md)核对 13 条路径的 122 次请求，[SQL 与嵌入专项](api-sql.md)核对 3 条路径的 218 次请求，另有数据库渲染专项 1 条路径的 42 次请求，上述六套共 119 条路径、1062 次请求。原版编辑器专项另外核对新增行默认值与拖动排序预览两条只读路径，清单共 121 条。AV 专项在带隐藏列筛选、缺少标量值的两套样本中各运行 99 次，逐字段比较 Go、CLI 和 HTTP。仅空单元格随机 ID 后缀在校验格式后归一化。清单核对的是路径集合。样本通过不表示任意参数与原版完全一致。额外的 Rust 指南用例需要原版五套内置指南，可去掉 `-- --include-ignored` 单独运行合成回归。

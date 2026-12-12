@@ -1,5 +1,5 @@
 use obobsang::{Store, blocks::Edit, book_state::Change, renderer_recent::RendererRecent};
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::fs;
 use tempfile::{TempDir, tempdir};
@@ -218,14 +218,25 @@ fn history_content_uses_only_exact_opaque_keys() {
     assert_eq!(t.data("history/searchHistory", json!({}))["totalCount"], 0);
 }
 #[test]
-fn optional_deletion_history_requires_current_matching_snapshot() {
+fn deletion_history_requires_current_matching_snapshot() {
     let t = Test::new();
-    t.store.trash(t.one, 1, true).unwrap();
+    let removal = t
+        .store
+        .renderer_tree(
+            "/api/filetree/removeDoc",
+            &json!({"notebook":BOX,"path":format!("/{DOC}.sy")}),
+            true,
+        )
+        .unwrap();
+    assert_eq!(removal["code"], 0, "{removal}");
     let db = Connection::open(t.tmp.path().join("notes.sqlite")).unwrap();
-    db.execute_batch("CREATE TABLE IF NOT EXISTS renderer_doc_bin(note INTEGER PRIMARY KEY,root,doc,book,parent,revision,created,path)").unwrap();
-    assert!(db.table_exists(None, "renderer_doc_bin").unwrap());
-    let path = format!("/history/deleted-0123456789abcdef0123456789abcdef-delete/{BOX}/{DOC}.sy");
-    db.execute("INSERT INTO renderer_doc_bin(note,root,doc,book,parent,revision,created,path) SELECT id,id,source_id,book,parent,revision,unixepoch(),? FROM notes WHERE id=?",params![path,t.one]).unwrap();
+    let path: String = db
+        .query_row(
+            "SELECT path FROM renderer_doc_bin WHERE note=? AND root=note",
+            [t.one],
+            |row| row.get(0),
+        )
+        .unwrap();
     assert_eq!(
         t.data("history/searchHistory", json!({"op":"delete"}))["totalCount"],
         1
@@ -234,8 +245,14 @@ fn optional_deletion_history_requires_current_matching_snapshot() {
         t.data("history/getDocHistoryContent", json!({"historyPath":path}))["rootID"],
         DOC
     );
-    db.execute("UPDATE renderer_doc_bin SET revision=revision+1", [])
-        .unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE renderer_doc_bin SET revision=revision+1 WHERE note=?",
+            [t.one],
+        )
+        .unwrap(),
+        1
+    );
     t.deny("history/getDocHistoryContent", json!({"historyPath":path}));
 }
 #[test]
