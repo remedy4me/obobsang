@@ -52,8 +52,52 @@
         await until("follow saved citation",()=>ready(2) && el("pdfExcerpt").value==="Rotated" &&
             q("#pdfMarks .current"));
         el("pdfRemove").click();
-        if (el("pdfDecision").hidden) throw Error("remove confirmation");
+        await until("reference impact",()=>ready(2) && !el("pdfDecision").hidden &&
+            el("pdfQuestion").textContent.includes("1 个引用块"));
         el("pdfBack").click();
+        el("pdfPrev").click();
+        await until("back to first page",()=>ready(1));
+        el("pdfPair").click();
+        await until("adjacent rotated page",()=>ready(1) && q("#pdfWordsNext .pdf-word")?.textContent==="Rotated");
+        const start=q("#pdfWords .pdf-word:last-child > span").firstChild;
+        const end=q("#pdfWordsNext .pdf-word > span").firstChild;
+        const cross=document.createRange();
+        cross.setStart(start,0);
+        cross.setEnd(end,end.length);
+        selection.removeAllRanges();
+        selection.addRange(cross);
+        el("pdfCapture").click();
+        if (el("pdfExcerpt").value!=="book Rotated" || !q("#pdfMarks .current") || !q("#pdfMarksNext .current"))
+            throw Error("cross-page selection: "+el("pdfExcerpt").value);
+        const set=(id,value,event="change")=>{
+            el(id).value=value;
+            el(id).dispatchEvent(new Event(event,{bubbles:true}));
+        };
+        set("pdfStyle","border");
+        set("pdfColor","7");
+        el("pdfSave").click();
+        await until("two marked pages",()=>ready(1) && q("#pdfMarksNext .current.border") &&
+            el("pdfSave").hidden && el("pdfLocations").children.length===2);
+        const mark=q("#pdfMarks .current").dataset.mark;
+        set("pdfExcerpt","双页 <img src=x>","input");
+        set("pdfColor","4");
+        el("pdfNext").click();
+        if (!ready(1) || !el("pdfRemove").disabled || el("pdfSave").hidden) throw Error("edit guard");
+        el("pdfSave").click();
+        await until("same annotation updated",()=>ready(1) && el("pdfSave").hidden &&
+            q("#pdfMarks .current")?.dataset.mark===mark && el("pdfExcerpt").value==="双页 <img src=x>");
+        if (q("#pdfTools img")) throw Error("annotation text interpreted as HTML");
+        el("pdfPair").click();
+        await until("single page layout",()=>ready(1) && !el("pdfSheetNext"));
+        q('#pdfLocations [data-page="2"]').click();
+        await until("jump to part",()=>ready(2) && q("#pdfMarks .current.border")?.dataset.mark===mark &&
+            el("pdfColor").value==="4" && el("pdfExcerpt").value==="双页 <img src=x>");
+        el("pdfRemove").click();
+        await until("no active references",()=>ready(2) && !el("pdfDecision").hidden);
+        if (el("pdfQuestion").textContent.includes("个引用块")) throw Error("unrelated citation");
+        el("pdfConfirm").click();
+        await until("delete across pages",()=>ready(2) && el("pdfEdit").hidden &&
+            !q('#pdfList [data-annotation="'+mark+'"]') && !q('#pdfMarks [data-mark="'+mark+'"]'));
         el("pdfClose").click();
         await until("close",()=>!el("pdfDialog"));
         await finish("");

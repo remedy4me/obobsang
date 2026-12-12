@@ -1,6 +1,9 @@
 #[path = "support/pdf.rs"]
 mod support;
-use obobsang::{Draft, Store, pdf::Edit};
+use obobsang::{
+    Draft, Store,
+    pdf::{Edit, Selection},
+};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use tempfile::tempdir;
@@ -245,15 +248,40 @@ fn attachment_persists_after_restart_and_missing_or_invalid_input_is_refused() {
     assert!(overlay.get(&saved.annotation).is_some());
     toggle(obobsang::book_state::Change::Open);
     assert!(db.asset_bytes(asset.id).is_ok());
+    let version = &page.version;
+    let impact = db
+        .pdf_impact(
+            id,
+            saved.revision.unwrap(),
+            asset.id,
+            version,
+            &saved.annotation,
+        )
+        .unwrap();
+    assert_eq!(impact.blocks, 1);
     let change = input
         .prepare(
-            &page.version,
+            version,
             Edit::Remove {
-                annotation: saved.annotation,
+                annotation: saved.annotation.clone(),
             },
         )
         .unwrap();
-    db.pdf_commit(change).unwrap();
+    assert!(db.pdf_commit(change).is_err());
+    let pending = db
+        .pdf_input(id, saved.revision.unwrap(), asset.id)
+        .unwrap()
+        .prepare(
+            version,
+            Edit::RemoveConfirmed {
+                annotation: saved.annotation.clone(),
+                token: impact.token,
+            },
+        )
+        .unwrap();
+    db.pdf_commit(pending).unwrap();
+    let doc = db.document(id, saved.revision.unwrap()).unwrap();
+    assert!(doc.to_string().contains(&saved.annotation));
 }
 
 #[test]
@@ -350,4 +378,331 @@ fn markdown_keeps_safe_pdf_annotation_links_and_escapes_their_labels() {
     assert!(md.contains(&format!("[old]({escaped})")), "{md}");
     assert!(md.contains(&format!(r"[\[new\] &amp;]({escaped})")), "{md}");
     assert!(!md.contains("javascript:") && !md.contains("%2e"));
+}
+
+fn part(page: u32) -> Selection {
+    Selection {
+        page,
+        rects: vec![[0.1, 0.25, 0.5, 0.75]],
+    }
+}
+
+#[test]
+fn multi_page_text_and_area_validate_every_page_and_rollback() {
+    if !requires_tools() {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let (db, id, asset) = seed(tmp.path(), "{}");
+    let input = || db.pdf_input(id, 1, asset).unwrap();
+    let version = input().render(1, None).unwrap().version;
+    let mark = |pages: Vec<Selection>, area, note| Edit::Mark {
+        pages,
+        text: "a < b & c".into(),
+        area,
+        border: !area,
+        color: 6,
+        note,
+    };
+    for pages in [
+        vec![],
+        vec![part(0)],
+        vec![part(1), part(1)],
+        vec![part(2), part(1)],
+        vec![part(1), part(3)],
+        vec![part(2), part(3)],
+        vec![part(1), part(2), part(3)],
+        vec![
+            part(1),
+            Selection {
+                page: 2,
+                rects: vec![[0., 0., 2., 1.]],
+            },
+        ],
+        vec![
+            Selection {
+                page: 1,
+                rects: vec![[0., 0., 1., 1.]; 512],
+            },
+            part(2),
+        ],
+    ] {
+        assert!(input().prepare(&version, mark(pages, false, None)).is_err());
+    }
+    let bad = input()
+        .prepare(
+            &version,
+            mark(vec![part(1), part(2)], false, Some("x".repeat(17000))),
+        )
+        .unwrap();
+    assert!(db.pdf_commit(bad).is_err());
+    assert!(input().render(1, None).unwrap().annotations.is_empty());
+    for area in [false, true] {
+        let version = input().render(1, None).unwrap().version;
+        let change = input()
+            .prepare(&version, mark(vec![part(1), part(2)], area, None))
+            .unwrap();
+        let saved = db.pdf_commit(change).unwrap();
+        for page in 1..=2 {
+            let result = input().render(page, None).unwrap();
+            let n = result
+                .annotations
+                .iter()
+                .find(|n| n.id == saved.annotation)
+                .unwrap();
+            assert_eq!(n.pages, [1, 2]);
+            assert_eq!(n.content, "a < b & c");
+            assert_eq!((n.border, n.area, n.color), (!area, area, 6));
+            assert_eq!(n.rects, part(page).rects);
+        }
+    }
+}
+#[test]
+fn partial_updates_keep_extension_fields_original_positions_and_relationships() {
+    if !requires_tools() {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let raw = r#"{"20251027110000-test001":{"pages":[{"index":0,"positions":[[60,310,180,130]],"ext":{"x":1}},{"index":1,"positions":[[60,310,180,130]],"large":123456789012345678901234}],"type":"text","mode":"rect","color":"unsafe","content":"A &amp; B\r\nC","ids":["keep"],"future":{"precise":1.12345678901234567890123}}}"#;
+    let root = tmp.path().join("workspace");
+    let (db, id, asset) = seed(&root, raw);
+    let input = || db.pdf_input(id, 1, asset).unwrap();
+    let v = input().render(1, None).unwrap().version;
+    let edit = |color, region| Edit::Update {
+        annotation: ANNOTATION.into(),
+        text: None,
+        color,
+        border: Some(true),
+        region,
+        note: None,
+    };
+    assert!(input().prepare(&v, edit(Some(0), None)).is_err());
+    assert!(input().prepare(&v, edit(None, Some(part(3)))).is_err());
+    let pending = input().prepare(&v, edit(Some(1), None)).unwrap();
+    let result = db
+        .pdf_commit(input().prepare(&v, edit(Some(5), Some(part(2)))).unwrap())
+        .unwrap();
+    assert_eq!(result.annotation, ANNOTATION);
+    assert!(db.pdf_commit(pending).is_err());
+    let page = input().render(2, None).unwrap();
+    assert!(page.annotations[0].border);
+    assert_eq!(page.annotations[0].rects, part(2).rects);
+    assert_eq!(page.annotations[0].related, 1);
+    let book = db.get(id).unwrap().book;
+    let out = tmp.path().join("out");
+    db.export_current(book, &out).unwrap();
+    let path = "book/assets/x.pdf.sya";
+    let export = fs::read_to_string(out.join(path)).unwrap();
+    assert!(
+        export.contains("123456789012345678901234") && export.contains("1.12345678901234567890123")
+    );
+    let doc: Value = serde_json::from_str(&export).unwrap();
+    let n = &doc[ANNOTATION];
+    assert_eq!(n["color"], "var(--b3-pdf-background5)");
+    assert_eq!(n["pages"][0]["positions"], json!([[60, 310, 180, 130]]));
+    assert_eq!(n["pages"][0]["ext"]["x"], 1);
+    assert_eq!(n["ids"], json!(["keep"]));
+    assert_eq!(n["content"], "A &amp; B\r\nC");
+    assert_eq!(fs::read_to_string(root.join(path)).unwrap(), raw);
+    let stale = input()
+        .prepare(
+            &page.version,
+            Edit::Update {
+                annotation: ANNOTATION.into(),
+                text: Some("<script> &amp;".into()),
+                color: None,
+                border: None,
+                region: None,
+                note: Some("note".into()),
+            },
+        )
+        .unwrap();
+    let updated = db.pdf_commit(stale).unwrap();
+    assert_eq!(updated.revision, Some(2));
+    let page = db.pdf_input(id, 2, asset).unwrap().render(2, None).unwrap();
+    assert_eq!(page.annotations[0].content, "<script> &amp;");
+    assert_eq!(page.annotations[0].color, 5);
+}
+
+#[test]
+fn confirming_deletion_rechecks_other_notes_without_rewriting_them() {
+    if !requires_tools() {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let (mut db, id, asset) = seed(tmp.path(), "{}");
+    let book = db.get(id).unwrap().book;
+    let version = db
+        .pdf_input(id, 1, asset)
+        .unwrap()
+        .render(1, None)
+        .unwrap()
+        .version;
+    let pending = db
+        .pdf_input(id, 1, asset)
+        .unwrap()
+        .prepare(&version, add(None))
+        .unwrap();
+    let key = db.pdf_commit(pending).unwrap().annotation;
+    let version = db
+        .pdf_input(id, 1, asset)
+        .unwrap()
+        .render(1, None)
+        .unwrap()
+        .version;
+    let impact = |db: &Store| db.pdf_impact(id, 1, asset, &version, &key).unwrap();
+    let remove = |db: &Store, token| {
+        db.pdf_input(id, 1, asset)
+            .unwrap()
+            .prepare(
+                &version,
+                Edit::RemoveConfirmed {
+                    annotation: key.clone(),
+                    token,
+                },
+            )
+            .unwrap()
+    };
+    let clean = impact(&db);
+    assert_eq!(clean.blocks, 0);
+    let staged = remove(&db, clean.token);
+    let dest = format!("assets/x.pdf/{key}");
+    let n = json!({"Type":"NodeTextMark","TextMarkType":"file-annotation-ref","TextMarkFileAnnotationRefID":dest,"TextMarkTextContent":"ref"});
+    let reference = json!({"Type":"NodeDocument","ID":"second","Spec":"2","Properties":{"title":"Second"},"Children":[
+        {"Type":"NodeParagraph","ID":"first","Children":[n,n]},
+        {"Type":"NodeParagraph","ID":"second-p","Children":[{"Type":"NodeFileAnnotationRef","Children":[{"Type":"NodeFileAnnotationRefID","Data":dest},{"Type":"NodeFileAnnotationRefText","Data":"legacy"}]}]}
+    ]});
+    let other = db.import(book, vec![reference.to_string()]).unwrap()[0];
+    assert!(db.pdf_commit(staged).is_err());
+    let refs = impact(&db);
+    assert_eq!(refs.blocks, 2);
+    db.trash(other, 1, true).unwrap();
+    let archived = impact(&db);
+    assert_eq!(archived.blocks, 0);
+    assert!(archived.archived > 0);
+    assert!(db.pdf_commit(remove(&db, refs.token)).is_err());
+    db.pdf_commit(remove(&db, archived.token)).unwrap();
+    assert!(
+        db.pdf_input(id, 1, asset)
+            .unwrap()
+            .render(1, None)
+            .unwrap()
+            .annotations
+            .is_empty()
+    );
+    db.trash(other, db.get(other).unwrap().revision, false)
+        .unwrap();
+    assert!(
+        db.document(other, db.get(other).unwrap().revision)
+            .unwrap()
+            .to_string()
+            .contains(&dest)
+    );
+}
+#[test]
+fn legacy_thumbnail_names_are_not_replaced_by_excerpt_edits() {
+    if !requires_tools() {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let raw=json!({(ANNOTATION):{"pages":[{"index":0,"positions":[[60,310,180,130]]}],"content":format!("paper-P1-{ANNOTATION}"),"color":"var(--b3-pdf-background7)","type":"border"}}).to_string();
+    let (db, id, asset) = seed(tmp.path(), &raw);
+    let input = || db.pdf_input(id, 1, asset).unwrap();
+    let page = input().render(1, None).unwrap();
+    assert!(page.annotations[0].fixed_label && page.annotations[0].area);
+    let update = |text| Edit::Update {
+        annotation: ANNOTATION.into(),
+        text,
+        color: Some(5),
+        border: Some(false),
+        region: Some(part(1)),
+        note: None,
+    };
+    assert!(
+        input()
+            .prepare(&page.version, update(Some("new".into())))
+            .is_err()
+    );
+    db.pdf_commit(input().prepare(&page.version, update(None)).unwrap())
+        .unwrap();
+    let item = input().render(1, None).unwrap().annotations.remove(0);
+    assert!(item.area && !item.border && item.fixed_label);
+    assert_eq!(item.color, 5);
+    assert_eq!(item.content, format!("paper-P1-{ANNOTATION}"));
+}
+
+#[test]
+fn removal_respects_shadowed_files_hidden_books_and_stale_confirmation() {
+    if !requires_tools() {
+        return;
+    }
+    let tmp = tempdir().unwrap();
+    let raw=json!({(ANNOTATION):{"pages":[{"index":0,"positions":[[60,310,180,130]]}],"content":"old","ids":["block"]}}).to_string();
+    let (mut db, id, asset) = seed(tmp.path(), &raw);
+    let version = db
+        .pdf_input(id, 1, asset)
+        .unwrap()
+        .render(1, None)
+        .unwrap()
+        .version;
+    let workspace = db
+        .books()
+        .unwrap()
+        .into_iter()
+        .find(|b| b.id == db.get(id).unwrap().book)
+        .unwrap()
+        .workspace
+        .unwrap();
+    let other = db.add_workspace_book(workspace, "other").unwrap();
+    let note = json!({"ID":"second","Spec":"2","Type":"NodeDocument","Children":[
+        {"ID":"block","Type":"NodeParagraph","Children":[{"Type":"NodeTextMark","TextMarkType":"file-annotation-ref","TextMarkTextContent":"other","TextMarkFileAnnotationRefID":format!("assets/x.pdf/{ANNOTATION}")}]}]});
+    db.import(other, vec![note.to_string()]).unwrap();
+    let scan = || db.pdf_impact(id, 1, asset, &version, ANNOTATION).unwrap();
+    let impact = scan();
+    assert_eq!(impact.blocks, 0);
+    assert!(!impact.hidden);
+    assert_eq!(impact.related, 1);
+    let staged = db
+        .pdf_input(id, 1, asset)
+        .unwrap()
+        .prepare(
+            &version,
+            Edit::RemoveConfirmed {
+                annotation: ANNOTATION.into(),
+                token: impact.token,
+            },
+        )
+        .unwrap();
+    db.change_book(
+        other,
+        &db.book_catalog().unwrap().stamp,
+        obobsang::book_state::Change::Close,
+    )
+    .unwrap();
+    assert!(scan().hidden);
+    assert!(db.pdf_commit(staged).is_err());
+}
+
+#[test]
+fn ipc_edits_accept_partial_patches_and_reject_arbitrary_fields() {
+    let base = json!({"kind":"update","annotation":ANNOTATION,"border":true});
+    assert!(matches!(
+        serde_json::from_value::<Edit>(base.clone()),
+        Ok(Edit::Update {
+            color: None,
+            border: Some(true),
+            ..
+        })
+    ));
+    let mut bad = base;
+    bad["ids"] = json!([]);
+    assert!(serde_json::from_value::<Edit>(bad).is_err());
+    let mark = json!({"kind":"mark","pages":[{"page":1,"rects":[[0,0,1,1]]}],"text":"x","area":false,"border":true,"color":1,"note":null});
+    assert!(serde_json::from_value::<Edit>(mark).is_ok());
+    assert!(
+        serde_json::from_value::<Edit>(
+            json!({"kind":"remove_confirmed","annotation":ANNOTATION,"token":"digest"})
+        )
+        .is_ok()
+    );
 }

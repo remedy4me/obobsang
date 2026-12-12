@@ -72,9 +72,20 @@ def run(root, app, kernel, boxed):
         assert entries[OLD] == ENTRY
         new = entries[result["annotation"]]
         assert new["content"] == "Rotated" and new["pages"][0]["index"] == 1, new
+        crossing = entries[result["crossing"]]
+        assert crossing["type"] == "border" and crossing["mode"] == "text"
+        assert crossing["color"] == "var(--b3-pdf-background7)"
+        assert crossing["content"] == "book &lt; Rotated &amp; more"
+        assert [p["index"] for p in crossing["pages"]] == [0, 1]
+        assert all(len(p["positions"]) == 1 for p in crossing["pages"])
+        assert crossing["pages"][1] == new["pages"][0]
         # Exercise the native Go decoder and three-way merge, not only its file reader.
         api(base, "asset/setFileAnnotation", path=url, baseData=raw, data=raw)
         assert json.loads(api(base, "asset/getFileAnnotation", path=url)["data"]) == entries
+        cross_refs = api(base, "block/getRefIDsByFileAnnotationID", id=result["crossing"], notebook=BOX)
+        assert result["cross_block"] in json.dumps(cross_refs), cross_refs
+        cross_md = api(base, "block/getBlockKramdown", id=result["cross_block"])["kramdown"]
+        assert f'{PDF}/{result["crossing"]}{suffix}' in cross_md and "双页" in cross_md, cross_md
         refs = api(base, "block/getRefIDsByFileAnnotationID", id=result["annotation"], notebook=BOX)
         assert result["block"] in json.dumps(refs), refs
         markdown = api(base, "block/getBlockKramdown", id=result["block"])["kramdown"]

@@ -1,3 +1,5 @@
+import {capture, regions, lines, patch, removalMessage} from "./pdf-selection.js";
+
 // Resolve internal links against the already scoped asset list only. The
 // original URI never becomes href/src and cannot load a remote PDF.
 export function pdfLink(node, assets, open) {
@@ -64,20 +66,6 @@ function textLayer(layer,{words,rotation}) {
     layer.replaceChildren(fragment);
 }
 
-function selectedWords(layer,words) {
-    const selection = window.getSelection();
-    if (!selection?.rangeCount || selection.isCollapsed) return;
-    const range = selection.getRangeAt(0);
-    if (!layer.contains(range.commonAncestorContainer)) return;
-    const parts = [];
-    for (let i=0; i<words.length; ++i) {
-        if (range.intersectsNode(layer.children[i].firstChild.firstChild)) parts.push(words[i]);
-    }
-    if (!parts.length) return;
-    if (parts.length > 512) throw Error("每次最多高亮 512 个词，请缩小选区。");
-    return {area:false,rects:parts.map(w=>w.rect),text:parts.map(w=>w.text).join(" ")};
-}
-
 function pdfURL(png) {
     const data = atob(png);
     const bytes = new Uint8Array(data.length);
@@ -99,14 +87,12 @@ export function openPDF(api, identity, file, target, onCitation) {
       <span id="pdfCount"></span><button id="pdfNext" aria-label="下一页">›</button></div>
       <div><button id="pdfMinus" aria-label="缩小">−</button>
       <button id="pdfZoom" title="适合宽度">100%</button><button id="pdfPlus" aria-label="放大">＋</button></div>
+      <button id="pdfPair" aria-pressed="false" title="同时显示下一页，可跨页拖选">双页</button>
       <button id="pdfDownload">下载原件</button><button id="pdfClose">关闭</button>
     </div>
     <div id="pdfBody">
       <div id="pdfScroll" tabindex="0" aria-label="PDF 页面">
-        <div id="pdfSheet">
-          <img id="pdfImage" alt="" draggable="false">
-          <div id="pdfMarks"></div><div id="pdfWords"></div>
-        </div>
+        <div id="pdfPages"></div>
       </div>
       <div id="pdfTools">
         <div id="pdfActions"><button id="pdfCapture">高亮选词</button>
@@ -116,9 +102,15 @@ export function openPDF(api, identity, file, target, onCitation) {
             <option value="3" selected>黄色</option><option value="4">绿色</option>
             <option value="5">粉色</option><option value="6">蓝色</option><option value="7">紫色</option>
           </select>
+          <select id="pdfStyle" aria-label="批注样式">
+            <option value="text">高亮</option><option value="border">边框</option>
+          </select>
         </div>
         <div id="pdfHint"></div>
         <div id="pdfEdit" hidden>
+          <div id="pdfLocations"></div>
+          <div id="pdfDetails"></div>
+          <button id="pdfRedraw" aria-pressed="false">重画当前页区域</button>
           <label id="pdfLabel" for="pdfExcerpt">摘录</label>
           <textarea id="pdfExcerpt" rows="2" maxlength="8192"></textarea>
           <label for="pdfNote">备注 · 随批注引用追加到文末</label>
@@ -138,11 +130,13 @@ export function openPDF(api, identity, file, target, onCitation) {
     document.body.append(dialog);
     const $ = id => dialog.querySelector("#pdf"+id);
     const key = {...identity,asset:file.id};
-    const sheet = $("Sheet"), layer = $("Words"), scroll = $("Scroll");
-    let current, url, busy = false, zoom = 100, draft, active, drag, cached;
-    let confirmed;
+    const pages = $("Pages"), scroll = $("Scroll");
+    let current, frames = [], busy = false, zoom = 100, draft, active, drag, cached;
+    let confirmed, pair = false, baseline = "", region, redraw = false;
+    const border = () => $("Style").value==="border";
+    const changes = () => patch(active,baseline,$("Excerpt").value,Number($("Color").value),border(),region);
     const message = text => { $("Error").textContent = String(text); };
-    const dirty = () => !!draft || $("Note").value !== "";
+    const dirty = () => !!draft || !!changes() || $("Note").value !== "";
     function blocked() {
         if (busy || confirmed) return true;
         if (dirty()) {
@@ -160,7 +154,7 @@ export function openPDF(api, identity, file, target, onCitation) {
         confirmed = callback;
         $("Question").textContent = label;
         $("Decision").hidden = !callback;
-        $("Edit").inert = !!callback;
+        for (const id of ["Edit","Actions","Pages","List","Search"]) $(id).inert = !!callback;
         if (callback) $("Back").focus();
     }
     $("Back").onclick = () => ask("",null);
@@ -179,7 +173,7 @@ export function openPDF(api, identity, file, target, onCitation) {
     $("Close").onclick = close;
     dialog.onclose = () => {
         resize.disconnect();
-        if (url) URL.revokeObjectURL(url);
+        for (const frame of frames) URL.revokeObjectURL(frame.url);
         dialog.remove();
     };
     $("Name").textContent = $("Name").title = file.path;
@@ -191,7 +185,7 @@ export function openPDF(api, identity, file, target, onCitation) {
     };
     function setZoom(value) {
         zoom = Math.max(50,Math.min(300,value));
-        sheet.style.width = zoom+"%";
+        pages.style.width = zoom+"%";
         $("Zoom").textContent = zoom+"%";
         $("Minus").disabled = zoom===50;
         $("Plus").disabled = zoom===300;
@@ -199,54 +193,106 @@ export function openPDF(api, identity, file, target, onCitation) {
     $("Minus").onclick = () => setZoom(zoom-25);
     $("Plus").onclick = () => setZoom(zoom+25);
     $("Zoom").onclick = () => setZoom(100);
-    const resize = new ResizeObserver(() => {
-        const {width,height} = sheet.getBoundingClientRect();
-        for (const word of layer.children) word.adjust(width,height);
-    });
-    resize.observe(sheet);
-    function draw(preview) {
-        const fragment = document.createDocumentFragment();
-        const render = (rects,color,border,selected) => {
-            for (const rect of rects) {
-                const item = position(document.createElement("span"),rect);
-                item.className = "pdf-mark"+(border?" border":"")+(selected?" current":"");
-                item.style.setProperty("--highlight",colors[color-1]);
-                fragment.append(item);
-            }
-        };
-        for (const entry of current.annotations) render(entry.rects,entry.color,entry.border,entry===active);
-        if (draft || preview) render(preview?[preview]:draft.rects,Number($("Color").value),preview||draft.area,true);
-        $("Marks").replaceChildren(fragment);
+    function adjust(frame) {
+        const {width,height} = frame.sheet.getBoundingClientRect();
+        for (const word of frame.layer.children) word.adjust(width,height);
     }
-    function mode(area) {
-        $("Area").setAttribute("aria-pressed",String(area));
-        sheet.classList.toggle("area",area);
-        $("Hint").textContent = current.warning || (area ? "在页面上按下并拖动，框选一处区域。"
-            : current.image.words.length ? "拖选文字后点击「高亮选词」，可校对摘录。" : "未提取到文字。可使用框选区域。");
+    const resize = new ResizeObserver(() => frames.forEach(adjust));
+    function draw(preview) {
+        for (const {data,marks,width,height} of frames) {
+            const fragment = document.createDocumentFragment();
+            const render = (rects,color,edge,selected,area,id) => {
+                const boxes = area ? rects : lines(rects,data.image.rotation,width,height);
+                for (const rect of boxes) {
+                    const item = position(document.createElement("span"),rect);
+                    item.className = "pdf-mark"+(edge?" border":"")+(selected?" current":"");
+                    if (id) item.dataset.mark=id;
+                    item.style.setProperty("--highlight",colors[color-1]);
+                    fragment.append(item);
+                }
+            };
+            for (const entry of data.annotations) {
+                const selected = entry.id===active?.id;
+                const rects = selected && region?.page===data.page ? region.rects : entry.rects;
+                render(rects,selected?Number($("Color").value):entry.color,
+                    selected?border():entry.border,selected,entry.area,entry.id);
+            }
+            const piece = (preview || draft?.pages)?.find(p=>p.page===data.page);
+            if (piece) render(piece.rects,Number($("Color").value),border(),true,!!preview || draft.area);
+            marks.replaceChildren(fragment);
+        }
+    }
+    function mode(area,replace=false) {
+        redraw=replace;
+        $("Area").setAttribute("aria-pressed",String(area && !replace));
+        $("Redraw").setAttribute("aria-pressed",String(replace));
+        pages.classList.toggle("area",area);
+        $("Hint").textContent = current.warning || (replace ? "在已有区域所在页拖出新矩形，保存后替换该页区域。"
+            : area ? "按下并拖动，框选一处区域。双页时可以跨页。"
+            : frames.some(f=>f.data.image.words.length) ? "拖选文字后点击「高亮选词」。双页时可跨页拖选。"
+            : "未提取到文字。可使用框选区域。");
+    }
+    function controls() {
+        const changed = !!changes();
+        $("Save").hidden = (!draft && !changed) || !!$("Note").value.trim();
+        $("Save").textContent = active ? "保存修改" : "保存批注";
+        $("Cite").textContent = draft || changed ? "保存并引用" : "引用到文末";
+        $("Discard").textContent = dirty() ? "取消编辑" : "收起";
+        $("Remove").disabled = dirty();
+    }
+    function locations(entry) {
+        const links=$("Locations");
+        links.replaceChildren();
+        for (const page of new Set(entry?.pages || draft?.pages.map(p=>p.page) || [])) {
+            const item=document.createElement("button");
+            item.textContent="第 "+page+" 页";
+            item.setAttribute("aria-pressed",String(page===current.page));
+            item.dataset.page=String(page);
+            item.onclick=()=>{
+                const frame=frames.find(f=>f.data.page===page);
+                if (frame) {
+                    (frame.marks.querySelector(".current") || frame.sheet).scrollIntoView({block:"center",inline:"center"});
+                    for (const b of links.children) b.setAttribute("aria-pressed",String(b===item));
+                } else if (!blocked()) load(page,null,false,entry?.id);
+            };
+            links.append(item);
+        }
     }
     function edit(entry,selection) {
         active = entry;
         draft = selection;
         cached = null;
+        region = null;
         drag = null;
         mode(false);
         $("Edit").hidden = !active && !draft;
-        $("Excerpt").readOnly = !!active;
+        $("Excerpt").readOnly = !!entry && (!entry.editable || entry.fixed_label);
         $("Excerpt").value = active?.content ?? draft?.text ?? "";
-        $("Label").textContent = draft?.area ? "区域说明" : "摘录";
+        baseline = $("Excerpt").value;
+        $("Label").textContent = (draft?.area || active?.area) ? "区域说明" : "摘录";
         $("Note").value = "";
-        $("Save").hidden = !draft;
-        $("Cite").textContent = draft ? "保存并引用" : "引用到文末";
         $("Remove").hidden = !active;
-        $("Discard").textContent = active ? "收起" : "取消编辑";
-        $("Capture").disabled = !!current.warning || !current.image.words.length;
+        $("Redraw").hidden = !(entry?.editable && entry.area);
+        $("Capture").disabled = !!current.warning || !frames.some(f=>f.data.image.words.length);
         $("Area").disabled = !!current.warning;
+        $("Color").disabled = $("Style").disabled = !!entry && !entry.editable;
+        if (entry) {
+            $("Color").value=String(entry.color);
+            $("Style").value=entry.border?"border":"text";
+        }
+        $("Details").textContent = [
+            entry?.related ? "手动关联 "+entry.related+" 个" : "",
+            entry && !entry.editable ? "暂不支持修改此批注类型。" :
+                entry?.fixed_label ? "图片标识不可修改。" : entry ? "修改不会重写文档中的引用文字。" : ""
+        ].filter(Boolean).join(" · ");
+        controls();
+        locations(entry);
         draw();
         for (const row of $("List").querySelectorAll("[data-annotation]")) {
             row.setAttribute("aria-pressed",String(row.dataset.annotation===entry?.id));
         }
         if (entry) {
-            const marker = $("Marks").querySelector(".current");
+            const marker = pages.querySelector(".current");
             if (marker) marker.scrollIntoView({block:"center",inline:"center"});
             else message("本页批注位置不在可见范围内。");
         }
@@ -266,11 +312,11 @@ export function openPDF(api, identity, file, target, onCitation) {
                 button.dataset.annotation = item.id;
                 button.setAttribute("aria-pressed",String(active===item));
                 button.style.borderLeftColor = colors[item.color-1];
-                button.textContent = "第 "+item.pages.join("、")+" 页 · "+(item.content || "区域批注").slice(0,120);
+                button.textContent = (item.border?"边框 · ":"高亮 · ")+"第 "+item.pages.join("、")+" 页 · "+(item.content || "区域批注").slice(0,120);
                 button.onclick = () => {
                     if (blocked()) return;
                     message("");
-                    if (item.pages.includes(current.page)) edit(item);
+                    if (frames.some(f=>item.pages.includes(f.data.page))) edit(item);
                     else load(item.pages[0],item.id);
                 };
                 holder.append(button);
@@ -285,42 +331,78 @@ export function openPDF(api, identity, file, target, onCitation) {
         more();
     }
     $("Search").oninput = () => {if (current) list();};
-    async function load(page,focus,saved=false) {
+    async function frameFor(page,focus,second) {
+        const data = await api("pdf_page",{...key,page,focus});
+        const url = pdfURL(data.image.png);
+        delete data.image.png;
+        try {
+            const image = new Image();
+            image.src = url;
+            image.alt = "";
+            image.draggable = false;
+            await image.decode();
+            const sheet=document.createElement("div"), marks=document.createElement("div"), layer=document.createElement("div");
+            const suffix=second?"Next":"";
+            sheet.id="pdfSheet"+suffix;
+            marks.id="pdfMarks"+suffix;
+            layer.id="pdfWords"+suffix;
+            image.id="pdfImage"+suffix;
+            sheet.className="pdf-sheet";
+            sheet.dataset.page=String(data.page);
+            marks.className="pdf-marks";
+            layer.className="pdf-words";
+            const width=image.naturalWidth, height=image.naturalHeight;
+            sheet.style.aspectRatio=width+" / "+height;
+            textLayer(layer,data.image);
+            sheet.append(image,marks,layer);
+            return {data,url,sheet,layer,marks,width,height};
+        } catch {
+            URL.revokeObjectURL(url);
+            throw Error("PDF 页面渲染失败。");
+        }
+    }
+    async function load(page,focus,saved=false,highlight=focus,dual=pair) {
         if (busy || (current && blocked())) return;
         pending(true);
         message("正在本机读取第 "+page+" 页…");
+        const next=[];
         try {
-            const data = await api("pdf_page",{...key,page,focus});
-            const next = pdfURL(data.image.png);
-            delete data.image.png;
-            const img = new Image();
-            img.src = next;
-            try { await img.decode(); }
-            catch { URL.revokeObjectURL(next); throw Error("PDF 页面渲染失败。"); }
-            if (url) URL.revokeObjectURL(url);
-            url = next;
+            const first=await frameFor(page,focus,false);
+            next.push(first);
+            const data=first.data;
+            if (dual && data.page<data.count) {
+                const second=await frameFor(data.page+1,null,true);
+                next.push(second);
+                if (second.data.version!==data.version) throw Error("批注已变化，请重新读取。");
+            }
+            resize.disconnect();
+            for (const frame of frames) URL.revokeObjectURL(frame.url);
+            frames=next;
+            pair=dual;
             current = data;
-            $("Image").src = next;
-            sheet.style.aspectRatio = img.naturalWidth+" / "+img.naturalHeight;
-            $("Count").textContent = "/ "+data.count;
+            pages.replaceChildren(...frames.map(f=>f.sheet));
+            frames.forEach(frame=>{adjust(frame); resize.observe(frame.sheet);});
+            $("Count").textContent = (frames.length>1 ? "–"+(data.page+1)+" " : "")+"/ "+data.count;
             $("Page").value = data.page;
             $("Page").max = data.count;
+            $("Pair").disabled = data.count<2;
+            $("Pair").setAttribute("aria-pressed",String(pair));
             $("Prev").disabled = data.page===1;
             $("Next").disabled = data.page===data.count;
-            textLayer(layer,data.image);
-            // A page with the same size as the last one needs no resize event.
-            const {width,height} = sheet.getBoundingClientRect();
-            for (const word of layer.children) word.adjust(width,height);
             scroll.scrollTop = scroll.scrollLeft = 0;
-            const entry = data.annotations.find(item=>item.id===focus);
-            message(data.warning || (focus && !entry ? "未找到这条批注。" : saved ? "已保存到本机" : ""));
+            const entry = data.annotations.find(item=>item.id===highlight);
+            message(data.warning || (highlight && !entry ? "未找到这条批注。" : saved ? "已保存到本机" : ""));
             edit(entry);
             list();
         } catch (error) {
+            if (frames!==next) for (const frame of next) URL.revokeObjectURL(frame.url);
             if (current) $("Page").value = current.page;
             message((saved?"已保存，刷新失败，请重新打开。":"")+String(error));
         } finally {pending(false);}
     }
+    $("Pair").onclick=()=>{
+        if (current && !blocked()) load(current.page,null,false,active?.id,!pair);
+    };
     function goto(page) {
         if (current) $("Page").value = current.page;
         if (blocked()) return;
@@ -338,65 +420,92 @@ export function openPDF(api, identity, file, target, onCitation) {
     $("Page").onchange = e => goto(Number(e.target.value));
     $("Next").onclick = () => {if (current) goto(current.page+1);};
     $("Prev").onclick = () => {if (current) goto(current.page-1);};
-    $("Color").onchange = () => {if (current) draw();};
+    $("Color").onchange = $("Style").onchange = () => {if (current) {draw();controls();}};
     $("Discard").onclick = () => {
         if (dirty()) ask("放弃未保存的批注和备注？",()=>{edit();message("");});
         else edit();
     };
     $("Area").onclick = () => {
         if (current && !blocked()) {
+            const next = !pages.classList.contains("area") || redraw;
+            if (active) edit();
             message("");
-            mode(!sheet.classList.contains("area"));
+            $("Style").value=next?"border":"text";
+            mode(next);
         }
     };
-    const point = event => {
-        const bounds = sheet.getBoundingClientRect();
-        const clamp = n => Math.max(0,Math.min(n,1));
-        return [clamp((event.clientX-bounds.left)/bounds.width),clamp((event.clientY-bounds.top)/bounds.height)];
+    $("Redraw").onclick = () => {
+        if (!active?.editable || !active.area || busy || confirmed) return;
+        mode(!redraw,!redraw);
     };
-    function rectangle(event) {
-        const [x,y] = point(event);
-        const [a,b] = drag.origin;
-        return [Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)];
-    }
-    sheet.onpointerdown = e => {
-        if (!sheet.classList.contains("area") || e.button!==0 || blocked()) return;
+    const point = event => [event.clientX,event.clientY];
+    pages.onpointerdown = e => {
+        if (!pages.classList.contains("area") || e.button!==0 || busy || confirmed || drag ||
+            !e.target.closest(".pdf-sheet") || (!redraw && blocked())) return;
         e.preventDefault();
-        sheet.setPointerCapture(e.pointerId);
+        pages.setPointerCapture(e.pointerId);
         drag = {origin:point(e),id:e.pointerId};
     };
-    sheet.onpointermove = e => {if (drag?.id===e.pointerId) draw(rectangle(e));};
-    sheet.onpointercancel = () => {drag=null;if (current) draw();};
-    sheet.onpointerup = e => {
+    pages.onpointermove = e => {
+        if (drag?.id===e.pointerId) draw(regions(frames,drag.origin,point(e)));
+    };
+    pages.onpointercancel = () => {drag=null;if (current) draw();};
+    pages.onpointerup = e => {
+        if (!pages.classList.contains("area")) {
+            cached=null;
+            try { cached=capture(frames,window.getSelection()); }
+            catch (error) { message(error); }
+            return;
+        }
         if (drag?.id!==e.pointerId) return;
-        const rect = rectangle(e);
-        drag = null;
-        if (rect[2]-rect[0]<0.003 || rect[3]-rect[1]<0.003) return draw();
-        edit(null,{rects:[rect],area:true,text:"第 "+current.page+" 页区域"});
+        const selected=regions(frames,drag.origin,point(e));
+        drag=null;
+        if (!selected.length) return draw();
+        if (redraw) {
+            if (selected.length!==1 || !active.pages.includes(selected[0].page)) {
+                message("只能在原有批注所在的单页重画一个矩形。");
+                return draw();
+            }
+            region=selected[0];
+            mode(false);
+            draw();
+            controls();
+            return;
+        }
+        edit(null,{pages:selected,area:true,text:"第 "+selected.map(p=>p.page).join("、")+" 页区域"});
         $("Excerpt").select();
     };
-    layer.onpointerup = () => {
-        cached = null;
-        try { cached = selectedWords(layer,current.image.words); }
-        catch (error) {message(error);}
+    // Click an existing highlight without blocking drag selection on the text layer.
+    pages.onclick = event => {
+        if (busy || confirmed || dirty() || pages.classList.contains("area") || cached ||
+            !window.getSelection()?.isCollapsed) return;
+        const frame=frames.find(f=>f.sheet.contains(event.target));
+        if (!frame) return;
+        const {left,top,width,height}=frame.sheet.getBoundingClientRect();
+        const x=(event.clientX-left)/width,y=(event.clientY-top)/height;
+        const match=frame.data.annotations.find(a=>a.rects.some(([l,t,r,b])=>x>=l && x<=r && y>=t && y<=b));
+        if (match) edit(current.annotations.find(a=>a.id===match.id));
     };
     $("Capture").onmousedown = e => e.preventDefault();
     $("Capture").onclick = () => {
         if (!current || blocked()) return;
         try {
-            const data = selectedWords(layer,current.image.words) || cached;
-            if (!data) return message("请先在本页拖选文字。");
+            const data = capture(frames,window.getSelection()) || cached;
+            if (!data) return message("请先在页面中拖选文字。");
             window.getSelection()?.removeAllRanges();
             edit(null,data);
             message("");
         } catch (error) {message(error);}
     };
-    async function save(kind) {
+    async function save(kind,token) {
         if (busy || !current || current.warning || confirmed || (!draft && !active)) return;
-        const note = $("Note").value;
-        const action = kind==="remove" ? {kind,annotation:active.id}
-            : draft ? {...draft,kind:"add",text:$("Excerpt").value,color:Number($("Color").value),
-                page:current.page,note:kind==="cite" || note.trim() ? note : null}
+        if (kind==="remove" && (dirty() || !active || !token)) return;
+        const note = kind==="cite" ? $("Note").value : null;
+        const diff=changes();
+        if (kind==="save" && (!draft && !diff || $("Note").value.trim())) return;
+        const action = kind==="remove" ? {kind:"remove_confirmed",annotation:active.id,token}
+            : draft ? {...draft,kind:"mark",text:$("Excerpt").value,color:Number($("Color").value),border:border(),note}
+            : diff ? {kind:"update",annotation:active.id,...diff,note}
             : {kind:"cite",annotation:active.id,note};
         pending(true);
         message("正在保存…");
@@ -413,16 +522,28 @@ export function openPDF(api, identity, file, target, onCitation) {
             onCitation();
         } else {
             edit();
-            await load(current.page,kind==="remove"?null:result.annotation,true);
+            await load(current.page,null,true,kind==="remove"?null:result.annotation);
         }
     }
-    $("Note").oninput = () => { $("Save").hidden = !draft || !!$("Note").value.trim(); };
-    $("Save").onclick = () => save("add");
+    $("Excerpt").oninput=$("Note").oninput=controls;
+    $("Save").onclick = () => save("save");
     $("Cite").onclick = () => save("cite");
-    $("Remove").onclick = () => {
-        if (!blocked()) ask("删除这条批注？文档中的现有引用将无法定位。",()=>save("remove"));
+    $("Remove").onclick = async () => {
+        if (!active || blocked()) return;
+        pending(true);
+        message("正在检查引用…");
+        let impact;
+        try {
+            impact=await api("pdf_impact",{...key,version:current.version,annotation:active.id});
+        } catch (error) {
+            message(error);
+            return;
+        } finally { pending(false); }
+        message("");
+        ask(removalMessage(impact),()=>save("remove",impact.token));
+        $("Decision").scrollIntoView({block:"nearest"});
     };
-    for (const name of ["Capture","Area","Prev","Next"]) $(name).disabled = true;
+    for (const name of ["Capture","Area","Prev","Next","Pair"]) $(name).disabled = true;
     dialog.showModal();
     load(target.page,target.focus);
 }

@@ -1,7 +1,11 @@
 //! In-memory PDF pages, native .sya annotations and document citations.
 //! Neither the imported PDF nor its original companion file is rewritten.
+mod impact;
+mod mark;
 mod render;
 use crate::{Error, Result, Store, blocks, siyuan};
+pub use impact::Impact;
+pub use mark::Selection;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, value::RawValue};
@@ -50,9 +54,9 @@ struct Native {
     #[serde(default, rename = "type")]
     kind: String,
     #[serde(default, rename = "mode")]
-    _mode: String,
+    mode: String,
     #[serde(default, rename = "ids")]
-    _ids: Option<Vec<String>>,
+    ids: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +67,10 @@ pub struct Annotation {
     pub rects: Vec<Rect>,
     pub color: u8,
     pub border: bool,
+    pub area: bool,
+    pub fixed_label: bool,
+    pub editable: bool,
+    pub related: usize,
 }
 
 #[derive(Serialize)]
@@ -167,6 +175,26 @@ pub enum Edit {
         color: u8,
         note: Option<String>,
     },
+    Mark {
+        pages: Vec<Selection>,
+        text: String,
+        area: bool,
+        border: bool,
+        color: u8,
+        note: Option<String>,
+    },
+    Update {
+        annotation: String,
+        text: Option<String>,
+        color: Option<u8>,
+        border: Option<bool>,
+        region: Option<Selection>,
+        note: Option<String>,
+    },
+    RemoveConfirmed {
+        annotation: String,
+        token: String,
+    },
     Cite {
         annotation: String,
         note: String,
@@ -191,7 +219,13 @@ enum Operation {
         content: String,
         note: String,
     },
-    Remove(String),
+    Update {
+        id: String,
+        data: Box<RawValue>,
+        content: String,
+        note: Option<String>,
+    },
+    Remove(String, Option<String>),
 }
 #[derive(Serialize)]
 pub struct Saved {
@@ -224,6 +258,10 @@ impl Input {
                     .collect(),
                 color: (1..=7).find(|i| n.color == palette(*i)).unwrap_or(1),
                 border: n.kind == "border",
+                area: n.area(),
+                fixed_label: n.thumbnail(),
+                editable: n.editable(),
+                related: n.ids.as_ref().map_or(0, Vec::len),
             })
             .collect::<Vec<_>>();
         annotations.sort_by_key(|n| n.pages[0]);
@@ -252,34 +290,46 @@ impl Input {
                 area,
                 color,
                 note,
+            } => self.mark(
+                vec![Selection { page, rects }],
+                text,
+                area,
+                area,
+                color,
+                note,
+            )?,
+            Edit::Mark {
+                pages,
+                text,
+                area,
+                border,
+                color,
+                note,
+            } => self.mark(pages, text, area, border, color, note)?,
+            Edit::Update {
+                annotation,
+                text,
+                color,
+                border,
+                region,
+                note,
             } => {
-                let content = text.trim().to_owned();
-                if !(1..=7).contains(&color)
-                    || content.is_empty()
-                    || content.len() > 8192
-                    || content
-                        .chars()
-                        .any(|c| c.is_control() && !c.is_whitespace())
-                    || !(1..=512).contains(&rects.len())
-                    || (area && rects.len() != 1)
-                {
-                    return Err(Error::Invalid(
-                        "请选择有效的批注区域并填写摘录（最多 8192 字节）",
-                    ));
-                }
-                let geometry = render::info(&self.bytes, page)?;
-                let positions = rects
-                    .into_iter()
-                    .map(|r| geometry.pdf(r))
-                    .collect::<Result<Vec<_>>>()?;
-                let value = json!({"pages":[{"index":page-1,"positions":positions}],
-                    "content":siyuan::encode_mark(&content),"color":palette(color),"ids":null,
-                    "type":if area{"border"}else{"text"},"mode":if area{"rect"}else{"text"}});
-                Operation::Add {
-                    data: serde_json::value::to_raw_value(&value).map_err(|_| bad())?,
+                let native = parsed.get(&annotation).ok_or_else(stale)?;
+                let raw = entries.get(&annotation).ok_or_else(stale)?;
+                let (data, content) =
+                    native.update(raw, &self.bytes, text, color, border, region)?;
+                Operation::Update {
+                    id: annotation,
+                    data,
                     content,
                     note,
                 }
+            }
+            Edit::RemoveConfirmed { annotation, token } => {
+                if !parsed.contains_key(&annotation) {
+                    return Err(stale());
+                }
+                Operation::Remove(annotation, Some(token))
             }
             Edit::Cite { annotation, note } => {
                 let n = parsed.get(&annotation).ok_or_else(stale)?;
@@ -293,7 +343,7 @@ impl Input {
                 if !parsed.contains_key(&annotation) {
                     return Err(stale());
                 }
-                Operation::Remove(annotation)
+                Operation::Remove(annotation, None)
             }
         };
         Ok(Change {
@@ -383,7 +433,27 @@ impl Store {
                 (id, note.map(|s| (content, s)), true)
             }
             Operation::Cite { id, content, note } => (id, Some((content, note)), false),
-            Operation::Remove(id) => {
+            Operation::Update {
+                id,
+                data,
+                content,
+                note,
+            } => {
+                if entries.insert(id.clone(), data).is_none() {
+                    return Err(stale());
+                }
+                (id, note.map(|s| (content, s)), true)
+            }
+            Operation::Remove(id, token) => {
+                let impact = self.impact(&current, &id)?;
+                if token
+                    .as_ref()
+                    .map_or(impact.affected(), |token| token != &impact.token)
+                {
+                    return Err(Error::Invalid(
+                        "此批注存在引用，或引用情况已变化，请重新检查后确认删除",
+                    ));
+                }
                 entries.remove(&id);
                 (id, None, true)
             }

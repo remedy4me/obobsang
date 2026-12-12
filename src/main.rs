@@ -49,6 +49,13 @@ enum Action {
         page: u32,
         focus: Option<String>,
     },
+    PdfImpact {
+        id: i64,
+        revision: i64,
+        asset: i64,
+        version: String,
+        annotation: String,
+    },
     PdfSave {
         id: i64,
         revision: i64,
@@ -691,6 +698,21 @@ fn run(
             let pdf = lock()?.pdf_input(id, revision, asset)?;
             return Ok(json!(pdf.render(page, focus.as_deref())?));
         }
+        Action::PdfImpact {
+            id,
+            revision,
+            asset,
+            version,
+            annotation,
+        } => {
+            return Ok(json!(lock()?.pdf_impact(
+                id,
+                revision,
+                asset,
+                &version,
+                &annotation
+            )?));
+        }
         Action::PdfSave {
             id,
             revision,
@@ -1043,6 +1065,7 @@ fn run(
         }
         Action::ImportNativeHistory { .. }
         | Action::PdfPage { .. }
+        | Action::PdfImpact { .. }
         | Action::PdfSave { .. }
         | Action::FullSearch { .. }
         | Action::CancelSearch
