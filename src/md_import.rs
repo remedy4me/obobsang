@@ -86,6 +86,34 @@ impl Store {
     }
 }
 
+/// Apply trusted parser behavior to rendered Markdown inside the caller's
+/// transaction. Preserve the identity and properties used by template fields.
+pub(crate) fn set_markdown(
+    db: &rusqlite::Connection,
+    root: &mut Value,
+    now: &str,
+    body: &str,
+) -> Result<()> {
+    let normalized = body.replace("\r\n", "\n").replace('\r', "\n");
+    let mut builder = Builder {
+        db,
+        now,
+        count: 0,
+        ids: std::collections::HashSet::from([root["ID"]
+            .as_str()
+            .ok_or(Error::Invalid("缺少日记文档 ID"))?
+            .to_owned()]),
+        remaining: 32 * 1024 * 1024,
+    };
+    let markdown = Markdown::new(&normalized);
+    let mut nodes = builder.parse(&mut markdown.events(), 0, &Format::default())?;
+    if nodes.is_empty() {
+        nodes.push(builder.paragraph("")?);
+    }
+    root["Children"] = Value::Array(nodes);
+    Ok(())
+}
+
 const OPTIONS: Options = Options::ENABLE_STRIKETHROUGH
     .union(Options::ENABLE_TASKLISTS)
     .union(Options::ENABLE_TABLES)

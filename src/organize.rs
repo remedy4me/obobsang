@@ -1,5 +1,5 @@
 use crate::{Error, Result, Store, blocks};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -11,60 +11,10 @@ pub struct Marker {
     pub label: String,
 }
 
-fn layout(pattern: &str, date: &str) -> Result<Vec<String>> {
-    let mut path = String::new();
-    let mut rest = pattern;
-    while let Some((literal, tail)) = rest.split_once("{{") {
-        path.push_str(literal);
-        let (expr, after) = tail
-            .split_once("}}")
-            .ok_or(Error::Invalid("无效的日记路径"))?;
-        let (left, fmt) = expr
-            .split_once('"')
-            .ok_or(Error::Invalid("暂不支持此日记模板"))?;
-        if left.split_whitespace().collect::<String>() != "now|date" {
-            return Err(Error::Invalid("暂不支持此日记函数"));
-        }
-        let fmt = fmt
-            .trim_end()
-            .strip_suffix('"')
-            .ok_or(Error::Invalid("缺少日记日期格式"))?;
-        if !matches!(
-            fmt,
-            "2006/01" | "2006-01" | "2006-01-02" | "20060102" | "2006" | "01" | "02" | "2006/01/02"
-        ) {
-            return Err(Error::Invalid("暂不支持此日记日期格式"));
-        }
-        path.push_str(
-            &fmt.replace("2006", "Y")
-                .replace("01", "M")
-                .replace("02", "D")
-                .replace("Y", &date[..4])
-                .replace("M", &date[5..7])
-                .replace("D", &date[8..]),
-        );
-        rest = after;
-    }
-    path.push_str(rest);
-    let parts: Vec<_> = path
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if parts.is_empty()
-        || parts.len() > 128
-        || parts
-            .iter()
-            .any(|s| s == "." || s == ".." || s.contains(['\0', '{', '}']) || s.len() > 4096)
-    {
-        return Err(Error::Invalid("无效的日记目录"));
-    }
-    Ok(parts)
-}
-
 impl Store {
     pub fn daily(&self, book: i64, date: &str) -> Result<i64> {
         if date.len() != 10
+            || date.starts_with("0000-")
             || !date.is_ascii()
             || !self
                 .0
@@ -94,31 +44,14 @@ impl Store {
             [] => (),
             _ => return Err(Error::Invalid("当天存在多份日记，请从目录选择")),
         }
-        let config: Option<Vec<u8>> = tx
-            .query_row(
-                "SELECT coalesce(r.edited,r.data) FROM resources r JOIN books b ON b.workspace=r.workspace
-       WHERE b.id=? AND r.path=b.source_path||'/.siyuan/conf.json'",
-                [book],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let conf = match config {
-            Some(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|_| Error::Invalid("笔记本配置无效"))?
-            }
-            None => Value::Null,
-        };
-        if !conf["dailyNoteTarget"].is_null()
-            || conf["dailyNoteTemplatePath"]
-                .as_str()
-                .is_some_and(|p| !p.is_empty())
-        {
-            return Err(Error::Invalid(
-                "已配置自定义日记目标或正文模板，暂不自动创建",
-            ));
-        }
-        let default = r#"/daily note/{{now | date "2006/01"}}/{{now | date "2006-01-02"}}"#;
-        let parts = layout(conf["dailyNoteSavePath"].as_str().unwrap_or(default), date)?;
+        let folder: String =
+            tx.query_row("SELECT source_path FROM books WHERE id=?", [book], |r| {
+                r.get(0)
+            })?;
+        let clock: i64 = tx.query_row("SELECT unixepoch(?1,'utc')", [date], |r| r.get(0))?;
+        let plan = crate::templates::daily::plan(&tx, book, &folder, clock)?;
+        let parts = plan.parts;
+        let mut created = false;
         let mut parent = None;
         let depth = parts.len();
         for (level, title) in parts.into_iter().enumerate() {
@@ -131,6 +64,12 @@ impl Store {
             parent = Some(match found.as_slice() {
                 [existing] => *existing,
                 [] => {
+                    if level + 1 < depth && plan.require_parents {
+                        return Err(Error::Invalid("日记目标的父文档不存在"));
+                    }
+                    if level + 1 == depth {
+                        created = true;
+                    }
                     tx.execute(
                         "INSERT INTO notes(book,parent,title,body) VALUES(?,?,?,'')",
                         params![book, parent, title],
@@ -150,18 +89,29 @@ impl Store {
         let id = parent.ok_or(Error::Invalid("日记目录为空"))?;
         let note = self.get(id)?;
         let mut root = self.document(id, note.revision)?;
+        // Only a newly created leaf receives the template. When the path
+        // already exists SiYuan stamps the day but leaves its body intact.
+        let stamp = blocks::stamp(&tx)?;
+        if created {
+            let path = match &plan.template {
+                Value::Null => "",
+                Value::String(s) => s.trim(),
+                _ => return Err(Error::Invalid("日记正文模板路径无效")),
+            };
+            if !path.is_empty() {
+                let md = crate::templates::daily_body(&tx, book, id, path, clock)?;
+                crate::md_import::set_markdown(&tx, &mut root, &stamp, &md)?;
+            }
+        }
         root["Properties"][key] = json!(day);
-        blocks::touch(&mut root, &blocks::stamp(&tx)?)?;
+        blocks::touch(&mut root, &stamp)?;
         let raw = serde_json::to_string(&root).map_err(|_| Error::Invalid("日记写入失败"))?;
-        self.write_revision(
-            id,
-            note.revision,
-            crate::Draft {
-                title: note.title,
-                body: note.body,
-            },
-            Some(raw),
-        )?;
+        let (_, mut draft) = crate::siyuan::parse(&raw)?;
+        if !created {
+            draft.body = note.body;
+        }
+        draft.title = note.title;
+        self.write_revision(id, note.revision, draft, Some(raw))?;
         tx.commit()?;
         Ok(id)
     }

@@ -1,14 +1,9 @@
 //! Read-only daily-note resolution. No document creation, stamping, or template IO.
 use super::{bad_type, paths, required_string};
+use crate::templates::daily::{Plan, plan};
 use crate::{Error, Result, templates::date::Calendar};
 use rusqlite::{Connection, OptionalExtension};
-use serde::Deserialize;
 use serde_json::{Value, json};
-
-const DEFAULT: &str = r#"/daily note/{{now | date "2006/01"}}/{{now | date "2006-01-02"}}"#;
-const UNSUPPORTED: Error =
-    Error::Invalid("暂不支持此日记命名模板，仅支持静态文本和 now | date 日期格式");
-const TARGET: Error = Error::Invalid("暂不支持此日记目标，仅支持当前笔记本根目录下的版本 2 目标");
 
 fn failure(msg: String) -> Error {
     Error::Api {
@@ -19,7 +14,7 @@ fn failure(msg: String) -> Error {
 }
 // The original parses the date before looking up the notebook. Keep its
 // distinctions between syntax errors, impossible dates and the year zero.
-fn day(db: &Connection, raw: &Value) -> Result<(Calendar, String)> {
+fn day(db: &Connection, raw: &Value) -> Result<(i64, String)> {
     let s = if raw.is_null() {
         ""
     } else {
@@ -30,7 +25,7 @@ fn day(db: &Connection, raw: &Value) -> Result<(Calendar, String)> {
         let now = db.query_row("SELECT unixepoch()", [], |r| r.get(0))?;
         let cal = Calendar::at(db, now)?;
         let day = cal.format("20060102")?;
-        return Ok((cal, day));
+        return Ok((now, day));
     }
     let mut tail = s;
     for part in ["2006", "-", "01", "-", "02"] {
@@ -72,149 +67,7 @@ fn day(db: &Connection, raw: &Value) -> Result<(Calendar, String)> {
     } else {
         stamp
     };
-    Ok((Calendar::at(db, clock)?, s.replace('-', "")))
-}
-
-fn render(mut text: &str, cal: &Calendar) -> Result<String> {
-    if text.len() > 65536 {
-        return Err(UNSUPPORTED);
-    }
-    let mut result = String::new();
-    while let Some((literal, tail)) = text.split_once("{{") {
-        result.push_str(literal);
-        let (expr, rest) = tail.split_once("}}").ok_or(UNSUPPORTED)?;
-        let (name, pipe) = expr.split_once('|').ok_or(UNSUPPORTED)?;
-        let (func, arg) = pipe
-            .trim()
-            .split_once(char::is_whitespace)
-            .ok_or(UNSUPPORTED)?;
-        if name.trim() != "now" || func != "date" {
-            return Err(UNSUPPORTED);
-        }
-        let layout: String = serde_json::from_str(arg.trim()).map_err(|_| UNSUPPORTED)?;
-        result.push_str(&cal.format(&layout)?);
-        text = rest;
-    }
-    result.push_str(text);
-    Ok(result)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Target {
-    version: u32,
-    notebook: String,
-    anchor: Anchor,
-    up: u32,
-    parents: Vec<String>,
-    title: String,
-    on_missing_parent: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Anchor {
-    kind: String,
-    #[serde(default)]
-    id: String,
-}
-
-struct Plan {
-    parts: Vec<String>,
-    require_parents: bool,
-}
-fn plan(db: &Connection, book: &paths::Book, cal: &Calendar) -> Result<Plan> {
-    // A native local notebook has no imported configuration. An imported
-    // notebook whose configuration is unavailable must not silently fall
-    // back to the default path, which could point at an unrelated document.
-    let (local, bytes): (bool, Option<Vec<u8>>) = db.query_row(
-        "SELECT b.workspace IS NULL,coalesce(r.edited,r.data)
-         FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
-          AND r.path=b.source_path||'/.siyuan/conf.json' WHERE b.id=?",
-        [book.row],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )?;
-    let config = match bytes {
-        None if local => json!({}),
-        None => return Err(Error::Invalid("notebook configuration is missing")),
-        Some(raw) => serde_json::from_slice(&raw).map_err(|_| Error::Invalid("笔记本配置无效"))?,
-    };
-    if !config.is_object()
-        || !matches!(config["encrypted"], Value::Null | Value::Bool(false))
-        || !config["boxCrypt"].is_null()
-    {
-        return Err(Error::Invalid("笔记本配置无效或已加密"));
-    }
-    let mut parts = Vec::new();
-    let mut require_parents = false;
-    if !config["dailyNoteTarget"].is_null() {
-        let target = Target::deserialize(&config["dailyNoteTarget"]).map_err(|_| TARGET)?;
-        if target.version != 2
-            || target.notebook != book.id
-            || target.anchor.kind != "notebookRoot"
-            || !target.anchor.id.is_empty()
-            || target.up != 0
-            || target.parents.len() > 128
-            || !matches!(target.on_missing_parent.as_str(), "create" | "error")
-        {
-            return Err(TARGET);
-        }
-        require_parents = target.on_missing_parent == "error";
-        for parent in target.parents {
-            let segment = render(&parent, cal)?;
-            if segment.is_empty() {
-                return Err(Error::Invalid("document ancestor title must not be empty"));
-            }
-            parts.push(segment);
-        }
-        parts.push(render(&target.title, cal)?);
-    } else {
-        let pattern = match config.get("dailyNoteSavePath") {
-            None => DEFAULT,
-            Some(Value::String(s)) => s,
-            _ => return Err(UNSUPPORTED),
-        };
-        if matches!(pattern, "" | "/") {
-            return Err(Error::Invalid(
-                "Please specify the daily note save path in the Notebook Settings",
-            ));
-        }
-        let rendered = render(pattern.trim(), cal)?;
-        let path = rendered.strip_suffix(".sy").unwrap_or(&rendered).trim();
-        let mut segments = path.split('/').filter(|s| !s.is_empty());
-        let title = if path.ends_with('/') {
-            ""
-        } else {
-            segments.next_back().unwrap_or_default().trim()
-        };
-        for segment in segments {
-            match segment.trim() {
-                "." | "" => (),
-                ".." => {
-                    parts.pop();
-                }
-                parent => parts.push(parent.to_owned()),
-            }
-        }
-        parts.push(title.to_owned());
-    }
-    for title in &parts {
-        if title.trim() != title
-            || title.chars().count() > 512
-            || title.chars().any(char::is_control)
-            || matches!(title.as_str(), "." | "..")
-        {
-            return Err(Error::Invalid("invalid document title"));
-        }
-    }
-    if parts.len() > 7 {
-        return Err(Error::Invalid(
-            "The current settings do not allow the creation of sub-documents under a document 7 levels deep",
-        ));
-    }
-    Ok(Plan {
-        parts,
-        require_parents,
-    })
+    Ok((clock, s.replace('-', "")))
 }
 
 fn by_path(db: &Connection, book: i64, plan: &Plan) -> Result<Option<i64>> {
@@ -247,7 +100,7 @@ fn by_path(db: &Connection, book: i64, plan: &Plan) -> Result<Option<i64>> {
 
 pub(super) fn info(db: &Connection, body: &Value) -> Result<Value> {
     let notebook = required_string(body, "notebook")?;
-    let (cal, date) = day(db, &body["date"])?;
+    let (clock, date) = day(db, &body["date"])?;
     let book = match paths::notebook(db, notebook) {
         Err(Error::Invalid("invalid ID argument" | "notebook not found" | "notebook closed")) => {
             return Err(Error::Api {
@@ -258,7 +111,7 @@ pub(super) fn info(db: &Connection, body: &Value) -> Result<Value> {
         }
         other => other?,
     };
-    let plan = plan(db, &book, &cal)?;
+    let plan = plan(db, book.row, &book.id, clock)?;
     let candidate = by_path(db, book.row, &plan)?;
     // A date attribute on the root overrides a path match. Prefer the
     // planned document among date hits, then the smallest native ID.

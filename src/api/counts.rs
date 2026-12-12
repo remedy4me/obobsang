@@ -172,6 +172,27 @@ fn visit<'a>(
     Ok(stat)
 }
 
+/// Template statBlock is deliberately restricted to a supplied document
+/// tree. A database block would require accessing unrelated records.
+pub(crate) fn document_stat(
+    root: &Value,
+) -> Result<std::collections::BTreeMap<&'static str, usize>> {
+    let stat = visit(root, &mut |node, _| {
+        if node["Type"] == "NodeAttributeView" {
+            return Err(Error::Invalid("暂不支持统计含数据库块的模板来源文档"));
+        }
+        Ok(())
+    })?;
+    Ok(std::collections::BTreeMap::from([
+        ("RuneCount", stat.rune_count),
+        ("WordCount", stat.word_count),
+        ("LinkCount", stat.link_count),
+        ("ImageCount", stat.image_count),
+        ("RefCount", stat.ref_count),
+        ("BlockCount", stat.block_count),
+    ]))
+}
+
 fn blocks(db: &Connection, ids: &Value) -> Result<Stat> {
     let array = ids
         .as_array()
