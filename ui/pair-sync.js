@@ -62,8 +62,11 @@ export function pairedSync(api,{queue,notify,clean,changed}) {
         badge.title=phases[p]+"。打开双向同步管理。";
         if (!dialog) return;
         dialog.dataset.phase=p;
-        get("Status").textContent=phases[p];
-        get("Error").textContent=state.message||"";
+        // Stopping after an undo is a successful state. Reserve the alert
+        // for failed operations and blocked sessions, including network errors.
+        const problem = p==="blocked";
+        get("Status").textContent=phases[p]+(!problem && state.message ? " · "+state.message : "");
+        get("Error").textContent=problem ? state.message || phases[p] : "";
         get("Form").hidden=!stopped;
         get("Grant").hidden=!review;
         get("Details").hidden=!state.destination;
@@ -124,8 +127,9 @@ export function pairedSync(api,{queue,notify,clean,changed}) {
         catch (err) {
             const reason=String(err.message||err);
             try {await stop();} catch {active=null;}
-            if (dialog) get("Error").textContent=state?.message || reason;
-            notify("双向同步停止 · "+(state?.message || reason));
+            const message=state?.phase==="blocked" && state.message ? state.message : reason;
+            if (dialog) get("Error").textContent=message;
+            notify("双向同步停止 · "+message);
         } finally {
             busy=false;
             if (dialog) {

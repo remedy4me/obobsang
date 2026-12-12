@@ -183,7 +183,6 @@ fn missing_invalid_and_unsupported_requests_cannot_write() {
         ),
         ("notebook/lsNotebooks", json!({"flashcard":true})),
         ("filetree/getHPathByID", json!({"id":"bad"})),
-        ("query/sql", json!({"stmt":"SELECT * FROM notes"})),
         ("block/deleteBlock", json!({"id":MISSING})),
     ] {
         let response = db.api(&format!("/api/{path}"), &args);
@@ -191,6 +190,12 @@ fn missing_invalid_and_unsupported_requests_cannot_write() {
         assert!(response["data"].is_null());
         assert!(!response["msg"].as_str().unwrap().is_empty());
     }
+    // This route now exists. Like the native API it returns a query error
+    // for tables outside the public projection, never internal note rows.
+    assert_eq!(
+        db.api("/api/query/sql", &json!({"stmt":"SELECT * FROM notes"})),
+        json!({"code":1,"data":null,"msg":"no such table: notes"})
+    );
     let note = db.get(id).unwrap();
     assert!(!note.structured && !note.trash);
     assert_eq!(note.revision, 1);

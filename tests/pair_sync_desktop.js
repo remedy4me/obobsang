@@ -90,6 +90,8 @@
         await phase("stopped");
         verify((await act({op:"get",id:target.id})).body==="saved in the app","undo");
         verify(!(await act({op:"tree",book})).some(n=>n.title==="远端子文档"),"undo addition");
+        verify(pair("Status").textContent.includes("已撤销最近一批下载") &&
+            !pair("Error").textContent,"undo status must not announce an error");
         pair("History").open=true;
         await wait("local recovery",()=>pair("Records").textContent.includes("写回前本地恢复点"));
         await invoke("finish",{error:""});
