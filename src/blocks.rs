@@ -308,6 +308,17 @@ impl Store {
     }
 
     pub fn document(&self, id: i64, revision: i64) -> Result<Value> {
+        self.read_document(id, revision, true)
+    }
+
+    // Callers writing a new revision can defer initialization until that
+    // write. This preserves the previous, unstructured revision in history.
+    pub(crate) fn read_document(
+        &self,
+        id: i64,
+        revision: i64,
+        initialize_plain: bool,
+    ) -> Result<Value> {
         let (structure, source_id, title, body, current): (
             Option<String>,
             Option<String>,
@@ -322,7 +333,7 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
-        let initialize = structure.is_none();
+        let initialize = initialize_plain && structure.is_none();
         let mut root = if let Some(raw) = structure {
             serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}'))
                 .map_err(|_| invalid())?

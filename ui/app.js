@@ -30,7 +30,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
 const bookChanges = new Set(["workspace","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -795,15 +795,23 @@ $("templates").onclick = () => transition(async () => {
             preview.className = "template-preview";
             preview.textContent = body;
             $("heading").textContent = "模板预览";
-            $("versions").replaceChildren(item("新建笔记", title, () => {
-                $("dialog").close();
+            const createFromTemplate = asBlocks => {
+                if (panel.inert || !panel.open) return;
+                panel.inert = true;
                 transition(async () => {
-                    const id = await api("create",{book,draft:{title,body}});
+                    const id = asBlocks
+                        ? (await api("import_text",{book,files:[{name:title + ".md",content:body}]}))[0]
+                        : await api("create",{book,draft:{title,body}});
+                    panel.close();
                     resetView();
                     await show(id);
                     await refresh();
-                });
-            }),preview);
+                }).finally(() => {panel.inert = false;});
+            };
+            $("versions").replaceChildren(
+                item("新建块笔记",title + " · 将 Markdown 转为可制卡的段落和标题",()=>createFromTemplate(true)),
+                item("以 Markdown 源码新建",title,()=>createFromTemplate(false)),
+                preview);
         }));
         $("versions").append(entry);
     }
@@ -1012,7 +1020,16 @@ $("repository").onclick = () => transition(() => {
     openRepository(api,book?.id ?? null,book?.name);
 });
 
-$("cards").onclick = () => transition(() => openCards(api,selectedBook(),note,jumpToBlock));
+function reopenCards(id, book) {
+    return transition(async () => {
+        if (note?.id !== id || selectedBook() !== book) return;
+        await show(id);
+        await refresh();
+        if (note?.structured && !note.trash && note.book===book && !document.querySelector("dialog[open]"))
+            await openCards(api,book,note,jumpToBlock,reopenCards);
+    });
+}
+$("cards").onclick = () => transition(() => openCards(api,selectedBook(),note,jumpToBlock,reopenCards));
 
 $("appearance").onclick = openAppearance;
 $("localSync").onclick = () => transition(() => openLocalSync(api, selectedBook(), async ids => {

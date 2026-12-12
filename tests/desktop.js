@@ -562,7 +562,7 @@
                 el("versions").querySelector("button").click();
                 await wait("template preview", () => document.querySelector(".template-preview")?.innerText.includes("讨论事项"));
                 el("versions").querySelector("button").click();
-                await wait("template creation", () => el("title").value === "会议" && el("body").value.includes("讨论事项"));
+                await wait("template creation", () => !el("editor").inert && el("title").value === "会议" && el("body").readOnly && el("reader").innerText.includes("讨论事项"));
                 el("cards").click();
                 await wait("flashcards", () => el("cardBrowser")?.open && el("cardBlock")?.options.length > 1);
                 el("cardBlock").selectedIndex = 1;

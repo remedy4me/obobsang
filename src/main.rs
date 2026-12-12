@@ -192,6 +192,23 @@ enum Action {
     Cards {
         book: i64,
     },
+    PrepareCardSource {
+        id: i64,
+        revision: i64,
+        book: i64,
+    },
+    CardBlocks {
+        book: i64,
+        note: i64,
+    },
+    SaveQa {
+        edit: obobsang::cards::QaEdit,
+    },
+    ManageCard {
+        book: i64,
+        target: obobsang::cards::Target,
+        change: obobsang::cards::Management,
+    },
     CreateCard {
         id: i64,
         revision: i64,
@@ -694,6 +711,16 @@ fn run(
             changes,
         } => json!(store.save_attributes(id, revision, changes)?),
         Action::Cards { book } => json!(store.cards(book)?),
+        Action::PrepareCardSource { id, revision, book } => {
+            json!(store.prepare_card_source(id, revision, book)?)
+        }
+        Action::CardBlocks { book, note } => json!(store.card_blocks(book, note)?),
+        Action::SaveQa { edit } => json!(store.save_qa(edit)?),
+        Action::ManageCard {
+            book,
+            target,
+            change,
+        } => json!(store.manage_card(book, target, change)?),
         Action::CreateCard {
             id,
             revision,
@@ -1148,6 +1175,15 @@ fn main() {
                             .eval(include_str!("../tests/instance_desktop.js"))
                             .unwrap();
                     }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_CARD_EDIT") {
+                    window
+                        .eval(format!("window.cardEditFixture={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/cardedit_desktop.js"))
+                        .unwrap();
                     return;
                 }
                 if let Ok(scenario) = std::env::var("OBOBSANG_TEST_LAUNCH") {

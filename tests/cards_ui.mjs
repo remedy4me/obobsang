@@ -10,8 +10,15 @@ class Element {
     children = [];
     dataset = {};
     value = "";
-    append(...items) { this.children.push(...items); }
-    replaceChildren(...items) { this.children = items; }
+    get isConnected() { return !!body.find(el => el === this); }
+    append(...items) {
+        if (!this.children.length && this.tag === "select") this.value = items[0]?.value || "";
+        this.children.push(...items);
+    }
+    replaceChildren(...items) {
+        this.children = [];
+        this.append(...items);
+    }
     setAttribute(k,v) { this.attrs.set(k,v); }
     getAttribute(k) { return this.attrs.get(k); }
     removeAttribute(k) { this.attrs.delete(k); }
@@ -30,8 +37,14 @@ class Element {
     }
 }
 const body = new Element();
-globalThis.document = {body, createElement: () => new Element()};
-globalThis.Option = Element;
+globalThis.document = {body, createElement: tag => Object.assign(new Element(), {tag})};
+globalThis.Option = class extends Element {
+    constructor(text, value) {
+        super();
+        this.value = String(value);
+        this.textContent = text;
+    }
+};
 const id = key => body.find(el => el.id === key);
 const cls = key => body.find(el => el.className === key);
 const rate = key => body.find(el => el.dataset.rating === key).onclick();
@@ -95,3 +108,55 @@ assert.equal(sent[2].revision,"2");
 assert.ok(label("Error: 排期过期"));
 assert.ok(id("cardEarly").hidden && !id("cardReveal"));
 console.log("Verified self-test, capped queue, sibling removal, fresh snapshots, double-click guard and early rating conflict");
+
+body.replaceChildren();
+const records = ["Planet?", "Mars", "火星"].map((preview, i) =>
+    ({preview, pick:{note:i === 2 ? 2 : 1, revision:3, block:String(i)}}));
+const saved = [];
+const actions = [];
+async function editApi(op, request) {
+    switch (op) {
+        case "cards": return {cards, sets:[], stamp:"snapshot", writable:true};
+        case "tree": return [{id:1,title:"first"}, {id:2,title:"other"}];
+        case "card_blocks": return records.filter(r => r.pick.note === request.note);
+        case "save_qa":
+            saved.push(request.edit);
+            cards = [card("front", {qa_direction:"bidirectional", parts:records})];
+            return;
+        case "manage_card":
+            actions.push(request);
+            cards = [];
+            return;
+        default: throw Error(op);
+    }
+}
+await openCards(editApi, 1, null, () => {});
+await id("qaNew").onclick();
+assert.equal(id("qaBlocks").value, "0");
+id("qaCollect").onclick();
+assert.ok(id("qaSave").disabled);
+id("qaCollect").onclick();
+assert.ok(id("qaCollect").disabled);
+id("qaDoc").value = "2";
+await id("qaDoc").onchange();
+id("qaCollect").onclick();
+id("qaDirection").value = "bidirectional";
+await Promise.all([id("qaSave").onclick(),id("qaSave").onclick()]);
+assert.deepEqual(saved,[{book:1,stamp:"snapshot",existing:null,direction:"bidirectional",blocks:records.map(r=>r.pick)}]);
+cls("cardManage").onclick();
+await id("qaEdit").onclick();
+id("qaParts").children[2].children[1].onclick();
+id("qaDirection").value = "reverse";
+await id("qaSave").onclick();
+assert.deepEqual(saved[1].blocks.map(item => item.block),["0","2","1"]);
+assert.deepEqual(saved[1].existing,{card:"front",ticket:"initial"});
+assert.equal(saved[1].direction,"reverse");
+cls("cardManage").onclick();
+id("cardRemove").onclick();
+assert.equal(actions.length,0);
+label("取消").onclick();
+assert.equal(actions.length,0);
+id("cardRemove").onclick();
+await id("cardConfirmRemove").onclick();
+assert.deepEqual(actions,[{book:1,target:{card:"front",ticket:"initial"},change:"remove"}]);
+console.log("Verified QA block collection, direction editing, reordering and removal confirmation");

@@ -1,6 +1,10 @@
 // SiYuan kernel/flashcard v2. The immutable JSON segments, not the optional
 // SQLite snapshots, are authoritative. Never open imported snapshot databases.
+mod basic;
 mod faces;
+mod manage;
+pub use basic::{CardBlock, Direction, Pick, QaEdit};
+pub use manage::{Management, Target};
 mod fsrs;
 mod session;
 pub use review::{StudyRating, StudyResult};
@@ -23,6 +27,7 @@ const MANIFEST: &str = concat!(
 
 #[derive(Serialize)]
 pub struct CardList {
+    pub stamp: String,
     pub cards: Vec<Card>,
     pub sets: Vec<ReviewSet>,
     pub writable: bool,
@@ -32,6 +37,10 @@ pub struct CardList {
 
 #[derive(Serialize)]
 pub struct Card {
+    pub held: bool,
+    pub parts: Vec<CardBlock>,
+    pub qa_direction: Option<Direction>,
+    pub removed_direction: Option<Direction>,
     pub revision: String,
     pub eligible: bool,
     // Preset + class and remaining slots for selecting a filtered queue.
@@ -96,6 +105,8 @@ fn checked(raw: &str, checksum: &str) -> Result<()> {
 #[derive(Deserialize)]
 struct Segment<'a> {
     sealed: bool,
+    #[serde(rename = "segmentID")]
+    id: String,
     checksum: String,
     #[serde(rename = "formatVersion")]
     version: u32,
@@ -144,6 +155,7 @@ struct Journal {
     batches: BTreeSet<String>,
     snapshot: Sha256,
     sessions: BTreeMap<usize, String>,
+    pending: BTreeMap<String, Option<String>>,
     writers: BTreeMap<String, u64>,
     initialize: bool,
     active: bool,
@@ -155,7 +167,7 @@ struct Journal {
 }
 
 impl Journal {
-    fn segment(&mut self, raw: &str) -> Result<()> {
+    fn segment(&mut self, raw: &str) -> Result<String> {
         crate::unique_json::check(raw).map_err(|_| invalid())?;
         let segment: Segment = serde_json::from_str(raw).map_err(|_| invalid())?;
         checked(raw.trim(), &segment.checksum)?;
@@ -164,7 +176,10 @@ impl Journal {
             .writers
             .insert(segment.writer.clone(), segment.end)
             .unwrap_or(0);
-        if segment.version != 2
+        if [&segment.writer, &segment.id]
+            .iter()
+            .any(|id| !Uuid::parse_str(id).is_ok_and(|value| value.to_string() == id.as_str()))
+            || segment.version != 2
             || !segment.sealed
             || previous.checked_add(1) != Some(segment.start)
             || segment.start == 0
@@ -258,7 +273,10 @@ impl Journal {
                 }
             }
         }
-        Ok(())
+        Ok(format!(
+            "storage/riff/v2/writers/{}/segments/{:020}-{:020}-{}.json",
+            segment.writer, segment.start, segment.end, segment.id
+        ))
     }
     fn head(&self, kind: &str, id: &str) -> Option<&Revision> {
         let mut heads = self.entries.get(&(kind.into(), id.into()))?.values();
@@ -269,6 +287,13 @@ impl Journal {
         self.head(kind, id)
             .filter(|head| !head.deleted)
             .map(|head| &head.payload)
+    }
+    fn stamp(&self, book: i64) -> String {
+        canonical_digest(json!([
+            book,
+            self.initialize,
+            self.snapshot.clone().finalize().to_vec()
+        ]))
     }
     fn writable(&self) -> bool {
         self.initialize
@@ -285,7 +310,7 @@ impl Journal {
 
 // Writer/segment pairs are unique to this operation, never replacing imported
 // journal bytes. Only the known fixed quick-card schema is emitted.
-fn quick_segment(block: &str, at: i64) -> (String, String, Vec<u8>) {
+fn quick_segment(block: &str, at: i64, writer: String) -> (String, String, Vec<u8>) {
     let operation = Uuid::new_v4().to_string();
     let source = stable_id(&["legacy-card-source", block]);
     let reference = stable_id(&["legacy-card-source-ref", &source, FIELD, block]);
@@ -319,31 +344,68 @@ fn quick_segment(block: &str, at: i64) -> (String, String, Vec<u8>) {
             json!({"cardID":id,"state":"new","due":at,"stability":0,"difficulty":0,"elapsedDays":0,"scheduledDays":0,"reps":0,"lapses":0,"suspended":false,"stateRevisionID":revision("reviewState",&id)})
         )
     ]);
-    let (path, bytes) = seal(vec![(operation, changes)], at);
+    let (path, bytes) = seal(vec![(operation, changes)], at, writer);
     (id, path, bytes)
 }
 
-fn seal(operations: Vec<(String, Value)>, at: i64) -> (String, Vec<u8>) {
-    let writer = Uuid::new_v4().to_string();
+// CanonicalJSON uses encoding/json's HTML and line-separator escaping.
+// The checksums and final segment must cover exactly those same bytes.
+fn encoded(value: &Value) -> String {
+    let raw = value.to_string();
+    if !raw.contains(['&', '<', '>', '\u{2028}', '\u{2029}']) {
+        return raw;
+    }
+    raw.replace('&', r"\u0026")
+        .replace('<', r"\u003c")
+        .replace('>', r"\u003e")
+        .replace('\u{2028}', r"\u2028")
+        .replace('\u{2029}', r"\u2029")
+}
+
+// The kernel replays in (writerID, sequence) order. A random writer per
+// edit can put grandchild revisions before their parents, leaving spurious
+// conflicts in a rebuilt projection. Keep isolated immutable segments, but
+// assign every new UUIDv8 writer a strictly increasing 48-bit prefix. The
+// remaining 74 random bits keep concurrent independent copies distinct.
+fn ordered_writer(rank: u64) -> String {
+    let mut bytes = Uuid::new_v4().into_bytes();
+    bytes[..6].copy_from_slice(&rank.to_be_bytes()[2..]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x80;
+    Uuid::from_bytes(bytes).to_string()
+}
+impl Journal {
+    fn next_writer(&self) -> Result<String> {
+        let Some((latest, _)) = self.writers.last_key_value() else {
+            return Ok(ordered_writer(1));
+        };
+        let id = Uuid::parse_str(latest).map_err(|_| invalid())?;
+        let rank = ((id.as_u128() >> 80) as u64) + 1;
+        if rank >= 1 << 48 || id.to_string() != *latest {
+            return Err(invalid());
+        }
+        Ok(ordered_writer(rank))
+    }
+}
+fn seal(operations: Vec<(String, Value)>, at: i64, writer: String) -> (String, Vec<u8>) {
     let segment = Uuid::new_v4().to_string();
     let mut batches = Vec::with_capacity(operations.len());
     for (operation, mut changes) in operations {
         changes.sort_all_objects();
         let mut batch = json!({"formatVersion":2,"batchID":Uuid::new_v4().to_string(),"operationID":operation,
-            "operationDigest":digest(&changes.to_string()),"deviceID":"obobsang","writerID":writer,
+            "operationDigest":digest(&encoded(&changes)),"deviceID":"obobsang","writerID":writer,
             "sequence":batches.len()+1,"recordedAt":at,"changes":changes,"checksum":""});
         batch.sort_all_objects();
-        batch["checksum"] = json!(digest(&batch.to_string()));
+        batch["checksum"] = json!(digest(&encoded(&batch)));
         batches.push(batch);
     }
     let end = batches.len();
     let mut data = json!({"formatVersion":2,"segmentID":segment,"writerID":writer,"startSequence":1,"endSequence":end,"sealed":true,"batches":batches,"checksum":""});
     data.sort_all_objects();
-    data["checksum"] = json!(digest(&data.to_string()));
+    data["checksum"] = json!(digest(&encoded(&data)));
     let path = format!(
         "storage/riff/v2/writers/{writer}/segments/00000000000000000001-{end:020}-{segment}.json"
     );
-    (path, format!("{data}\n").into_bytes())
+    (path, format!("{}\n", encoded(&data)).into_bytes())
 }
 
 fn canonical_digest(mut value: Value) -> String {
@@ -425,6 +487,7 @@ fn bootstrap(at: i64) -> Result<(String, Vec<u8>)> {
     Ok(seal(
         vec![(prepare, json!(changes)), (activate, json!([activation]))],
         at,
+        ordered_writer(0),
     ))
 }
 
@@ -501,20 +564,24 @@ impl Store {
         if manifest.as_deref() != Some(MANIFEST.as_bytes()) {
             return Err(Error::Invalid("暂不支持此版本的闪卡库"));
         }
-        let mut stmt=self.0.prepare("SELECT coalesce(edited,data) FROM resources JOIN books b USING(workspace) WHERE b.id=? AND path GLOB 'storage/riff/v2/writers/*/segments/*.json' ORDER BY path")?;
+        let mut stmt=self.0.prepare("SELECT coalesce(edited,data),path FROM resources JOIN books b USING(workspace) WHERE b.id=? AND path GLOB 'storage/riff/v2/writers/*/segments/*.json' ORDER BY path")?;
         let mut rows = stmt.query([book])?;
         while let Some(row) = rows.next()? {
             let bytes = row.get_ref(0)?.as_blob().map_err(|_| invalid())?;
             if bytes.len() > 64 * 1024 * 1024 {
                 return Err(invalid());
             }
-            journal.segment(std::str::from_utf8(bytes).map_err(|_| invalid())?)?;
+            let expected = journal.segment(std::str::from_utf8(bytes).map_err(|_| invalid())?)?;
+            if expected != row.get_ref(1)?.as_str().map_err(|_| invalid())? {
+                return Err(invalid());
+            }
         }
         if journal.parents.values().any(Option::is_some)
             || journal.entries.values().any(BTreeMap::is_empty)
         {
             return Err(invalid());
         }
+        journal.pending = journal.pending_sessions();
         Ok(journal)
     }
 
@@ -555,12 +622,34 @@ impl Store {
             [],
             |row| row.get(0),
         )?;
+        let (card, path, bytes) = quick_segment(block, at, journal.next_writer()?);
+        self.append_cards(note.book, &journal, at, &path, &bytes)?;
+        tx.commit()?;
+        Ok(card)
+    }
+
+    // All callers hold one SQLite transaction, including a possible first-card migration.
+    fn append_cards(
+        &self,
+        book: i64,
+        journal: &Journal,
+        at: i64,
+        path: &str,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if !journal.writable() {
+            return Err(Error::Invalid("当前闪卡库不可写"));
+        }
+        let tx = &self.0;
         let append = |path: &str, bytes: &[u8]| -> Result<()> {
-            tx.execute(
+            let inserted = tx.execute(
                 "INSERT INTO resources(workspace,path,data,edited)
                         SELECT workspace,?,x'',? FROM books WHERE id=?",
-                params![path, bytes, note.book],
+                params![path, bytes, book],
             )?;
+            if inserted != 1 {
+                return Err(invalid());
+            }
             Ok(())
         };
         if journal.initialize {
@@ -575,10 +664,7 @@ impl Store {
             append("storage/riff/v2/manifest.json", MANIFEST.as_bytes())?;
             append(&path, &bytes)?;
         }
-        let (card, path, bytes) = quick_segment(block, at);
-        append(&path, &bytes)?;
-        tx.commit()?;
-        Ok(card)
+        append(path, bytes)
     }
 
     pub fn cards(&self, book: i64) -> Result<CardList> {
@@ -598,8 +684,9 @@ impl Store {
         let day = session::Day::new(&self.0, now)?;
         let budget = journal.history.usage(day);
         let refs = faces::References::new(journal);
-        let snapshot = journal.snapshot.clone().finalize().to_vec();
+        let snapshot = journal.stamp(book);
         let mut result = CardList {
+            stamp: snapshot.clone(),
             cards: vec![],
             sets: vec![],
             writable: journal.writable(),
@@ -647,7 +734,9 @@ impl Store {
                     .remaining(p, id, new)
                     .map(|left| (format!("{}:{}", p.id, new), left))
             });
-            let enabled = journal.ready(id, now)
+            let held = journal.held(id);
+            let enabled = !held
+                && journal.ready(id, now)
                 && preset.is_some()
                 && allowance.as_ref().is_none_or(|(_, left)| *left > 0);
             let due = state["due"].as_i64().unwrap_or_default();
@@ -665,7 +754,16 @@ impl Store {
                 day.end,
                 preset.map(|p| &p.revision)
             ]));
+            let (qa_direction, removed_direction) = if face.prompt.is_some() {
+                basic::directions(journal, id)?
+            } else {
+                (None, None)
+            };
             result.cards.push(Card {
+                held,
+                parts: face.parts,
+                qa_direction,
+                removed_direction,
                 revision,
                 eligible,
                 allowance,
@@ -694,13 +792,13 @@ impl Store {
 #[test]
 fn replay_validates_segment_and_preserves_deterministic_card_identity() {
     let block = "20241231000000-abc1234";
-    let (card, path, data) = quick_segment(block, 1722100000000);
-    let (same, other_path, _) = quick_segment(block, 1722100010000);
+    let (card, path, data) = quick_segment(block, 1722100000000, ordered_writer(1));
+    let (same, other_path, _) = quick_segment(block, 1722100010000, ordered_writer(1));
     assert_eq!(card, same);
     assert_ne!(path, other_path);
     let raw = std::str::from_utf8(&data).unwrap();
     let mut journal = Journal::default();
-    journal.segment(raw).unwrap();
+    assert_eq!(journal.segment(raw).unwrap(), path);
     let source = journal.get("card", &card).unwrap()["sourceID"]
         .as_str()
         .unwrap();
@@ -714,4 +812,27 @@ fn replay_validates_segment_and_preserves_deterministic_card_identity() {
     assert_eq!(journal.get("reviewState", &card).unwrap()["reps"], 0);
     assert!(journal.segment(&raw.replace("abc1234", "xyz1234")).is_err());
     assert!(journal.segment(&raw[..raw.len() - 8]).is_err());
+}
+
+#[test]
+fn successive_writers_follow_imported_heads_even_without_clock_progress() {
+    let mut journal = Journal::default();
+    let mut previous = "fffeffff-ffff-5fff-8fff-ffffffffffff".to_string();
+    journal.writers.insert(previous.clone(), 9);
+    for _ in 0..50 {
+        let writer = journal.next_writer().unwrap();
+        assert!(writer > previous);
+        assert_ne!(writer, journal.next_writer().unwrap());
+        let (_, path, bytes) = quick_segment(&format!("<&>{writer}"), 100, writer.clone());
+        let raw = std::str::from_utf8(&bytes).unwrap();
+        assert!(raw.contains(r"\u003c\u0026\u003e"));
+        assert_eq!(journal.segment(raw).unwrap(), path);
+        previous = writer;
+    }
+    journal
+        .writers
+        .insert("ffffffff-ffff-5fff-8fff-ffffffffffff".into(), 4);
+    assert!(journal.next_writer().is_err());
+    journal.writers.insert("invalid".into(), 1);
+    assert!(journal.next_writer().is_err());
 }

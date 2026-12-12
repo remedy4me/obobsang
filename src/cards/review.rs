@@ -443,7 +443,7 @@ impl Store {
             .find(|(id, _)| id == &op)
             .ok_or_else(invalid)?
             .1 = Value::Array(changes);
-        let (path, bytes) = seal(ops, at);
+        let (path, bytes) = seal(ops, at, journal.next_writer()?);
         tx.execute(
             "INSERT INTO resources(workspace,path,data,edited)
                     SELECT workspace,?,x'',? FROM books WHERE id=?",

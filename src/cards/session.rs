@@ -81,7 +81,14 @@ impl Journal {
     }
 }
 
-fn entity(op: &str, kind: &str, id: &str, parent: Option<&str>, payload: &Value, at: i64) -> Value {
+pub(super) fn entity(
+    op: &str,
+    kind: &str,
+    id: &str,
+    parent: Option<&str>,
+    payload: &Value,
+    at: i64,
+) -> Value {
     let mut change = json!({"kind":"entityRevision","revision":{"entityType":kind,"entityID":id,
        "revisionID":stable_id(&["entity-revision",op,kind,id]),"deleted":false,"payload":payload,"updatedAt":at}});
     if let Some(parent) = parent {
@@ -215,6 +222,9 @@ impl Review<'_> {
             {
                 continue;
             }
+            if self.journal.held(id) {
+                return Err(Error::Invalid("同源卡正在其他复习会话中，暂时无法搁置"));
+            }
             let mut updated = state.clone();
             updated["buriedUntil"] = json!(self.day.end);
             updated["buriedReason"] = json!("sibling");
@@ -293,6 +303,7 @@ mod tests {
         let (path, bytes) = seal(
             vec![(Uuid::new_v4().to_string(), changes)],
             now(&db.0).unwrap(),
+            db.journal(book).unwrap().next_writer().unwrap(),
         );
         db.0.execute("INSERT INTO resources(workspace,path,data,edited) SELECT workspace,?,x'',? FROM books WHERE id=?",
             rusqlite::params![path,bytes,book]).unwrap();

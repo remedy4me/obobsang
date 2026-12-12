@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Face {
     pub note: i64,
     pub title: String,
+    pub parts: Vec<super::CardBlock>,
     pub versions: Vec<(i64, i64)>,
     pub block: String,
     pub direction: String,
@@ -61,16 +62,7 @@ impl<'a> References<'a> {
             return None;
         }
         let quick = direction == "legacy-quick";
-        let prompt = if quick {
-            String::new()
-        } else {
-            stable_id(&["builtin", "basic-qa-prompt-field"])
-        };
-        let answer = if quick {
-            String::new()
-        } else {
-            stable_id(&["builtin", "basic-qa-answer-field"])
-        };
+        let (prompt, answer) = (super::basic::PROMPT, super::basic::ANSWER);
         if quick {
             if tid != TEMPLATE
                 || source["schemaID"] != SCHEMA
@@ -80,7 +72,7 @@ impl<'a> References<'a> {
                 return None;
             }
         } else {
-            let schema = stable_id(&["builtin", "basic-qa-schema"]);
+            let schema = super::basic::SCHEMA;
             let template = j.get("cardTemplate", tid)?;
             let (first, last) = match direction {
                 "forward" => (&prompt, &answer),
@@ -91,7 +83,7 @@ impl<'a> References<'a> {
                 || source["schemaID"] != schema
                 || source["sourceType"] != "qa"
                 || source["generationConfig"] != json!({"type":"basic"})
-                || j.get("cardSchema", &schema)?["builtinType"] != "basic-qa"
+                || j.get("cardSchema", schema)?["builtinType"] != "basic-qa"
                 || tid != stable_id(&["builtin", &format!("basic-qa-{direction}-template")])
                 || id != stable_id(&["generated-card", sid, tid, direction])
                 || template["enabled"] != true
@@ -115,9 +107,9 @@ impl<'a> References<'a> {
             let (role, field) = if quick {
                 ("content", FIELD)
             } else if index == 0 {
-                ("front", prompt.as_str())
+                ("front", prompt)
             } else {
-                ("back", answer.as_str())
+                ("back", answer)
             };
             if p["id"] != r.id
                 || p["entityType"] != "block"
@@ -153,6 +145,7 @@ impl<'a> References<'a> {
             note: 0,
             title: String::new(),
             versions: Vec::new(),
+            parts: Vec::new(),
             block: blocks[0].into(),
             direction: direction.into(),
             prompt: None,
@@ -182,23 +175,7 @@ impl<'a> References<'a> {
             let Some(node) = unique_block(cached.as_ref().ok_or_else(invalid)?, block) else {
                 return Ok(None);
             };
-            if qa
-                && (!matches!(node["Type"].as_str(), Some("NodeParagraph" | "NodeHeading"))
-                    || !node["Children"].as_array().is_some_and(|items| {
-                        items.iter().all(|c| {
-                            matches!(
-                                c["Type"].as_str(),
-                                Some(
-                                    "NodeText"
-                                        | "NodeTextMark"
-                                        | "NodeKramdownSpanIAL"
-                                        | "NodeHardBreak"
-                                        | "NodeSoftBreak"
-                                )
-                            )
-                        })
-                    }))
-            {
+            if qa && !super::basic::plain(node) {
                 return Ok(None);
             }
             let mut value = String::new();
@@ -206,6 +183,10 @@ impl<'a> References<'a> {
             let value = value.trim_end();
             if value.is_empty() {
                 return Ok(None);
+            }
+            if qa {
+                face.parts
+                    .push(super::CardBlock::new(note, row.get(4)?, block, value));
             }
             if qa && index == 0 {
                 face.prompt = Some(value.into());

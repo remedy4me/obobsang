@@ -14,3 +14,8 @@
 #cardBrowser [data-rating]{flex:1}
 #cardBrowser .row select{flex:1;min-width:130px}
 #cardBrowser .cardPrompt{white-space:pre-wrap}
+#cardBrowser .row .cardEntry,#qaParts span{flex:1;min-width:0;overflow-wrap:anywhere}
+#qaParts .row{border-bottom:1px solid var(--line);padding:6px 0}
+#cardBrowser #qaSave{background:var(--accent);color:white}
+#cardBrowser #cardConfirmRemove{background:#ac3027;color:white}
+#cardBrowser .cardList b{white-space:pre-wrap;overflow-wrap:anywhere}
