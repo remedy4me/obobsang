@@ -344,6 +344,10 @@ pub(super) fn text(db: &Connection, body: &Value) -> Result<Value> {
     let Some(doc) = load(db, key)? else {
         return Ok(json!("block not found"));
     };
+    node_text(&doc, key)
+}
+
+pub(super) fn node_text(doc: &super::Document, key: &str) -> Result<Value> {
     let mut node = doc.find(key)?;
     if let Some(name) = node["Properties"]["name"]
         .as_str()
@@ -384,6 +388,31 @@ pub(super) fn text(db: &Connection, body: &Value) -> Result<Value> {
                     Some("NodeCodeBlockCode" | "NodeMathBlockContent")
                 ) {
                     raw.push_str(part["Data"].as_str().unwrap_or_default());
+                }
+            }
+        }
+        _ if children(node).iter().any(|c| c["Type"] == "NodeImage") => {
+            for child in children(node) {
+                if child["Type"] != "NodeImage" {
+                    rich_title::summarize(child, &mut raw);
+                    continue;
+                }
+                for part in children(child) {
+                    let data = part["Data"].as_str().unwrap_or_default();
+                    match part["Type"].as_str() {
+                        Some("NodeLinkText") => {
+                            raw.push_str(data);
+                            raw.push(' ')
+                        }
+                        Some("NodeLinkDest")
+                            if data.starts_with("https://") || data.starts_with("http://") =>
+                        {
+                            raw.push_str(data);
+                            raw.push(' ')
+                        }
+                        Some("NodeLinkTitle") => raw.push_str(data),
+                        _ => {}
+                    }
                 }
             }
         }

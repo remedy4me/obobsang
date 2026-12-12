@@ -6,8 +6,8 @@ pub(crate) use cleanup::init;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
-pub(crate) use usage::unescape;
 pub use usage::{AssetReport, AssetUsage, Missing};
+pub(crate) use usage::{inspect, unescape};
 #[derive(Debug, Serialize)]
 pub struct Asset {
     pub id: i64,

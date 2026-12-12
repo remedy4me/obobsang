@@ -61,6 +61,10 @@ pub(crate) fn children(path: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    read_with_metadata(path, limit).map(|v| v.0)
+}
+
+fn read_with_metadata(path: &Path, limit: u64) -> Result<(Vec<u8>, fs::Metadata)> {
     let info = fs::symlink_metadata(path)?;
     if !info.is_file() || info.len() > limit {
         return Err(Error::File(format!(
@@ -75,7 +79,7 @@ pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     if buf.len() as u64 != info.len() {
         return Err(Error::Invalid("导入期间文件发生变化"));
     }
-    Ok(buf)
+    Ok((buf, info))
 }
 
 pub(crate) fn config(path: &Path) -> Result<Value> {
@@ -104,6 +108,21 @@ pub(crate) fn tag_sort_file(data: &Path) -> Result<Option<PathBuf>> {
     )
 }
 
+pub(crate) const ASSET_RULES: &str = ".siyuan/assets-cleanup-ignore";
+
+pub(crate) fn asset_rules_file(data: &Path) -> Result<Option<PathBuf>> {
+    if !directory(&data.join(".siyuan"))? {
+        return Ok(None);
+    }
+    let file = data.join(ASSET_RULES);
+    match fs::symlink_metadata(&file) {
+        Ok(m) if m.is_file() && m.len() <= 1 << 20 => Ok(Some(file)),
+        Ok(_) => Err(Error::Invalid("附件忽略规则不是普通文件或超过 1 MiB")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub(crate) const PINS: &str = "storage/pinned-docs.json";
 
 pub(crate) fn pinned_file(data: &Path) -> Result<Option<PathBuf>> {
@@ -130,6 +149,13 @@ struct Loader<'a> {
 
 impl<'db> Loader<'db> {
     fn new(db: &'db Connection, root: PathBuf) -> Result<Self> {
+        // Kept separate from snapshot data. Never backfill these from the
+        // filesystem on a read request or during an existing profile upgrade.
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS asset_times(
+            asset INTEGER PRIMARY KEY REFERENCES resources(id) ON DELETE CASCADE,
+            created_ms INTEGER NOT NULL,modified_ms INTEGER NOT NULL)",
+        )?;
         db.execute("INSERT INTO workspaces DEFAULT VALUES", [])?;
         Ok(Self {
             db,
@@ -156,11 +182,28 @@ impl<'db> Loader<'db> {
         Ok(parts.join("/"))
     }
     fn resource(&mut self, path: &Path) -> Result<()> {
-        let data = read(path, 256 * 1024 * 1024)?;
+        let (data, info) = read_with_metadata(path, 256 * 1024 * 1024)?;
+        let relative = self.relative(path)?;
         self.db.execute(
             "INSERT INTO resources(workspace,path,data) VALUES(?,?,?)",
-            params![self.report.workspace, self.relative(path)?, data],
+            params![self.report.workspace, relative, data],
         )?;
+        if relative.starts_with("assets/")
+            && let Ok(modified) = info.modified()
+        {
+            let ms = |t: std::time::SystemTime| {
+                chrono::DateTime::<chrono::Utc>::from(t).timestamp_millis()
+            };
+            self.db
+                .prepare_cached(
+                    "INSERT INTO asset_times(asset,created_ms,modified_ms) VALUES(?,?,?)",
+                )?
+                .execute((
+                    self.db.last_insert_rowid(),
+                    ms(info.created().unwrap_or(modified)),
+                    ms(modified),
+                ))?;
+        }
         self.report.bytes += data.len() as u64;
         self.report.files += 1;
         Ok(())
@@ -359,6 +402,9 @@ impl Store {
             }
             loader.extras(&root)?;
             if let Some(path) = tag_sort_file(&root)? {
+                loader.resource(&path)?;
+            }
+            if let Some(path) = asset_rules_file(&root)? {
                 loader.resource(&path)?;
             }
             if let Some(path) = pinned_file(&root)? {

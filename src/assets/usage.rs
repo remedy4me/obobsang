@@ -522,6 +522,10 @@ impl Scan {
         let mut rows = q.query([ws])?;
         while let Some(r) = rows.next()? {
             let path: String = r.get(0)?;
+            // Workspace ignore rules are not notebook JSON or an asset reference.
+            if path == crate::workspace::ASSET_RULES {
+                continue;
+            }
             if r.get::<_, bool>(3)? {
                 self.incomplete = Some("存在超过 32 MiB 的配置、模板或数据库视图");
             }
@@ -621,7 +625,7 @@ impl Store {
         inspect(&tx, book)
     }
 }
-pub(super) fn inspect(tx: &Connection, book: i64) -> Result<AssetReport> {
+pub(crate) fn inspect(tx: &Connection, book: i64) -> Result<AssetReport> {
     let ws: Option<i64> = tx.query_row("SELECT workspace FROM books WHERE id=?", [book], |r| {
         r.get(0)
     })?;

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 // smetrics.JaroWinkler(name, keyword, 0.7, 4) on the original UTF-8 bytes.
-fn similarity(a: &str, b: &str) -> f64 {
+pub(in crate::api) fn similarity(a: &str, b: &str) -> f64 {
     if a == b {
         return 1.0;
     }

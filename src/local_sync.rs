@@ -293,6 +293,9 @@ impl Scan {
                 }
             }
             scan.extras(root, true)?;
+            if let Some(path) = crate::workspace::asset_rules_file(root)? {
+                scan.resource(&path)?;
+            }
             if let Some(path) = crate::workspace::pinned_file(root)? {
                 scan.resource(&path)?;
             }

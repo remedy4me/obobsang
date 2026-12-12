@@ -90,6 +90,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .to_string(),
     )?;
+    let asset = "assets/report-20261212000000-file001.pdf";
+    fs::create_dir(data.path().join("assets"))?;
+    fs::write(data.path().join(asset), b"synthetic PDF")?;
+    fs::write(data.path().join(format!("{asset}.sya")), b"{}")?;
+    fs::create_dir(data.path().join("templates"))?;
+    fs::write(data.path().join("templates/sample.md"), "sample")?;
     store.import_workspace(data.path())?;
     let doc_path = format!("/{root}.sy");
     let mut output = std::io::stdout().lock();
@@ -133,6 +139,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let body = match *path {
+            "/api/asset/getDocAssets"
+            | "/api/asset/getDocImageAssets"
+            | "/api/asset/getDocPreviewImages"
+            | "/api/template/getDocSaveAsTemplateInfo" => json!({"id":root}),
+            "/api/asset/getAssetCleanupIgnore"
+            | "/api/asset/getMissingAssets"
+            | "/api/asset/getUnusedAssets" => json!({}),
+            "/api/asset/getFileAnnotation" => json!({"path":format!("{asset}.sya")}),
+            "/api/asset/statAsset"
+            | "/api/asset/getImageOCRText"
+            | "/api/asset/findAssetReferences" => json!({"path":asset}),
+            "/api/search/searchAsset" | "/api/search/searchTemplate" => json!({"k":""}),
             "/api/filetree/getDocCreateTarget" => json!({"notebook":book,"purpose":"document"}),
             "/api/filetree/getRefCreateSavePath"
             | "/api/filetree/getDocCreateSavePath"

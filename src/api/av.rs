@@ -4,6 +4,7 @@ mod catalog;
 mod details;
 mod schema;
 mod search;
+pub(super) use search::similarity;
 
 use super::{INVALID_ID, bad_type, optional_bool, required_string, string_array, valid};
 use crate::{Error, Result};

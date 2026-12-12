@@ -14,6 +14,7 @@ mod counts;
 mod daily;
 mod docs;
 mod dom;
+mod files;
 pub(crate) mod fulltext;
 mod heading;
 mod inspect;
@@ -238,6 +239,19 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
         return Err(Error::Invalid("请求必须为 JSON 对象"));
     }
     match path {
+        "/api/asset/getDocAssets"
+        | "/api/asset/getDocImageAssets"
+        | "/api/asset/getDocPreviewImages"
+        | "/api/asset/getAssetCleanupIgnore"
+        | "/api/asset/getUnusedAssets"
+        | "/api/asset/getMissingAssets"
+        | "/api/asset/findAssetReferences"
+        | "/api/asset/getFileAnnotation"
+        | "/api/asset/getImageOCRText"
+        | "/api/asset/statAsset"
+        | "/api/search/searchAsset"
+        | "/api/search/searchTemplate"
+        | "/api/template/getDocSaveAsTemplateInfo" => return files::query(db, path, body),
         BOOKS => return notebooks(db, body),
         "/api/filetree/getDocCreateTarget"
         | "/api/filetree/getDocCreateSavePath"
