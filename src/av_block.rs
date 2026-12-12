@@ -16,6 +16,7 @@ pub struct DatabaseView {
     pub file: i64,
     pub view: String,
     pub gallery: bool,
+    pub layout: String,
     pub visible: Option<Vec<String>>,
     pub explicit: bool,
 }
@@ -85,7 +86,11 @@ fn resolve(file: i64, doc: &Value, node: &Value, requested: Option<&str>) -> Res
         view.unwrap_or(first)
     };
     let gallery = gallery_layout(view);
-    if !gallery && !table_layout(view) {
+    if !gallery
+        && !table_layout(view)
+        && !(super::board_layout(view) && view["group"]["field"].is_string()
+            || super::calendar_layout(view) && view["calendar"]["settings"].is_object())
+    {
         return Err(Error::Invalid(
             "此数据库块的视图布局暂不支持，请从资源列表打开其他视图",
         ));
@@ -115,6 +120,7 @@ fn resolve(file: i64, doc: &Value, node: &Value, requested: Option<&str>) -> Res
         file,
         view: key.into(),
         gallery,
+        layout: text(&view["type"]).into(),
         visible,
         explicit: current == key && node["AttributeViewType"] == view["type"],
     })
@@ -178,7 +184,7 @@ impl Store {
         }
         let now = blocks::stamp(&self.0)?;
         blocks::touch(node, &now)?;
-        node["AttributeViewType"] = json!(if choice.gallery { "gallery" } else { "table" });
+        node["AttributeViewType"] = json!(choice.layout);
         node["Properties"][VIEW] = json!(choice.view);
         blocks::touch(&mut root, &now)?;
         let next = self.write_revision(

@@ -118,7 +118,7 @@ class GalleryCover extends HTMLElement {
 customElements.define("av-cover", GalleryCover);
 
 export function galleryCover(api, file, table, row) {
-    const cover = table.gallery?.cover;
+    const cover = (table.gallery || table.visual?.cards)?.cover;
     if (!cover || !row.has_cover) return null;
     const host = document.createElement("av-cover");
     host.className = "gallery-cover";

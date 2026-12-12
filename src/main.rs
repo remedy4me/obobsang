@@ -92,6 +92,30 @@ enum Action {
         file_revision: i64,
         view: String,
     },
+    VisualView {
+        id: i64,
+        view: String,
+    },
+    ConfigureVisual {
+        id: i64,
+        revision: i64,
+        view: Option<String>,
+        name: String,
+        config: obobsang::av::VisualConfig,
+    },
+    AddVisualCard {
+        id: i64,
+        revision: i64,
+        view: String,
+        title: String,
+        card: obobsang::av::NewCard,
+    },
+    MoveBoardCard {
+        id: i64,
+        revision: i64,
+        view: String,
+        edit: obobsang::av::BoardMove,
+    },
     GalleryCover {
         id: i64,
         revision: i64,
@@ -876,6 +900,30 @@ fn run(
             file_revision,
             view,
         } => json!(store.set_database_view(id, revision, &block, file, file_revision, &view)?),
+        Action::VisualView { id, view } => json!(store.visual_view(id, &view)?),
+        Action::ConfigureVisual {
+            id,
+            revision,
+            view,
+            name,
+            config,
+        } => json!(store.configure_visual(id, revision, view.as_deref(), &name, config)?),
+        Action::AddVisualCard {
+            id,
+            revision,
+            view,
+            title,
+            card,
+        } => json!(store.add_visual_card(id, revision, &title, &view, card)?),
+        Action::MoveBoardCard {
+            id,
+            revision,
+            view,
+            edit,
+        } => {
+            store.move_board_card(id, revision, &view, edit)?;
+            Value::Null
+        }
         Action::GalleryCover {
             id,
             revision,
@@ -1489,6 +1537,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_fields_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_visual_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_relation_desktop.js"))

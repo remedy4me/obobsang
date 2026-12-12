@@ -1,3 +1,6 @@
+#[path = "av_visual.rs"]
+mod visual;
+pub use visual::{BoardMove, CalendarSettings, NewCard, Visual, VisualConfig};
 #[path = "av_block.rs"]
 mod block_view;
 pub use block_view::DatabaseView;
@@ -102,6 +105,9 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub visual: Option<Visual>,
+    pub boards: Vec<TableView>,
+    pub calendars: Vec<TableView>,
     pub fields: Vec<FieldSettings>,
     pub option_fields: Vec<OptionField>,
     pub total_rows: usize,
@@ -196,7 +202,8 @@ fn row_order(view: &Value) -> &[Value] {
         return array(&view["itemIds"]);
     }
     match text(&view["type"]) {
-        "gallery" => array(&view["gallery"]["cardIds"]),
+        "gallery" | "kanban" => array(&view[text(&view["type"])]["cardIds"]),
+        "calendar" => array(&view["calendar"]["rowIds"]),
         _ => array(&view["table"]["rowIds"]),
     }
 }
@@ -207,6 +214,19 @@ fn table_layout(view: &Value) -> bool {
 
 fn gallery_layout(view: &Value) -> bool {
     view["type"] == "gallery" && view["gallery"].is_object()
+}
+
+fn board_layout(view: &Value) -> bool {
+    view["type"] == "kanban" && view["kanban"].is_object()
+}
+fn calendar_layout(view: &Value) -> bool {
+    view["type"] == "calendar" && view["calendar"].is_object()
+}
+fn visual_layout(view: &Value) -> bool {
+    board_layout(view) || calendar_layout(view)
+}
+fn supported_layout(view: &Value) -> bool {
+    table_layout(view) || gallery_layout(view) || visual_layout(view)
 }
 
 fn writable_view_index(doc: &Value, view: &str) -> Result<usize> {
@@ -221,14 +241,14 @@ fn writable_view_index(doc: &Value, view: &str) -> Result<usize> {
         .enumerate()
         .filter(|(_, v)| v["id"] == view);
     let (i, v) = found.next().ok_or_else(invalid)?;
-    if found.next().is_some() || !(table_layout(v) || gallery_layout(v)) {
+    if found.next().is_some() || !supported_layout(v) {
         return Err(invalid());
     }
     Ok(i)
 }
 
 fn gallery_settings(view: &Value) -> Gallery {
-    let config = &view["gallery"];
+    let config = &view[text(&view["type"])];
     let preset = match config["cardSize"].as_u64() {
         Some(0) => 180,
         Some(2) => 320,
@@ -345,8 +365,7 @@ fn can_add_view(doc: &Value) -> bool {
             let id = text(&v["id"]);
             !id.is_empty() && view_ids.insert(id)
         })
-        && (table_layout(&views[0])
-            || (views[0]["type"] == "gallery" && views[0]["gallery"].is_object()))
+        && supported_layout(&views[0])
 }
 
 // Old schemas store the row order in the layout; later versions use view.itemIds.
@@ -355,15 +374,15 @@ fn can_add_view(doc: &Value) -> bool {
 fn new_table_view(doc: &Value, id: &str, layout: &str, name: &str) -> Result<Value> {
     let spec = doc["spec"].as_u64().ok_or_else(invalid)?;
     let source = &doc["views"][0];
-    let from_table = table_layout(source);
+    let from_table = table_layout(source) || calendar_layout(source);
     let mut cols = vec![];
     let fields = array(&doc["keyValues"]);
     let keys: HashSet<_> = fields.iter().map(|f| text(&f["key"]["id"])).collect();
     let mut seen = HashSet::new();
     let configs = if from_table {
-        array(&source["table"]["columns"])
+        array(&source[text(&source["type"])]["columns"])
     } else {
-        array(&source["gallery"]["fields"])
+        array(&source[text(&source["type"])]["fields"])
     };
     for config in configs {
         let key = text(&config["id"]);
@@ -426,6 +445,9 @@ fn new_table_view(doc: &Value, id: &str, layout: &str, name: &str) -> Result<Val
 
 // Only handle layouts where appending a detached item needs no group or filter defaults.
 fn can_add_row(doc: &Value) -> bool {
+    can_insert(doc, None)
+}
+fn can_insert(doc: &Value, visual: Option<&str>) -> bool {
     let mut primary = 0;
     let mut keys = std::collections::HashSet::new();
     for field in array(&doc["keyValues"]) {
@@ -444,21 +466,24 @@ fn can_add_row(doc: &Value) -> bool {
     primary == 1
         && matches!(doc["spec"].as_u64(), Some(1..=17))
         && doc["subItems"]["enabled"] != true
-        && views.iter().any(|v| v["type"] == "table")
+        && views
+            .iter()
+            .any(|v| table_layout(v) || visual.is_some() && visual_layout(v))
         && views.iter().all(|v| {
             let kind = text(&v["type"]);
-            matches!(kind, "table" | "gallery")
+            supported_layout(v)
                 && v[kind].is_object()
                 && group_write::check_rule(doc, v).is_ok()
                 && (v["group"].is_null() || !text(&v["id"]).is_empty())
-                && !has_filters(v)
-                && array(&v[kind]["filters"]).is_empty()
-                && array(&v["filters"]).iter().all(|f| {
-                    f["column"] == ""
-                        && f["operator"] == ""
-                        && f["value"].is_null()
-                        && array(&f["filters"]).is_empty()
-                })
+                && (visual.is_some_and(|id| v["id"] != id)
+                    || !has_filters(v)
+                        && array(&v[kind]["filters"]).is_empty()
+                        && array(&v["filters"]).iter().all(|f| {
+                            f["column"] == ""
+                                && f["operator"] == ""
+                                && f["value"].is_null()
+                                && array(&f["filters"]).is_empty()
+                        }))
         })
 }
 
@@ -508,12 +533,16 @@ impl Store {
     // The selected view belongs to the caller's window. SiYuan removed the
     // database-wide selection in spec 7, so switching never rewrites the file.
     pub fn table_view(&self, id: i64, view: &str) -> Result<Table> {
-        self.read_view(id, view, false)
+        self.read_view(id, view, "table")
     }
     pub fn gallery_view(&self, id: i64, view: &str) -> Result<Table> {
-        self.read_view(id, view, true)
+        self.read_view(id, view, "gallery")
     }
-    fn read_view(&self, id: i64, view: &str, gallery: bool) -> Result<Table> {
+    pub fn visual_view(&self, id: i64, view: &str) -> Result<Table> {
+        self.read_view(id, view, "visual")
+    }
+    fn read_view(&self, id: i64, view: &str, mode: &str) -> Result<Table> {
+        let gallery = mode != "table";
         // Option changes may update both sides of a relation. A single
         // snapshot prevents mixing pre-edit filters and post-edit values.
         let _read = self.0.unchecked_transaction()?;
@@ -531,10 +560,12 @@ impl Store {
         };
         let views = list(table_layout);
         let galleries = list(gallery_layout);
-        let accept: fn(&Value) -> bool = if gallery {
-            gallery_layout
-        } else {
-            table_layout
+        let boards = list(board_layout);
+        let calendars = list(calendar_layout);
+        let accept: fn(&Value) -> bool = match mode {
+            "gallery" => gallery_layout,
+            "visual" => visual_layout,
+            _ => table_layout,
         };
         let selected = if view.is_empty() {
             let legacy = doc["spec"].as_u64().is_some_and(|spec| spec < 7);
@@ -617,7 +648,8 @@ impl Store {
             && selected.is_some_and(|v| filter_write::editable(&doc, v));
         let mut ordered = Vec::new();
         let configs = match (gallery_view, selected) {
-            (Some(v), _) => array(&v["gallery"]["fields"]),
+            (Some(v), _) if calendar_layout(v) => array(&v["calendar"]["columns"]),
+            (Some(v), _) => array(&v[text(&v["type"])]["fields"]),
             (_, Some(v)) => array(&v["table"]["columns"]),
             _ => &[],
         };
@@ -643,7 +675,7 @@ impl Store {
             .map(|v| {
                 let rules = array(&v["sorts"]);
                 if rules.is_empty() {
-                    array(&v["gallery"]["sorts"])
+                    array(&v[text(&v["type"])]["sorts"])
                 } else {
                     rules
                 }
@@ -703,7 +735,7 @@ impl Store {
                         Cell {
                             text: value,
                             selected: choices::selected(cell),
-                            editable: !gallery
+                            editable: mode != "gallery"
                                 && ((cell["type"] == key["type"] && is_editable(cell))
                                     || primary.is_some_and(|key| cells.contains_key(&(key, row)))
                                         && (cell.is_null()
@@ -742,6 +774,17 @@ impl Store {
             Some(Err(error)) => (None, Some(error.to_string())),
             None => (None, None),
         };
+        let visual = selected
+            .filter(|v| visual_layout(v))
+            .map(|v| {
+                visual::project(
+                    &doc,
+                    v,
+                    &rows,
+                    filter_error.is_none() && group_error.is_none(),
+                )
+            })
+            .transpose()?;
         let can_add_view = can_add_view(&doc);
         let group_fields = if can_add_view
             && group_error.is_none()
@@ -763,6 +806,9 @@ impl Store {
             vec![]
         };
         Ok(Table {
+            visual,
+            boards,
+            calendars,
             fields: selected
                 .and_then(|v| fields::settings(&doc, v).ok())
                 .unwrap_or_default(),
@@ -776,7 +822,9 @@ impl Store {
             group_fields,
             group_error,
             has_filters: filtered.is_some(),
-            gallery: gallery_view.map(gallery_settings),
+            gallery: gallery_view
+                .filter(|v| gallery_layout(v))
+                .map(gallery_settings),
             galleries,
             view: selected.map(|v| text(&v["id"])).unwrap_or_default().into(),
             views,
@@ -921,6 +969,25 @@ impl Store {
         self.write_table(id, revision, &doc)
     }
     pub fn add_table_row(&self, id: i64, revision: i64, title: &str) -> Result<String> {
+        self.insert_card(id, revision, title, None)
+    }
+    pub fn add_visual_card(
+        &self,
+        id: i64,
+        revision: i64,
+        title: &str,
+        view: &str,
+        card: NewCard,
+    ) -> Result<String> {
+        self.insert_card(id, revision, title, Some((view, card)))
+    }
+    fn insert_card(
+        &self,
+        id: i64,
+        revision: i64,
+        title: &str,
+        initial: Option<(&str, NewCard)>,
+    ) -> Result<String> {
         let (_, current, mut doc) = self.av(id)?;
         if current != revision {
             return Err(Error::Conflict);
@@ -929,7 +996,11 @@ impl Store {
         if title.is_empty() || title.len() > 4096 || title.contains(['\0', '\r', '\n']) {
             return Err(Error::Invalid("请填写有效的行标题"));
         }
-        if !can_add_row(&doc) {
+        let active = initial.as_ref().map(|(view, _)| *view);
+        let initial = initial
+            .map(|(view, card)| visual::initial_value(&doc, view, card))
+            .transpose()?;
+        if !can_insert(&doc, active) {
             return Err(Error::Invalid("此视图暂不支持添加独立行"));
         }
         let stamp = blocks::stamp(&self.0)?;
@@ -980,15 +1051,28 @@ impl Store {
                 .ok_or_else(invalid)?
                 .push(cell);
         }
+        if let Some((column, text)) = initial {
+            let edit = CellEdit {
+                column,
+                row: row.clone(),
+                text,
+            };
+            if !choices::apply(&self.0, &mut doc, &edit, now)?
+                && !date::apply(&self.0, &mut doc, &edit, now)?
+            {
+                return Err(invalid());
+            }
+        }
         let mut grouped = HashSet::new();
         for view in doc["views"].as_array_mut().ok_or_else(invalid)? {
             if let Some(field) = view["group"]["field"].as_str() {
                 grouped.insert(field.to_owned());
             }
-            let (layout, legacy) = if view["type"] == "table" {
-                ("table", "rowIds")
-            } else {
-                ("gallery", "cardIds")
+            let (layout, legacy) = match text(&view["type"]) {
+                "kanban" => ("kanban", "cardIds"),
+                "calendar" => ("calendar", "rowIds"),
+                "gallery" => ("gallery", "cardIds"),
+                _ => ("table", "rowIds"),
             };
             let mut ids = row_order(view).to_vec();
             if ids.is_empty() {
@@ -998,10 +1082,10 @@ impl Store {
                 return Err(invalid());
             }
             ids.push(json!(row));
-            if spec < 3 || view[layout][legacy].is_array() {
+            if spec < 3 && !visual_layout(view) || view[layout][legacy].is_array() {
                 view[layout][legacy] = json!(ids);
             }
-            if spec >= 3 || view["itemIds"].is_array() {
+            if spec >= 3 || visual_layout(view) || view["itemIds"].is_array() {
                 view["itemIds"] = Value::Array(ids);
             }
         }

@@ -81,14 +81,14 @@ pub struct Destination {
 }
 
 // Go accepts case-insensitive JSON aliases. Only write canonical fields.
-fn canonical(node: &Value, keys: &[&str]) -> bool {
+pub(super) fn canonical(node: &Value, keys: &[&str]) -> bool {
     node.as_object().is_some_and(|obj| {
         obj.keys()
             .all(|k| !keys.iter().any(|s| *s != k && k.eq_ignore_ascii_case(s)))
     })
 }
 
-fn check(doc: &Value) -> Result<()> {
+pub(super) fn check(doc: &Value) -> Result<()> {
     let fields = array(&doc["keyValues"]);
     let rules = &doc["automations"]["rules"];
     if !can_add_view(doc)
@@ -180,10 +180,11 @@ fn check(doc: &Value) -> Result<()> {
 }
 
 fn layout(view: &Value) -> (&'static str, &'static str) {
-    if view["type"] == "gallery" {
-        ("gallery", "fields")
-    } else {
-        ("table", "columns")
+    match text(&view["type"]) {
+        "gallery" => ("gallery", "fields"),
+        "kanban" => ("kanban", "fields"),
+        "calendar" => ("calendar", "columns"),
+        _ => ("table", "columns"),
     }
 }
 
@@ -211,7 +212,7 @@ pub(super) fn settings(doc: &Value, view: &Value) -> Result<Vec<FieldSettings>> 
     for field in fields {
         let key = &field["key"];
         if keys.contains_key(text(&key["id"])) {
-            push(key, kind == "gallery" && !cols.is_empty())
+            push(key, kind != "table" && !cols.is_empty())
         }
     }
     Ok(result)
@@ -220,7 +221,7 @@ pub(super) fn settings(doc: &Value, view: &Value) -> Result<Vec<FieldSettings>> 
 fn base(id: &str, kind: &str, wrap: bool) -> Value {
     let mut c = json!({"id":id,"wrap":wrap,"hidden":matches!(kind,"calendar"|"list")});
     match kind {
-        "gallery" => c["fullRow"] = json!(false),
+        "gallery" | "kanban" => c["fullRow"] = json!(false),
         "table" | "calendar" | "list" => {
             c["pin"] = json!(false);
             c["width"] = json!("");
@@ -253,9 +254,13 @@ fn apply_layout(
         .collect();
     let mut names = HashSet::new();
     let mut renamed = HashSet::new();
+    let doc_type_calendar = super::calendar_layout(&doc["views"][view]);
     for field in &fields {
         let i = positions.remove(&field.id).ok_or(BAD)?;
         let key = &mut doc["keyValues"][i]["key"];
+        if doc_type_calendar && key["type"] == "block" && field.hidden {
+            return Err(Error::Invalid("日历须保留主键字段"));
+        }
         let old = text(&key["name"]);
         let name = if old != field.name {
             let new = checked(&field.name)?;
@@ -304,7 +309,7 @@ fn apply_layout(
     Ok(true)
 }
 
-fn append(doc: &mut Value, key: Value, after: Option<&str>) -> Result<()> {
+pub(super) fn append(doc: &mut Value, key: Value, after: Option<&str>) -> Result<()> {
     let name = checked(text(&key["name"]))?;
     let id = text(&key["id"]);
     let keys = array(&doc["keyValues"]);
@@ -331,8 +336,12 @@ fn append(doc: &mut Value, key: Value, after: Option<&str>) -> Result<()> {
             }
             let cols = layout[prop].as_array_mut().ok_or(BAD)?;
             // An empty layout implicitly displayed the existing fields.
-            if cols.is_empty() && matches!(kind, "table" | "gallery") {
-                cols.extend(ids.iter().map(|id| base(id, kind, wrap)));
+            if cols.is_empty() && matches!(kind, "table" | "gallery" | "kanban" | "calendar") {
+                cols.extend(ids.iter().map(|id| {
+                    let mut previous = base(id, kind, wrap);
+                    previous["hidden"] = json!(false);
+                    previous
+                }));
             }
             let index = after
                 .and_then(|prev| cols.iter().position(|c| c["id"] == prev))
@@ -348,7 +357,7 @@ fn append(doc: &mut Value, key: Value, after: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-fn key(id: &str, name: &str, kind: &str) -> Result<Value> {
+pub(super) fn key(id: &str, name: &str, kind: &str) -> Result<Value> {
     Ok(
         json!({"id":id,"type":kind,"name":checked(name)?,"icon":"","desc":"","numberFormat":"","template":""}),
     )

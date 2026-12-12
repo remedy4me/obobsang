@@ -201,7 +201,7 @@ pub(super) fn build(doc: &Value, view: &Value, rows: &[&str]) -> Result<Option<G
         || doc["subItems"]["enabled"] == true
         || view["subItemsDisplay"] == "nested"
         || !(0..=3).contains(&rule.order)
-        || !matches!(text(&view["type"]), "table" | "gallery")
+        || !matches!(text(&view["type"]), "table" | "gallery" | "kanban")
     {
         return Err(UNSUPPORTED);
     }
@@ -296,8 +296,9 @@ pub(super) fn read(doc: &Value, view: &Value, rows: &[Row]) -> Result<Option<Gro
     // The native renderer applies explicit view sorts after restoring the
     // group's manual order. Gallery rows have already been sorted by av.rs.
     if let Some(grouping) = &mut result
-        && view["type"] == "gallery"
-        && (!array(&view["sorts"]).is_empty() || !array(&view["gallery"]["sorts"]).is_empty())
+        && (view["type"] == "gallery" || view["type"] == "kanban")
+        && (!array(&view["sorts"]).is_empty()
+            || !array(&view[text(&view["type"])]["sorts"]).is_empty())
     {
         let rank: HashMap<_, _> = ids.into_iter().enumerate().map(|(i, id)| (id, i)).collect();
         for group in &mut grouping.groups {

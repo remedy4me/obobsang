@@ -1,6 +1,6 @@
 // Only these built-in swatches are painted. Legacy custom colors are opaque
 // identifiers: they can be kept but must never be interpolated into styles.
-const palette = [
+export const palette = [
     "#f5d1cf","#ffe8c8","#d6eaf9","#d7eed8","#e2e3e4","#acd0fc","#fddaab",
     "#ffb0a9","#fdbfff","#b1ffff","#affad1","#fff88f","#24292e","#ffffff"
 ];

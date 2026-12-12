@@ -1,4 +1,4 @@
-use super::{array, gallery_layout, text};
+use super::{array, board_layout, gallery_layout, text};
 use crate::{Error, Result, Store};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rusqlite::{OptionalExtension, params};
@@ -24,11 +24,20 @@ pub struct CoverSettings {
 }
 
 pub(super) fn settings(view: &Value) -> Option<CoverSettings> {
-    let g = &view["gallery"];
-    if !gallery_layout(view) || g["coverFrom"] != 2 || text(&g["coverFromAssetKeyID"]).is_empty() {
+    let g = &view[text(&view["type"])];
+    if !(gallery_layout(view) || board_layout(view))
+        || g["coverFrom"] != 2
+        || text(&g["coverFromAssetKeyID"]).is_empty()
+    {
         return None;
     }
-    let ratio = g["cardAspectRatioValue"]
+    Some(CoverSettings {
+        ratio: ratio(g),
+        fit: g["fitImage"] == true,
+    })
+}
+pub(super) fn ratio(g: &Value) -> f64 {
+    g["cardAspectRatioValue"]
         .as_f64()
         .filter(|r| (0.25..=2.5).contains(r))
         .unwrap_or_else(|| match g["cardAspectRatio"].as_u64() {
@@ -39,11 +48,7 @@ pub(super) fn settings(view: &Value) -> Option<CoverSettings> {
             Some(5) => 2. / 3.,
             Some(6) => 1.,
             _ => 16. / 9.,
-        });
-    Some(CoverSettings {
-        ratio,
-        fit: g["fitImage"] == true,
-    })
+        })
 }
 
 fn local_image(cell: &Value) -> Option<&str> {
@@ -91,7 +96,7 @@ fn index(id: i64, revision: i64, doc: &Value, view: &Value) -> Result<Index> {
         paths: HashMap::new(),
     };
     let fields = array(&doc["keyValues"]);
-    let column = &view["gallery"]["coverFromAssetKeyID"];
+    let column = &view[text(&view["type"])]["coverFromAssetKeyID"];
     let Some(images) = fields
         .iter()
         .find(|f| f["key"]["id"] == *column && f["key"]["type"] == "mAsset")
@@ -192,7 +197,7 @@ impl Store {
             let (_, _, doc) = self.av(id)?;
             let selected = array(&doc["views"])
                 .iter()
-                .find(|v| v["id"] == view && gallery_layout(v))
+                .find(|v| v["id"] == view && (gallery_layout(v) || board_layout(v)))
                 .ok_or_else(super::invalid)?;
             *cache = Some(index(id, revision, &doc, selected)?);
         }

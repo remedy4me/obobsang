@@ -1,3 +1,4 @@
+import {drawVisual, visualControls} from "./av-visual.js";
 import {choiceEditor} from "./av-choices.js";
 import {dateEditor} from "./av-date.js";
 import {galleryCover} from "./av-cover.js";
@@ -19,8 +20,8 @@ export async function openTable(api, file) {
     const selected = selections.get(file.id);
     let table;
     if (file.mapping) {
-        const {view, gallery} = file.mapping;
-        table = await api(gallery ? "gallery_view" : "table_view", {id:file.id, view});
+        const {view, gallery, layout} = file.mapping;
+        table = await api(["kanban","calendar"].includes(layout) ? "visual_view" : gallery ? "gallery_view" : "table_view", {id:file.id, view});
     } else if (selected) {
         try {
             table = await api(selected.op, {id:file.id, view:selected.view});
@@ -30,8 +31,10 @@ export async function openTable(api, file) {
         }
     }
     table ??= await api("table", {id:file.id});
-    if (!table.gallery && !table.views.length && table.galleries.length) {
-        table = await api("gallery_view", {id:file.id, view:table.galleries[0].id});
+    if (!table.gallery && !table.visual && !table.views.length) {
+        const first = table.boards[0] || table.calendars[0];
+        if (!table.galleries.length && first) table = await api("visual_view", {id:file.id,view:first.id});
+        else if (table.galleries.length) table = await api("gallery_view", {id:file.id, view:table.galleries[0].id});
     }
     if (dialog.open) return;
     renderTable(api, file, table);
@@ -74,11 +77,16 @@ function renderTable(api, file, table, state = {}) {
     const error = $("tableError");
     const identity = {id:file.id, revision:table.revision};
     const active = table.view;
-    const gallery = table.gallery;
+    const visual = table.visual;
+    const gallery = table.gallery || visual?.cards;
+    // Browsing dates and month/week mode are local to this open editor.
+    const calendars = state.calendars || new Map();
+    const visualState = calendars.get(active) ?? {anchor:Date.now(), weekly:false};
+    if (visual?.calendar) calendars.set(active,visualState);
     const flat = !!table.grouping && !gallery && !!state.flat;
     const grouped = !!table.grouping && !flat;
     if (!file.mapping) {
-        if (active) selections.set(file.id, {view:active, op:gallery ? "gallery_view" : "table_view"});
+        if (active) selections.set(file.id, {view:active, op:visual ? "visual_view" : gallery ? "gallery_view" : "table_view"});
         else selections.delete(file.id);
     }
     const changes = new Map();
@@ -89,7 +97,13 @@ function renderTable(api, file, table, state = {}) {
     const cards = $("galleryCards");
     const sortField = $("gallerySort");
     const directionButton = $("galleryDirection");
-    cards.hidden = $("galleryNotice").hidden = $("galleryTools").hidden = !gallery;
+    cards.hidden = $("galleryNotice").hidden = !gallery;
+    cards.dataset.kind = visual?.kind || "";
+    cards.setAttribute("aria-label", visual ? visual.name : "画廊卡片");
+    $("galleryTools").hidden = !table.gallery;
+    $("visualTools").hidden = true;
+    $("visualTools").replaceChildren();
+    dialog.classList.toggle("visual-open",!!visual);
     $("tableScroll").hidden = !!gallery;
     $("tableFooter").hidden = !!gallery || grouped;
     cards.replaceChildren();
@@ -116,7 +130,7 @@ function renderTable(api, file, table, state = {}) {
             draw();
         };
     }
-    const nodes = table.rows.map(row => ({row, values:row.cells.map(cell => cell.text)}));
+    const nodes = table.rows.map(row => ({row, item:visual?.items[row.id], values:row.cells.map(cell => cell.text)}));
     function buildRow({row, values}) {
         if (gallery) {
             const card = galleryCard(row, table.columns, gallery, values);
@@ -183,12 +197,12 @@ function renderTable(api, file, table, state = {}) {
         });
         return tr;
     }
-    if (!grouped) for (const node of nodes) node.element = buildRow(node);
-    const drawGroups = grouped && groupRenderer(table, nodes, buildRow, (group, folded) =>
+    if (!grouped && !visual) for (const node of nodes) node.element = buildRow(node);
+    const drawGroups = grouped && !visual && groupRenderer(table, nodes, buildRow, (group, folded) =>
         updateGroup("fold_table_group", {group, folded}), draw);
     function draw() {
         const term = $("tableFilter").value.toLocaleLowerCase();
-        const matches = row => !term || row.values.some(v => v.toLocaleLowerCase().includes(term));
+        const matches = row => !term || row.item?.title.toLocaleLowerCase().includes(term) || row.values.some(v => v.toLocaleLowerCase().includes(term));
         let compare;
         if (sort !== -1) {
             const date = table.columns[sort].kind === "date";
@@ -208,7 +222,10 @@ function renderTable(api, file, table, state = {}) {
         }
         const host = gallery ? cards : $("tableRows");
         let count;
-        if (drawGroups) {
+        if (visual) {
+            count = drawVisual({table,host,cards:nodes.filter(matches),buildRow,ready,
+                save:saveSettings,state:visualState,draw});
+        } else if (drawGroups) {
             const result = drawGroups(term, matches, compare);
             host.replaceChildren(result.elements);
             count = result.count;
@@ -242,15 +259,17 @@ function renderTable(api, file, table, state = {}) {
     $("tableFilter").oninput = draw;
     error.textContent = "";
     name.value = title.value = "";
-    $("tableAddForm").hidden = grouped || !table.can_add_row;
-    $("tableViewTools").hidden = !table.views.length && !table.galleries.length && !table.can_add_view;
+    $("tableAddForm").hidden = !!gallery || grouped || !table.can_add_row;
+    $("tableViewTools").hidden = !table.views.length && !table.galleries.length && !table.boards.length && !table.calendars.length && !table.can_add_view;
     name.parentElement.hidden = $("tableRenameView").hidden = $("tableAddView").hidden = !!gallery;
     $("tableRenameView").disabled = !active || !!gallery;
     $("tableAddView").disabled = !table.can_add_view || !!gallery;
     const visible = file.mapping?.visible && new Set(file.mapping.visible);
     const shown = view => !visible || visible.has(view.id) || view.id === active;
     chooser.replaceChildren(...table.views.filter(shown).map(v => new Option(v.name || "未命名视图", v.id)),
-        ...table.galleries.filter(shown).map(v => new Option((v.name || "未命名") + " · 画廊", v.id)));
+        ...table.galleries.filter(shown).map(v => new Option((v.name || "未命名") + " · 画廊", v.id)),
+        ...table.boards.filter(shown).map(v => new Option((v.name || "未命名") + " · 看板", v.id)),
+        ...table.calendars.filter(shown).map(v => new Option((v.name || "未命名") + " · 日历", v.id)));
     const remember = $("tableRemember");
     remember.hidden = !file.remember || !active;
     remember.disabled = Boolean(file.mapping?.explicit && active === file.mapping.view);
@@ -263,7 +282,7 @@ function renderTable(api, file, table, state = {}) {
         }
         run(async () => {
             await file.remember(active, table.revision);
-            Object.assign(file.mapping, {view:active, gallery:Boolean(gallery), explicit:true});
+            Object.assign(file.mapping, {view:active, gallery:Boolean(table.gallery), layout:visual?.kind || (gallery?"gallery":"table"), explicit:true});
             remember.textContent = "此块默认视图";
             remember.disabled = true;
         });
@@ -283,17 +302,18 @@ function renderTable(api, file, table, state = {}) {
             dialog.inert = false;
         }
     }
-    async function reload(view, state) {
-        const operation = table.galleries.some(v => v.id === view) ? "gallery_view" : "table_view";
+    async function reload(view, state, forceVisual=false) {
+        const isVisual = forceVisual || [...table.boards,...table.calendars].some(v => v.id===view);
+        const operation = isVisual ? "visual_view" : table.galleries.some(v => v.id === view) ? "gallery_view" : "table_view";
         const current = view ? await api(operation, {id:file.id, view})
                              : await api("table", {id:file.id});
-        renderTable(api, file, current, state);
+        renderTable(api, file, current, {...state,calendars});
     }
     function hasDraft() {
         return changes.size || name.value.trim() || title.value.trim();
     }
     function viewState(flat = false) {
-        return {filter:$("tableFilter").value, sortKey:table.columns[sort]?.id, direction, flat};
+        return {calendars,filter:$("tableFilter").value, sortKey:table.columns[sort]?.id, direction, flat};
     }
     function ready() {
         if (dialog.inert) return false;
@@ -314,11 +334,25 @@ function renderTable(api, file, table, state = {}) {
         try {
             const scroller = gallery ? cards : $("tableScroll");
             const top = scroller.scrollTop, left = scroller.scrollLeft;
-            await api(operation, {...identity, ...payload});
+            const result = await api(operation, {...identity, ...payload});
             try {
-                await reload(active, viewState(flat));
+                if (operation==="configure_visual") {
+                    await reload(result, payload.view ? viewState(flat) : undefined, true);
+                    if (!payload.view) { cards.scrollTo(0,0); return; }
+                } else {
+                    const next = viewState(flat);
+                    if (operation==="add_visual_card") next.filter = "";
+                    await reload(active, next);
+                }
                 scroller.scrollTop = top;
                 scroller.scrollLeft = left;
+                if (operation==="add_visual_card" || operation==="move_board_card") {
+                    const group = payload.edit?.to ?? payload.card?.group;
+                    const row = payload.edit?.row ?? result;
+                    const target = [...scroller.querySelectorAll("[data-row]")].find(node =>
+                        node.dataset.row===row && (!group || node.closest("[data-group]")?.dataset.group===group));
+                    target?.scrollIntoView({block:"nearest",inline:"nearest"});
+                }
             } catch (reason) {
                 stale = true;
                 $("tableFilterOpen").disabled = true;
@@ -357,6 +391,11 @@ function renderTable(api, file, table, state = {}) {
     groupControls(table, flat,
         (field, hide_empty) => updateGroup("set_table_group", {field,hide_empty}),
         () => updateGroup());
+    if (visual) {
+        $("tableGroupTools").hidden = true;
+        $("tableGroupNotice").hidden = true;
+    }
+    visualControls(table, ready, saveSettings);
     chooser.onchange = () => {
         const next = chooser.value;
         // Keep the displayed selection consistent if a read fails or is blocked.

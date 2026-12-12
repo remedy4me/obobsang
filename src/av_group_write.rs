@@ -31,7 +31,7 @@ fn key<'a>(doc: &'a Value, field: &str) -> Result<&'a Value> {
     Ok(key)
 }
 
-fn rows<'a>(doc: &'a Value, view: &'a Value) -> Result<Vec<&'a str>> {
+pub(super) fn rows<'a>(doc: &'a Value, view: &'a Value) -> Result<Vec<&'a str>> {
     let mut primary = array(&doc["keyValues"])
         .iter()
         .filter(|f| f["key"]["type"] == "block");
@@ -244,9 +244,13 @@ const LAYOUT_KEYS: &[&str] = &[
     "fitImage",
     "displayFieldName",
     "displayEmptyFields",
+    "fillColBackgroundColor",
 ];
 
 fn layout(view: &Value) -> Value {
+    if super::board_layout(view) {
+        return super::visual::board_layout();
+    }
     if table_layout(view) {
         return json!({"spec":0,"showIcon":true,"wrapField":false,"columns":null});
     }
@@ -296,7 +300,13 @@ fn rebuild(
     let kind = text(&view["type"]);
     for v in array(&doc["views"]) {
         for entry in std::iter::once(v).chain(array(&v["groups"])) {
-            for id in [&entry["id"], &entry["table"]["id"], &entry["gallery"]["id"]] {
+            for id in [
+                &entry["id"],
+                &entry["table"]["id"],
+                &entry["gallery"]["id"],
+                &entry["kanban"]["id"],
+                &entry["calendar"]["id"],
+            ] {
                 if !text(id).is_empty() {
                     used.insert(text(id).to_owned());
                 }
@@ -575,6 +585,51 @@ pub(super) fn option_changed(
     Ok(())
 }
 
+pub(super) fn assign(
+    db: &Connection,
+    doc: &mut Value,
+    i: usize,
+    field: Option<&str>,
+    hide_empty: bool,
+) -> Result<()> {
+    if super::calendar_layout(&doc["views"][i])
+        || super::board_layout(&doc["views"][i]) && field.is_none()
+    {
+        return Err(RULE);
+    }
+    let selected = &doc["views"][i];
+    check_rule(doc, selected)?;
+    let old = selected["group"]["field"].as_str();
+    let mut previous = Vec::new();
+    if old.is_none() && field.is_none() {
+        return Ok(());
+    }
+    if let Some(old) = old
+        && Some(old) != field
+    {
+        removable(selected, key(doc, old)?, array(&selected["groups"]))?;
+        let v = doc["views"][i].as_object_mut().ok_or_else(invalid)?;
+        v.remove("group");
+        previous = v
+            .remove("groups")
+            .and_then(|mut g| g.as_array_mut().map(std::mem::take))
+            .unwrap_or_default();
+        v.insert("groupCreated".into(), json!(0));
+    }
+    if let Some(field) = field {
+        key(doc, field)?;
+        let v = &mut doc["views"][i];
+        if v["group"].is_null() {
+            v["group"] = json!({"field":field,"method":0,"order":3,"hideEmpty":hide_empty});
+        } else {
+            v["group"]["hideEmpty"] = json!(hide_empty);
+        }
+        let mut remaining = CACHE_LIMIT;
+        rebuild(db, doc, i, previous, false, &mut remaining)?;
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn set_table_group(
         &self,
@@ -589,36 +644,12 @@ impl Store {
             return Err(Error::Conflict);
         }
         let i = writable_view_index(&doc, view)?;
-        let selected = &doc["views"][i];
-        check_rule(&doc, selected)?;
-        let old = selected["group"]["field"].as_str();
-        let mut previous = Vec::new();
-        if old.is_none() && field.is_none() {
+        if field.is_none() && doc["views"][i]["group"].is_null() {
+            check_rule(&doc, &doc["views"][i])?;
             return Ok(());
         }
-        if let Some(old) = old
-            && Some(old) != field
-        {
-            removable(selected, key(&doc, old)?, array(&selected["groups"]))?;
-            let v = doc["views"][i].as_object_mut().ok_or_else(invalid)?;
-            v.remove("group");
-            previous = v
-                .remove("groups")
-                .and_then(|mut g| g.as_array_mut().map(std::mem::take))
-                .unwrap_or_default();
-            v.insert("groupCreated".into(), json!(0));
-        }
-        if let Some(field) = field {
-            key(&doc, field)?;
-            let v = &mut doc["views"][i];
-            if v["group"].is_null() {
-                v["group"] = json!({"field":field,"method":0,"order":3,"hideEmpty":hide_empty});
-            } else {
-                v["group"]["hideEmpty"] = json!(hide_empty);
-            }
-            let mut remaining = CACHE_LIMIT;
-            rebuild(&self.0, &mut doc, i, previous, false, &mut remaining)?;
-        }
+        assign(&self.0, &mut doc, i, field, hide_empty)?;
+
         self.write_table(id, revision, &doc)
     }
 
