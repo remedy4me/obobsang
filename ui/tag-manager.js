@@ -14,7 +14,7 @@ function button(id, text, action) {
 
 // Materialize missing ancestors so "项目/进行中" can be renamed together
 // with its siblings even when "项目" itself has never been applied.
-function hierarchy(rows) {
+function hierarchy(rows, labels) {
     const nodes = new Map();
     for (const row of rows) {
         let label = row.label;
@@ -30,6 +30,7 @@ function hierarchy(rows) {
     for (const entry of nodes.values()) {
         const slash = entry.label.lastIndexOf("/");
         const parent = slash > 0 && nodes.get(entry.label.slice(0, slash));
+        entry.parent = parent?.label;
         (parent ? parent.children : roots).push(entry);
     }
     // markers is sorted by full label. Traverse iteratively to keep each
@@ -44,17 +45,45 @@ function hierarchy(rows) {
             stack.push(child);
         }
     }
-    return {ordered, nodes};
+    // The workspace supplies a depth-first snapshot including virtual
+    // parents. A concurrent tag edit can invalidate the separate markers read.
+    const matched = labels?.length === nodes.size && new Set(labels).size === nodes.size
+        && labels.every(label => nodes.has(label));
+    const visible = matched ? labels.map(label => nodes.get(label)) : ordered;
+    const previous = new Map();
+    for (const entry of visible) {
+        const sibling = previous.get(entry.parent);
+        if (sibling) {
+            entry.before = sibling.label;
+            sibling.after = entry.label;
+        }
+        previous.set(entry.parent, entry);
+    }
+    return {ordered:visible, nodes, matched};
 }
 
-function list(host, items, render, empty) {
+function list(host, items, render, empty, anchor = 0) {
     host.replaceChildren();
     host.scrollTop = 0;
     if (!items.length) {
         host.append(el("p", null, empty));
         return;
     }
-    let count = 0;
+    // Start near the selected label, even when clearing a search in a
+    // workspace with thousands of tags. Load both directions on demand.
+    let start = anchor >= 80 ? anchor - 40 : 0;
+    let count = start;
+    const earlier = button(null, "显示前面的标签", () => {
+        const from = Math.max(0, start - 80);
+        const added = items.slice(from, start).map(render);
+        const height = host.scrollHeight;
+        earlier.remove();
+        host.prepend(...added);
+        start = from;
+        if (start) host.prepend(earlier);
+        host.scrollTop += host.scrollHeight - height;
+    });
+    if (start) host.append(earlier);
     const more = button(null, "显示更多", append);
     function append() {
         more.remove();
@@ -62,7 +91,7 @@ function list(host, items, render, empty) {
         host.append(...next);
         count += next.length;
         if (count < items.length) host.append(more);
-        if (count > 80) next[0]?.focus();
+        if (count - start > 80) next[0]?.focus();
     }
     append();
 }
@@ -87,10 +116,15 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
     filter.placeholder = "筛选标签或层级路径";
     filter.setAttribute("aria-label", filter.placeholder);
     const tree = el("div", "tagTree");
+    const orderTools = el("div", "tagOrderTools");
+    const up = button("tagMoveUp", "↑ 上移", () => move(current, nodes.get(current)?.before, "before"));
+    const down = button("tagMoveDown", "↓ 下移", () => move(current, nodes.get(current)?.after, "after"));
+    const hint = el("div", "tagOrderHint");
+    orderTools.append(up, down);
     const remove = button("tagRemovePreview", "", () => {
         if (selected.size) preview({kind:"remove",labels:[...selected]});
     });
-    left.append(filter, tree, el("div", "tagRemoveHint", "仅移除勾选的标签，不包含未勾选的子标签。"), remove);
+    left.append(filter, orderTools, tree, el("div", "tagRemoveHint", "仅移除勾选的标签，不包含未勾选的子标签。"), remove);
     const right = el("div", "tagDetail");
     const title = el("strong", "tagCurrent");
     const rename = el("form", "tagRename");
@@ -102,7 +136,7 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
     rename.onsubmit = event => { event.preventDefault(); renameCurrent(); };
     const locations = el("div", "tagLocations");
     const locationTitle = el("div", "tagLocationTitle");
-    right.append(title, rename, el("div", "tagRenameHint", "重命名同时更新所有子标签，保留其下级路径。"), locationTitle, locations);
+    right.append(title, hint, rename, el("div", "tagRenameHint", "重命名同时更新所有子标签，保留其下级路径。"), locationTitle, locations);
     editor.append(left, right);
 
     const impact = el("div", "tagImpact");
@@ -114,31 +148,48 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
     const confirm = button("tagConfirm", "", () => run(commit));
     actions.append(back, confirm);
     impact.append(summary, detail, notes, actions);
+    const warning = el("div", "tagOrderWarning");
+    const moveSummary = el("strong", "tagOrderSummary");
+    const continueMove = button("tagOrderConfirm", "继续排序", () => {
+        if (pending?.move) run(() => saveMove(pending.move));
+    });
+    const cancelMove = button("tagOrderCancel", "保留撤销，取消排序", leavePreview);
+    warning.append(moveSummary, el("p", null, "修改当前工作空间的标签顺序后，将无法在此窗口撤销上一批标签修改。"),
+        cancelMove, continueMove);
     const status = el("div", "tagStatus");
     status.setAttribute("role","status");
     const error = el("div", "tagError");
     error.setAttribute("role","alert");
     const undoHint = el("div", "tagUndoHint", "可撤销最近一批修改。关闭窗口或提交下一批后，此处将无法撤销本批。");
-    dialog.append(header, scopeLine, editor, impact, status, error, undoHint);
+    dialog.append(header, scopeLine, editor, impact, warning, status, error, undoHint);
 
-    let {ordered, nodes} = hierarchy(rows);
+    let ordered = [], nodes = new Map();
+    let orderToken, orderReason = "正在读取工作空间标签顺序…";
     let current, pending, previous;
     let busy = false, stale = false, needsRefresh = false;
     const selected = new Set();
 
     function controls() {
         dialog.setAttribute("aria-busy", String(busy));
-        impact.hidden = !pending;
+        impact.hidden = !pending?.change;
+        warning.hidden = !pending?.move;
         editor.hidden = !!pending;
         editor.inert = busy || stale;
         undo.hidden = undoHint.hidden = !previous;
         undo.disabled = busy || !!pending || !previous;
         reload.disabled = busy || !!pending;
         close.disabled = busy;
-        back.disabled = confirm.disabled = busy || !pending;
+        back.disabled = confirm.disabled = busy || !pending?.change;
+        cancelMove.disabled = continueMove.disabled = busy || !pending?.move;
         remove.textContent = "预览移除（" + selected.size + "）";
         remove.disabled = busy || stale || !selected.size;
         newName.disabled = renamePreview.disabled = busy || stale || !current;
+        const entry = nodes.get(current);
+        up.disabled = !canMove() || !entry?.before;
+        down.disabled = !canMove() || !entry?.after;
+        hint.textContent = orderReason || (filter.value
+            ? "请清空筛选后再调整顺序。"
+            : "顺序保存在当前工作空间。可拖到同级标签的上半部或下半部，放在其前面或后面。");
     }
 
     async function run(task) {
@@ -152,6 +203,103 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
             busy = false;
             controls();
         }
+    }
+
+    function canMove() {
+        return !!orderToken && !filter.value && !busy && !stale && !pending;
+    }
+
+    function validMove(label, target) {
+        if (!canMove() || !nodes.has(label) || !nodes.has(target)) return false;
+        if (label === target) {
+            error.textContent = "不能移动到自身。";
+            return false;
+        }
+        if (nodes.get(label).parent !== nodes.get(target).parent) {
+            error.textContent = "只能在同级标签之间排序。";
+            return false;
+        }
+        return true;
+    }
+
+    function move(label, target, position) {
+        if (!validMove(label, target)) return;
+        error.textContent = "";
+        const request = {label, target, position, token:orderToken};
+        if (previous) {
+            moveSummary.textContent = "将「" + label + "」移到「" + target + "」"
+                + (position === "before" ? "之前" : "之后");
+            pending = {move:request};
+            controls();
+            cancelMove.focus();
+        } else {
+            run(() => saveMove(request));
+        }
+    }
+
+    async function saveMove(request) {
+        pending = null;
+        let changed;
+        try {
+            changed = await api("reorder_tag", {book, ...request});
+        } catch (reason) {
+            orderToken = null;
+            orderReason = "无法确认最新顺序，请刷新后再排序。";
+            for (const name of tree.querySelectorAll("button[draggable=true]")) name.draggable = false;
+            throw Error(String(reason) + " 请刷新后重试。");
+        }
+        if (!changed) {
+            status.textContent = "标签顺序未变化。";
+            return;
+        }
+        status.textContent = "当前工作空间的标签顺序已更新。" + (previous ? "上一批修改已无法撤销。" : "");
+        previous = null;
+        stale = true;
+        orderToken = null;
+        current = request.label;
+        try { await reloadRows(current); }
+        catch (reason) { error.textContent = "顺序已保存，列表未更新。请点「刷新」重新读取。" + String(reason); }
+    }
+
+    // Never interpret external drop payloads as workspace tag names.
+    let dragging, highlighted;
+    function clearIndicator() {
+        if (highlighted) delete highlighted.dataset.drop;
+        highlighted = null;
+    }
+    function dragHandlers(row, name, label) {
+        name.draggable = !!orderToken && !filter.value;
+        name.ondragstart = event => {
+            if (!canMove()) return event.preventDefault();
+            dragging = label;
+            if (event.dataTransfer) {
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("application/x-obobsang-tag", "move");
+            }
+        };
+        name.ondragend = () => {
+            dragging = null;
+            clearIndicator();
+        };
+        row.ondragleave = event => {
+            if (!row.contains(event.relatedTarget) && highlighted === row) clearIndicator();
+        };
+        row.ondragover = row.ondrop = event => {
+            if (!dragging) return;
+            const from = dragging;
+            const drop = event.type === "drop";
+            if (drop) dragging = null;
+            clearIndicator();
+            if (!validMove(from, label)) return;
+            event.preventDefault();
+            const box = row.getBoundingClientRect();
+            const position = event.clientY < box.top + box.height / 2 ? "before" : "after";
+            if (drop) return move(from, label, position);
+            if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+            error.textContent = "";
+            row.dataset.drop = position;
+            highlighted = row;
+        };
     }
 
     function choose(label) {
@@ -182,6 +330,7 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
     function renderTree(preferred = current) {
         const query = filter.value.trim().toLowerCase();
         const visible = ordered.filter(entry => entry.lower.includes(query));
+        const anchor = Math.max(0, visible.findIndex(entry => entry.label === preferred));
         list(tree, visible, entry => {
             const {label, places} = entry;
             const row = el("div");
@@ -200,12 +349,14 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
             };
             const name = button(null, null, () => choose(label));
             name.title = label;
+            dragHandlers(row, name, label);
             name.setAttribute("aria-current", String(label === current));
             name.append(el("span", null, label), el("span", null, places.length || "层级"));
             row.append(check, name);
             return row;
-        }, ordered.length ? "没有匹配的标签" : "当前范围暂无标签");
-        choose(visible.some(entry => entry.label === preferred) ? preferred : visible[0]?.label);
+        }, ordered.length ? "没有匹配的标签" : "当前范围暂无标签", anchor);
+        choose(visible[anchor]?.label);
+        tree.querySelector('[aria-current="true"]')?.scrollIntoView({block:"nearest"});
     }
 
     function renameCurrent() {
@@ -253,17 +404,32 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
         controls();
     }
 
+    async function readOrder(places, preferred) {
+        let order;
+        try { order = await api("tag_order", {book}); }
+        catch (reason) {
+            orderReason = "读取工作空间顺序失败，请刷新。" + String(reason);
+        }
+        const next = hierarchy(places, order?.labels);
+        ordered = next.ordered;
+        nodes = next.nodes;
+        if (order) {
+            orderReason = !next.matched ? "标签列表已变化，请刷新后再排序。"
+                : order.editable && order.token ? "" : order.reason || "当前工作空间无法调整标签顺序。";
+        }
+        orderToken = orderReason ? null : order.token;
+        for (const label of selected) if (!nodes.get(label)?.places.length) selected.delete(label);
+        renderTree(preferred);
+    }
+
     async function reloadRows(preferred, reset = false) {
         if (needsRefresh) {
             await refresh();
             needsRefresh = false;
         }
-        const next = hierarchy(await api("markers", {book, tags:true}));
-        ordered = next.ordered;
-        nodes = next.nodes;
+        const places = await api("markers", {book, tags:true});
         if (reset) filter.value = "";
-        for (const label of selected) if (!nodes.get(label)?.places.length) selected.delete(label);
-        renderTree(preferred);
+        await readOrder(places, preferred);
         stale = false;
     }
 
@@ -277,7 +443,7 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
     }
 
     async function commit() {
-        if (!pending) return;
+        if (!pending?.change) return;
         const {change, token} = pending;
         const result = await api("apply_tags", {book, change, token});
         pending = null;
@@ -301,8 +467,8 @@ export async function openTagManager({api, book, scope, rows, refresh, jump}) {
         if (!busy && pending) leavePreview();
     };
     dialog.onclose = () => dialog.remove();
-    renderTree();
     document.body.append(dialog);
     dialog.showModal();
+    await run(() => readOrder(rows));
     filter.focus();
 }

@@ -2,7 +2,9 @@
 // then inspect the stored AST so a stale preview cannot pass as a saved edit.
 window.runTagSmoke = async (el, input, wait) => {
     const prefix = "桌测20261212";
-    const old = prefix + "甲", next = prefix + "乙", sibling = old + "边界";
+    // Keep both movable siblings under a private virtual parent so changing
+    // their order never moves a real label in an imported guide notebook.
+    const old = prefix + "/甲", next = prefix + "/乙", sibling = old + "边界";
     const child = label => label + "/进度";
     const fixture = (n, title, other) => {
         const text = Data => ({Type:"NodeText", Data});
@@ -99,6 +101,13 @@ window.runTagSmoke = async (el, input, wait) => {
         await verify(old);
     };
 
+    const scope = el("book").value;
+    const selectBook = async value => {
+        const before = current();
+        el("book").value = String(value);
+        el("book").dispatchEvent(new Event("change"));
+        await wait("set tag test scope", () => !el("editor").inert && !before?.isConnected);
+    };
     const initial = await verify(old);
     await open();
     await preview(true);
@@ -126,6 +135,91 @@ window.runTagSmoke = async (el, input, wait) => {
         row(child(old)) !== priorRow && el("tagFilter").value === prefix && canUndo());
     await undo();
 
+    // All-notebooks can include multiple workspaces and forbid sorting.
+    if (!scope) {
+        await close();
+        await selectBook((await read({op:"get",id:ids[0]})).book);
+        await open();
+    }
+    const revisions = await verify(old);
+    const labelButton = label => row(label)?.querySelector("button");
+    const before = (a,b) => Boolean(row(a)?.compareDocumentPosition(row(b)) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const [first,second] = before(old,sibling) ? [old,sibling] : [sibling,old];
+    function unfilter(label) {
+        labelButton(label).click();
+        check(el("tagMoveUp").disabled && el("tagMoveDown").disabled &&
+            !labelButton(label).draggable, "sorting enabled under a filter");
+        input("tagFilter","");
+        // The unfiltered guide can span several pages.
+        while (!row(child(old)) || !row(sibling)) {
+            const more = el("tagTree").querySelector(":scope > button");
+            check(more, "missing tag order page");
+            const count = el("tagTree").childElementCount;
+            more.click();
+            check(el("tagTree").childElementCount > count || !more.isConnected, "stalled tag pagination");
+        }
+        labelButton(label).click();
+    }
+    async function move(id, a, b) {
+        check(!el(id).disabled, id + " disabled " + el("tagOrderHint").textContent);
+        el(id).click();
+        await wait(id, () => idle() && el("tagStatus").textContent.includes("顺序已更新"));
+        input("tagFilter",prefix);
+        check(before(a,b) && before(old,child(old)) && (a !== old || before(child(old),b)),
+            id + " misplaced a subtree");
+    }
+    unfilter(second);
+    await move("tagMoveUp",second,first);
+    await close();
+    await open();
+    check(before(second,first), "tag order lost on reopening");
+    unfilter(second);
+    check(el("tagMoveUp").disabled, "first sibling can move past its parent");
+    await move("tagMoveDown",first,second);
+    await close();
+    await open();
+    check(before(first,second), "failed to restore tag order");
+
+    unfilter(sibling);
+    const source = labelButton(sibling);
+    const target = row(child(old));
+    check(source.draggable, "unfiltered label is not draggable");
+    const transfer = new DataTransfer();
+    const drag = (node,type) => node.dispatchEvent(new DragEvent(type,{
+        bubbles:true, cancelable:true, dataTransfer:transfer,
+        clientY:target.getBoundingClientRect().top + 1
+    }));
+    drag(source,"dragstart");
+    drag(target,"dragover");
+    drag(target,"drop");
+    check(idle() && el("tagError").textContent.includes("同级标签") && before(first,second),
+        "cross-level drop not rejected");
+    drag(source,"dragend");
+    // Exercise both drop zones as well as the keyboard-accessible buttons.
+    async function place(after) {
+        unfilter(second);
+        const handle = labelButton(second);
+        const zone = row(first);
+        const box = zone.getBoundingClientRect();
+        const transfer = new DataTransfer();
+        const event = (node,type) => node.dispatchEvent(new DragEvent(type,{
+            bubbles:true, cancelable:true, dataTransfer:transfer,
+            clientY:after ? box.bottom - 2 : box.top + 2
+        }));
+        event(handle,"dragstart");
+        event(zone,"dragover");
+        check(zone.dataset.drop === (after ? "after" : "before"), "drop direction");
+        event(zone,"drop");
+        event(handle,"dragend");
+        await wait("sibling drop", () => idle() && el("tagStatus").textContent.includes("顺序已更新"));
+        input("tagFilter",prefix);
+        check(before(first,second) === after && before(old,child(old)), "sibling drop misplaced subtree");
+    }
+    input("tagFilter",prefix);
+    await place(false);
+    await place(true);
+    check(await verify(old) === revisions, "sorting rewrote documents");
+    input("tagFilter",prefix);
     row(child(old)).querySelector("button").click();
     const location = () => el("tagManager")?.querySelector('.tag-location[data-note="' + ids[0] +
         '"][data-block="' + docs[0].Children[0].ID + '"]');
@@ -142,6 +236,7 @@ window.runTagSmoke = async (el, input, wait) => {
         el("remove").click();
         await wait("retire temporary tag document", () => !el("editor").inert && el("title").value !== doc.Properties.title);
     }
+    if (el("book").value !== scope) await selectBook(scope);
     const prior = previous && buttons().find(b => b.textContent === previous);
     if (prior && current() !== prior) {
         prior.click();

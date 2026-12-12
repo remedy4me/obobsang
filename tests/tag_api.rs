@@ -154,3 +154,69 @@ fn repeated_labels_are_counted_without_expanding_full_titles_per_occurrence() {
     assert_eq!(tags[0]["count"], 9000);
     assert_eq!(names(&tags), ["work"]);
 }
+
+#[test]
+fn custom_order_uses_raw_group_paths_then_natural_order_for_visible_unranked_siblings() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("data");
+    let book = data.join("20261130000000-book001");
+    fs::create_dir_all(book.join(".siyuan")).unwrap();
+    fs::write(book.join(".siyuan/conf.json"), r#"{"name":"order"}"#).unwrap();
+    let raw = source(
+        "Late,Item10,Item2,Item02",
+        &[
+            "AT&amp;T/Day2",
+            "AT&amp;T/Day10",
+            "AT&amp;T/Day11",
+            "AT&amp;T/&lt;demo&gt;/one",
+            "AT&amp;T/&lt;demo&gt;/two",
+            "AT&amp;amp;T/Day2",
+            "AT&amp;amp;T/Day10",
+        ],
+    );
+    fs::write(book.join(format!("{DOC}.sy")), raw.to_string()).unwrap();
+    fs::create_dir_all(data.join(".siyuan")).unwrap();
+    let config = json!({"version":1,"groups":{
+        "":["Late","offline","AT&T","AT&amp;T"],
+        "AT&T/":["AT&T/Day11","AT&T/hidden","AT&T/<demo>"],
+        "AT&T/<demo>/":["AT&T/<demo>/two","AT&T/<demo>/one"],
+        "AT&amp;T/":["AT&amp;T/Day10"],
+        "offline/":["offline/hidden"]
+    }});
+    fs::write(data.join(".siyuan/tag-sort.json"), config.to_string()).unwrap();
+    let profile = tmp.path().join("notes.sqlite");
+    let mut store = Store::open(&profile).unwrap();
+    store.import_workspace(&data).unwrap();
+    let db = Store::read_only(&profile).unwrap();
+    let tree = get(&db, json!({"sort":6}));
+    assert_eq!(
+        names(&tree),
+        ["Late", "AT&T", "AT&amp;T", "Item02", "Item2", "Item10"]
+    );
+    assert_eq!(tree[1]["count"], 0);
+    let children = &tree[1]["children"];
+    assert_eq!(names(children), ["Day11", "<demo>", "Day2", "Day10"]);
+    assert_eq!(children[1]["label"], "AT&amp;T/&lt;demo&gt;");
+    assert_eq!(names(&children[1]["children"]), ["two", "one"]);
+    assert_eq!(names(&tree[2]["children"]), ["Day10", "Day2"]);
+    assert_eq!(tree[2]["label"], "AT&amp;amp;T");
+    let auto = get(&db, json!({"sort":4}));
+    assert_eq!(auto[0]["name"], "AT&T");
+    assert_eq!(
+        names(&auto[0]["children"]),
+        ["<demo>", "Day2", "Day10", "Day11"]
+    );
+    assert_eq!(get(&db, json!({"sort":6})), tree);
+
+    // A standalone notebook has no shared ranking with this workspace.
+    // Once its last tagged note leaves the active set, use the order again.
+    let foreign = json!({"Type":"NodeDocument","ID":"20261130000003-doc0002","Spec":"2",
+        "Properties":{"title":"local","tags":"Local"},"Children":[]});
+    let id = store.import(1, vec![foreign.to_string()]).unwrap()[0];
+    let combined = get(&db, json!({"sort":6}));
+    assert_eq!(combined[0]["name"], "AT&T");
+    assert_eq!(combined[0]["children"], auto[0]["children"]);
+    store.trash(id, 1, true).unwrap();
+    assert_eq!(get(&db, json!({"sort":6})), tree);
+}

@@ -272,6 +272,9 @@ impl Scan {
                 }
             }
             scan.extras(root, true)?;
+            if let Some(path) = crate::workspace::tag_sort_file(root)? {
+                scan.resource(&path)?;
+            }
         }
         Ok(scan)
     }
@@ -384,6 +387,17 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
         changes: vec![],
         token: String::new(),
     };
+    // A locally saved order is an overlay. Never pull a source order over
+    // it, or treat this metadata as a missing attachment of a document.
+    let (order_revision, mut local_order): (i64, bool) = db
+        .query_row(
+            "SELECT revision, content IS NOT NULL FROM tag_order_state WHERE scope=?",
+            [workspace],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .unwrap_or_default();
+    hash.update(order_revision.to_le_bytes());
     let mut affected = false;
     let mut identical = true;
     {
@@ -393,7 +407,11 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
             let name: String = r.get(0)?;
             field(&mut hash, name.as_bytes());
             hash.update(r.get::<_, i64>(2)?.to_le_bytes());
-            let local = r.get::<_, bool>(3)?;
+            let local = if name == crate::tags::order::PATH {
+                std::mem::take(&mut local_order)
+            } else {
+                r.get::<_, bool>(3)?
+            };
             let original = Hash::from(Sha256::digest(
                 r.get_ref(1)?
                     .as_blob()
@@ -403,7 +421,7 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
             let incoming = source.resources.remove(&name);
             identical &= incoming == Some(original);
             if incoming != Some(original) || local {
-                affected |= !name.contains("/.siyuan/");
+                affected |= !name.contains("/.siyuan/") && name != crate::tags::order::PATH;
                 let detail = match (local, incoming) {
                     (true, Some(digest)) if digest == original => "本地资源已修改",
                     (true, _) => "本地与源资源冲突",
@@ -416,8 +434,20 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
     }
     identical &= source.resources.is_empty();
     for name in std::mem::take(&mut source.resources).into_keys() {
-        affected |= !name.contains("/.siyuan/");
-        preview.add("resource", name, "新增源资源");
+        affected |= !name.contains("/.siyuan/") && name != crate::tags::order::PATH;
+        let detail = if name == crate::tags::order::PATH && std::mem::take(&mut local_order) {
+            "本地与源标签排序冲突"
+        } else {
+            "新增源资源"
+        };
+        preview.add("resource", name, detail);
+    }
+    if local_order {
+        preview.add(
+            "resource",
+            crate::tags::order::PATH.to_owned(),
+            "本地新增标签排序",
+        );
     }
 
     let (jobs, matching, offered) =

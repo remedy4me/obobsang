@@ -205,6 +205,16 @@ enum Action {
         book: i64,
         date: String,
     },
+    TagOrder {
+        book: Option<i64>,
+    },
+    ReorderTag {
+        book: Option<i64>,
+        label: String,
+        target: String,
+        position: String,
+        token: String,
+    },
     PreviewTags {
         book: Option<i64>,
         change: obobsang::tags::TagChange,
@@ -620,6 +630,14 @@ fn run(
             json!(path)
         }
         Action::Daily { book, date } => json!(store.daily(book, &date)?),
+        Action::TagOrder { book } => json!(store.tag_order(book)?),
+        Action::ReorderTag {
+            book,
+            label,
+            target,
+            position,
+            token,
+        } => json!(store.reorder_tag(book, &label, &target, &position, &token)?),
         Action::PreviewTags { book, change } => json!(store.preview_tags(book, &change)?),
         Action::ApplyTags {
             book,

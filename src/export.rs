@@ -122,6 +122,7 @@ impl Store {
         )?;
         fs::create_dir(output)?;
         let mut moved = HashMap::new();
+        let order = crate::tags::order::overlay(&tx, book)?;
         let ocr = crate::ocr::export(&tx, workspace, book)?;
         if let Some(workspace) = workspace {
             let mut stmt = tx.prepare("SELECT id,source_path FROM books WHERE workspace=?")?;
@@ -140,6 +141,9 @@ impl Store {
             let mut rows = q.query([workspace])?;
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;
+                if path == crate::tags::order::PATH && order.is_some() {
+                    continue;
+                }
                 if path == "assets/ocr-texts.json" && ocr.is_some() {
                     continue;
                 }
@@ -188,6 +192,9 @@ impl Store {
                 config.to_string().as_bytes(),
             )?;
             self.write_book(book, &folder, output, &mut moved)?;
+        }
+        if let Some(bytes) = order {
+            write_file(output, crate::tags::order::PATH, &bytes)?;
         }
         if let Some(cache) = ocr {
             write_file(output, "assets/ocr-texts.json", &cache)?;

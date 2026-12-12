@@ -91,6 +91,21 @@ pub(crate) fn directory(path: &Path) -> Result<bool> {
     }
 }
 
+// Only import the known global metadata file. In particular, importing an
+// individual notebook never grants access to its parent directory's settings.
+pub(crate) fn tag_sort_file(data: &Path) -> Result<Option<PathBuf>> {
+    if !directory(&data.join(".siyuan"))? {
+        return Ok(None);
+    }
+    let path = data.join(crate::tags::order::PATH);
+    match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.len() <= 16 * 1024 * 1024 => Ok(Some(path)),
+        Ok(_) => Err(Error::Invalid("标签排序不是普通文件或超过 16 MiB")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 struct Loader<'a> {
     db: &'a Connection,
     root: PathBuf,
@@ -300,6 +315,9 @@ impl Store {
                 return Err(Error::Invalid("没有发现思源笔记本"));
             }
             loader.extras(&root)?;
+            if let Some(path) = tag_sort_file(&root)? {
+                loader.resource(&path)?;
+            }
             let riff = root.join("storage/riff");
             if directory(&riff)? {
                 loader.resources(&riff, 0)?;

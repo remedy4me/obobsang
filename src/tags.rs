@@ -50,7 +50,8 @@ pub(crate) fn collect(
 }
 
 // The final predicate includes escaped JSON keys in documents written by other tools.
-const CANDIDATES: &str = r"SELECT id,title,structure,book,revision FROM notes
+const CANDIDATES: &str = r"SELECT id,title,structure,book,revision,
+    coalesce((SELECT workspace FROM books WHERE id=notes.book),-book) FROM notes
     WHERE (?1 IS NULL OR book=?1) AND trash=0 AND structure IS NOT NULL
     AND (instr(structure,'TextMarkType') OR instr(structure,'tags') OR instr(structure,'\u'))
     ORDER BY id DESC";
@@ -75,7 +76,7 @@ fn tree(raw: &str) -> Result<Value> {
 pub(crate) fn documents(
     db: &Connection,
     book: Option<i64>,
-    mut visit: impl FnMut(i64, &str, &Value) -> Result<()>,
+    mut visit: impl FnMut(i64, &str, i64, &Value) -> Result<()>,
 ) -> Result<()> {
     let mut stmt = db.prepare_cached(CANDIDATES)?;
     let mut rows = stmt.query([book])?;
@@ -87,7 +88,7 @@ pub(crate) fn documents(
                 .as_str()
                 .map_err(|_| Error::Invalid("笔记结构无效"))?,
         )?;
-        visit(note, &title, &root)?;
+        visit(note, &title, row.get(5)?, &root)?;
     }
     Ok(())
 }
@@ -95,7 +96,7 @@ pub(crate) fn documents(
 pub(crate) fn markers(db: &Connection, book: Option<i64>) -> Result<Vec<Marker>> {
     let mut markers = Vec::new();
     let mut remaining = siyuan::MAX_DOCUMENT_BYTES;
-    documents(db, book, |note, title, root| {
+    documents(db, book, |note, title, _, root| {
         collect(root, "", &mut |block, label| {
             remaining = remaining
                 .checked_sub(96 + title.len() + block.len() + label.len())
@@ -114,6 +115,9 @@ pub(crate) fn markers(db: &Connection, book: Option<i64>) -> Result<Vec<Marker>>
 }
 
 mod mutate;
+pub(crate) mod order;
+pub(crate) mod order_file;
+pub use order::TagOrder;
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -171,6 +175,8 @@ pub struct TagNote {
 pub struct TagPreview {
     pub token: String,
     pub notes: Vec<TagNote>,
+    #[serde(skip)]
+    affected: order::Affected,
     pub total: usize,
 }
 #[derive(Debug, Serialize)]
@@ -195,11 +201,19 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
         DELETE FROM tag_undo WHERE token=(SELECT token FROM tag_undo WHERE note=old.id);
       END;"
     )?;
-    Ok(())
+    order::init(db)
 }
 
 const STALE: Error = Error::Invalid("预览范围、操作或笔记已变化，请重新预览");
 const EXPIRED: Error = Error::Invalid("操作已撤销或相关笔记已更改，无法整批撤销，可查看单篇历史");
+
+fn digest_token(hash: Sha256) -> String {
+    let mut token = String::with_capacity(64);
+    for b in hash.finalize() {
+        write!(token, "{b:02x}").expect("String write");
+    }
+    token
+}
 
 fn plan(db: &Connection, book: Option<i64>, change: &TagChange) -> Result<TagPreview> {
     change.validate()?;
@@ -208,6 +222,7 @@ fn plan(db: &Connection, book: Option<i64>, change: &TagChange) -> Result<TagPre
     let mut stmt = db.prepare_cached(CANDIDATES)?;
     let mut rows = stmt.query([book])?;
     let mut notes = Vec::new();
+    let mut affected = order::Affected::new();
     let mut total = 0;
     let now = blocks::stamp(db)?;
     while let Some(row) = rows.next()? {
@@ -216,9 +231,21 @@ fn plan(db: &Connection, book: Option<i64>, change: &TagChange) -> Result<TagPre
             .as_str()
             .map_err(|_| Error::Invalid("无效的文档结构"))?;
         let mut root = tree(raw)?;
+        let key = row.get::<_, i64>(5)?;
+        if matches!(change, TagChange::Remove { .. }) {
+            collect(&root, "", &mut |_, label| {
+                if change.replacement(&label).is_some() {
+                    affected.entry(key).or_default().insert(label);
+                }
+                Ok(())
+            })?;
+        }
         let count = mutate::apply(&mut root, change, &now)?;
         if count == 0 {
             continue;
+        }
+        if let TagChange::Rename { old, .. } = change {
+            affected.entry(key).or_default().insert(old.clone());
         }
         crate::unique_json::check(raw.trim_start_matches('\u{feff}'))?;
         let note = TagNote {
@@ -236,11 +263,10 @@ fn plan(db: &Connection, book: Option<i64>, change: &TagChange) -> Result<TagPre
     if notes.is_empty() {
         return Err(Error::Invalid("当前范围没有匹配的标签，请刷新列表"));
     }
-    let mut token = String::with_capacity(64);
-    for b in hash.finalize() {
-        write!(token, "{b:02x}").expect("String write");
-    }
+    order::bind(db, book, change, &mut affected, &mut hash)?;
+    let token = digest_token(hash);
     Ok(TagPreview {
+        affected,
         notes,
         total,
         token,
@@ -303,6 +329,7 @@ impl Store {
                 (note.id, &undo, revision),
             )?;
         }
+        order::apply(&tx, &undo, change, preview.affected)?;
         tx.commit()?;
         Ok(TagBatch {
             undo,
@@ -322,6 +349,7 @@ impl Store {
         if notes.is_empty() {
             return Err(EXPIRED);
         }
+        order::undo(&tx, token)?;
         for &(id, revision) in &notes {
             self.restore_revision(id, revision, revision - 1)?;
         }

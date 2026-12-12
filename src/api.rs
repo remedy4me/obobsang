@@ -12,6 +12,7 @@ mod order;
 mod paths;
 pub mod refs;
 mod tags;
+pub(crate) use tags::natural_labels;
 
 const BOOKS: &str = "/api/notebook/lsNotebooks";
 const EXISTS: &str = "/api/block/checkBlockExist";
