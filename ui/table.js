@@ -1,3 +1,5 @@
+import {choiceEditor} from "./av-choices.js";
+import {galleryCover} from "./av-cover.js";
 const $ = id => document.getElementById(id);
 
 // The active view belongs to this window. Reopening a database should not
@@ -9,7 +11,10 @@ export async function openTable(api, file) {
     if (dialog.open) return;
     const selected = selections.get(file.id);
     let table;
-    if (selected) {
+    if (file.mapping) {
+        const {view, gallery} = file.mapping;
+        table = await api(gallery ? "gallery_view" : "table_view", {id:file.id, view});
+    } else if (selected) {
         try {
             table = await api(selected.op, {id:file.id, view:selected.view});
         } catch {
@@ -64,8 +69,10 @@ function renderTable(api, file, table) {
     const identity = {id:file.id, revision:table.revision};
     const active = table.view;
     const gallery = table.gallery;
-    if (active) selections.set(file.id, {view:active, op:gallery ? "gallery_view" : "table_view"});
-    else selections.delete(file.id);
+    if (!file.mapping) {
+        if (active) selections.set(file.id, {view:active, op:gallery ? "gallery_view" : "table_view"});
+        else selections.delete(file.id);
+    }
     const changes = new Map();
     let sort = -1;
     let direction = 1;
@@ -83,8 +90,8 @@ function renderTable(api, file, table) {
         cards.style.setProperty("--card-width", gallery.width + "px");
         cards.classList.toggle("compact", gallery.compact);
         $("galleryNotice").textContent = gallery.has_rules
-            ? "画廊只读，暂未应用原视图分组和筛选规则。封面图片暂不显示。"
-            : "画廊只读，临时排序和筛选仅在当前窗口生效。封面图片暂不显示。";
+            ? "画廊只读，暂未应用原视图分组和筛选规则。"
+            : "画廊只读，临时排序和筛选仅在当前窗口生效。";
         sortField.replaceChildren(new Option("视图原序", "-1"), ...table.columns.map((c, index) =>
             new Option(c.name || c.kind, String(index))));
         directionButton.disabled = true;
@@ -101,7 +108,12 @@ function renderTable(api, file, table) {
         };
     }
     const nodes = table.rows.map(row => {
-        if (gallery) return galleryCard(row, table.columns, gallery);
+        if (gallery) {
+            const card = galleryCard(row, table.columns, gallery);
+            const cover = galleryCover(api, file, table, row);
+            if (cover) card.element.prepend(cover);
+            return card;
+        }
         const tr = document.createElement("tr");
         tr.dataset.row = row.id;
         const values = row.cells.map(cell => cell.text);
@@ -111,8 +123,21 @@ function renderTable(api, file, table) {
                 td.textContent = cell.text;
                 return;
             }
-            const input = document.createElement("input");
             const column = table.columns[index];
+            if (column.kind === "select" || column.kind === "mSelect") {
+                const selected = cell.selected ?? [];
+                const choice = choiceEditor(column, {...cell, selected}, names => {
+                    const text = JSON.stringify(names);
+                    if (text === JSON.stringify(selected)) changes.delete(choice);
+                    else changes.set(choice, {row:row.id, column:column.id, text});
+                    values[index] = names.join("、");
+                    choice.classList.toggle("modified",changes.has(choice));
+                    $("tableSave").disabled = !changes.size;
+                });
+                td.append(choice);
+                return;
+            }
+            const input = document.createElement("input");
             input.setAttribute("aria-label", column.name);
             input.value = cell.text;
             input.oninput = () => {
@@ -167,8 +192,27 @@ function renderTable(api, file, table) {
     name.parentElement.hidden = $("tableRenameView").hidden = $("tableAddView").hidden = !!gallery;
     $("tableRenameView").disabled = !active || !!gallery;
     $("tableAddView").disabled = !table.can_add_view || !!gallery;
-    chooser.replaceChildren(...table.views.map(v => new Option(v.name || "未命名视图", v.id)),
-        ...table.galleries.map(v => new Option((v.name || "未命名") + " · 画廊", v.id)));
+    const visible = file.mapping?.visible && new Set(file.mapping.visible);
+    const shown = view => !visible || visible.has(view.id) || view.id === active;
+    chooser.replaceChildren(...table.views.filter(shown).map(v => new Option(v.name || "未命名视图", v.id)),
+        ...table.galleries.filter(shown).map(v => new Option((v.name || "未命名") + " · 画廊", v.id)));
+    const remember = $("tableRemember");
+    remember.hidden = !file.remember || !active;
+    remember.disabled = Boolean(file.mapping?.explicit && active === file.mapping.view);
+    remember.textContent = remember.disabled ? "此块默认视图" : "设为此块默认视图";
+    remember.onclick = () => {
+        if (!file.remember || !active) return;
+        if (hasDraft()) {
+            error.textContent = "请先完成当前修改，再保存默认视图。";
+            return;
+        }
+        run(async () => {
+            await file.remember(active, table.revision);
+            Object.assign(file.mapping, {view:active, gallery:Boolean(gallery), explicit:true});
+            remember.textContent = "此块默认视图";
+            remember.disabled = true;
+        });
+    };
     chooser.value = active;
     chooser.disabled = !chooser.options.length;
 

@@ -9,7 +9,7 @@
             if (condition()) return;
             await new Promise(resolve => setTimeout(resolve, 50));
         }
-        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + [el("pluginError"),el("blockError"),el("titleError"),el("ocrError"),el("ocrStatus")].map(e=>e?.innerText || "").join(" "));
+        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + [el("pluginError"),el("blockError"),el("titleError"),el("ocrError"),el("ocrStatus"),el("tableError")].map(e=>e?.innerText || "").join(" "));
     }
     const finish = error => window.__TAURI__.core.invoke("finish", {error});
     try {
@@ -579,10 +579,48 @@
                 el("tableView").dispatchEvent(new Event("change"));
                 const gallery = () => document.querySelectorAll("#galleryCards .gallery-card");
                 await wait("gallery", () => gallery().length === 3 && !el("database").inert);
+                const coverReady = () => [...document.querySelectorAll("#galleryCards .gallery-cover img")].some(img => img.naturalWidth > 0);
+                await wait("load local card cover",coverReady);
                 input("tableFilter", "三体");
-                await wait("filter gallery", () => gallery().length === 1);
+                await wait("filter gallery", () => gallery().length === 1 && coverReady());
                 el("tableClose").click();
                 el("cancel").click();
+                await wait("release gallery images", () => !document.querySelector("#galleryCards .gallery-cover img"));
+                const dbNote = () => [...el("items").querySelectorAll("button")].find(b => b.textContent === "数据库");
+                const avBlock = () => el("reader").querySelector('button[data-block="20240208155914-zazoj5v"]');
+                await wait("database guide in tree", dbNote);
+                dbNote().click();
+                await wait("database block button", () => avBlock() && !el("editor").inert);
+                avBlock().click();
+                await wait("default block gallery", () => el("database").open && el("tableRemember").disabled &&
+                    !el("tableRemember").hidden && gallery().length === 3 && coverReady());
+                const tableID = "20240208155918-7wjzu7p";
+                const choice = () => el("tableRows").querySelector("button.av-choice[data-kind=mSelect]");
+                el("tableView").value = tableID;
+                el("tableView").dispatchEvent(new Event("change"));
+                await wait("switch block view", () => choice() && !el("database").inert && !el("tableRemember").disabled);
+                el("tableRemember").click();
+                await wait("persist block view", () => !el("database").inert && el("tableRemember").disabled);
+                el("tableClose").click();
+                avBlock().click();
+                await wait("reopen document preference", () => el("database").open && !el("database").inert &&
+                    el("tableView").value === tableID && choice()?.textContent === "科幻");
+                choice().click();
+                await wait("edit multiple choice", () => el("avChoiceDialog")?.open);
+                el("avChoiceClear").click();
+                el("avChoiceApply").click();
+                await wait("choice draft", () => !el("tableSave").disabled && choice().classList.contains("modified"));
+                el("tableSave").click();
+                await wait("save empty choices", () => !el("database").open);
+                avBlock().click();
+                await wait("open empty choice", () => el("database").open && choice()?.classList.contains("empty"));
+                choice().click();
+                await wait("select field again", () => el("avChoiceDialog")?.open);
+                el("avChoiceOptions").querySelector("input").click();
+                el("avChoiceApply").click();
+                await wait("restored choice", () => choice().textContent === "科幻" && !el("tableSave").disabled);
+                el("tableSave").click();
+                await wait("save restored choices", () => !el("database").open);
                 const icons = [...el("items").querySelectorAll("button")].find(b => b.textContent === "图标");
                 icons.click();
                 await wait("open icon note", () => el("title").value === "图标" && el("reader").querySelector("article"));

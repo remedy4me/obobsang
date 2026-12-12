@@ -36,6 +36,25 @@ enum Action {
         id: i64,
         revision: i64,
     },
+    DatabaseView {
+        id: i64,
+        revision: i64,
+        block: String,
+    },
+    SetDatabaseView {
+        id: i64,
+        revision: i64,
+        block: String,
+        file: i64,
+        file_revision: i64,
+        view: String,
+    },
+    GalleryCover {
+        id: i64,
+        revision: i64,
+        view: String,
+        row: String,
+    },
     GalleryView {
         id: i64,
         view: String,
@@ -437,6 +456,25 @@ fn run(
             note,
         } => json!(store.render_template_for(book, resource, note)?),
         Action::DynamicAnchors { id, revision } => json!(store.dynamic_anchors(id, revision)?),
+        Action::DatabaseView {
+            id,
+            revision,
+            block,
+        } => json!(store.database_view(id, revision, &block)?),
+        Action::SetDatabaseView {
+            id,
+            revision,
+            block,
+            file,
+            file_revision,
+            view,
+        } => json!(store.set_database_view(id, revision, &block, file, file_revision, &view)?),
+        Action::GalleryCover {
+            id,
+            revision,
+            view,
+            row,
+        } => json!(store.gallery_cover(id, revision, &view, &row)?),
         Action::GalleryView { id, view } => json!(store.gallery_view(id, &view)?),
         Action::Graph { id } => json!(store.graph(id)?),
         Action::AddTableRow {

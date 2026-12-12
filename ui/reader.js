@@ -216,7 +216,9 @@ export function reader(container, outline, jump, view, download, recognize) {
             if (kind === "NodeAttributeView") {
                 const btn = document.createElement("button");
                 btn.textContent = "打开数据库 ↗";
-                btn.onclick = () => view(node.AttributeViewID);
+                if (node.ID) btn.dataset.block = node.ID;
+                btn.dataset.av = node.AttributeViewID || "";
+                btn.onclick = () => view(node.AttributeViewID, node.ID);
                 return btn;
             }
             if (kind?.endsWith("Marker") || kind === "NodeKramdownSpanIAL" || kind === "NodeKramdownBlockIAL") return document.createTextNode("");

@@ -1,0 +1,22 @@
+.gallery-cover{
+    display:grid;
+    place-items:center;
+    position:relative;
+    width:100%;
+    aspect-ratio:4 / 3;
+    overflow:hidden;
+    border-radius:7px;
+    color:var(--muted);
+    background:var(--side);
+    font-size:12px;
+    text-align:center;
+}
+.gallery-cover img{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+}
+.gallery-cover.fit img{object-fit:contain}
+#galleryCards.compact .gallery-cover{flex-basis:100%}

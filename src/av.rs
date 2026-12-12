@@ -1,3 +1,12 @@
+#[path = "av_block.rs"]
+mod block_view;
+pub use block_view::DatabaseView;
+#[path = "av_cover.rs"]
+mod cover;
+pub(crate) use cover::CoverCache;
+pub use cover::CoverSettings;
+#[path = "av_choices.rs"]
+mod choices;
 use crate::{Error, Result, Store, blocks};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
@@ -7,17 +16,22 @@ type Labels = HashMap<(String, String), String>;
 
 #[derive(Serialize, Debug)]
 pub struct Column {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
     pub id: String,
     pub name: String,
     pub kind: String,
 }
 #[derive(Serialize, Debug)]
 pub struct Cell {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub selected: Vec<String>,
     pub text: String,
     pub editable: bool,
 }
 #[derive(Serialize, Debug)]
 pub struct Row {
+    pub has_cover: bool,
     pub id: String,
     pub cells: Vec<Cell>,
 }
@@ -28,6 +42,7 @@ pub struct TableView {
 }
 #[derive(Serialize, Debug)]
 pub struct Gallery {
+    pub cover: Option<CoverSettings>,
     pub width: u64,
     pub compact: bool,
     pub full_rows: Vec<String>,
@@ -152,6 +167,7 @@ fn gallery_settings(view: &Value) -> Gallery {
         .unwrap_or(preset)
         .clamp(140, 600);
     Gallery {
+        cover: cover::settings(view),
         width,
         compact: config["cardLayout"] == 1,
         full_rows: array(&config["fields"])
@@ -566,17 +582,27 @@ impl Store {
         for field in &ordered {
             let key = &field["key"];
             columns.push(Column {
+                options: choices::options(key),
                 id: text(&key["id"]).into(),
                 kind: text(&key["type"]).into(),
                 name: text(&key["name"]).into(),
             });
         }
+        let primary = fields
+            .iter()
+            .find(|f| f["key"]["type"] == "block")
+            .map(|f| text(&f["key"]["id"]));
+        let catalogs: Vec<_> = ordered
+            .iter()
+            .map(|field| choices::catalog(&field["key"]))
+            .collect();
         let mut rows: Vec<Row> = order
             .into_iter()
             .map(|row| {
                 let values = ordered
                     .iter()
-                    .map(|field| {
+                    .enumerate()
+                    .map(|(i, field)| {
                         let key = &field["key"];
                         let cell = cells
                             .get(&(text(&key["id"]), row))
@@ -595,17 +621,23 @@ impl Store {
                         };
                         Cell {
                             text: value,
-                            editable: !gallery && is_editable(cell),
+                            selected: choices::selected(cell),
+                            editable: !gallery
+                                && ((cell["type"] == key["type"] && is_editable(cell))
+                                    || primary.is_some_and(|key| cells.contains_key(&(key, row)))
+                                        && choices::editable(key, cell, catalogs[i].as_ref())),
                         }
                     })
                     .collect();
                 Row {
+                    has_cover: false,
                     id: row.into(),
                     cells: values,
                 }
             })
             .collect();
-        if gallery {
+        if let Some(view) = gallery_view {
+            cover::mark(self, id, revision, &doc, view, &mut rows);
             sort_cards(&mut rows, &columns, sorts);
             columns.truncate(visible);
             for row in &mut rows {
@@ -679,7 +711,13 @@ impl Store {
         if current != revision {
             return Err(Error::Conflict);
         }
-        if edits.is_empty() || edits.len() > 4096 {
+        let mut unique = HashSet::new();
+        if edits.is_empty()
+            || edits.len() > 4096
+            || edits
+                .iter()
+                .any(|edit| !unique.insert((&edit.column, &edit.row)))
+        {
             return Err(invalid());
         }
         let now: i64 = self.0.query_row(
@@ -690,6 +728,9 @@ impl Store {
         for edit in edits {
             if edit.text.contains('\0') || edit.text.len() > 1024 * 1024 {
                 return Err(invalid());
+            }
+            if choices::apply(&self.0, &mut doc, &edit, now)? {
+                continue;
             }
             let field = doc["keyValues"]
                 .as_array_mut()

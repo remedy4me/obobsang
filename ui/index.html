@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
+<title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="av-choices.css"><link rel="stylesheet" href="av-cover.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
 <link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><link rel="stylesheet" href="ocr.css"><link rel="stylesheet" href="rich.css"><link rel="stylesheet" href="title-edit.css"><link rel="stylesheet" href="table-edit.css"><link rel="stylesheet" href="math.css"><link rel="stylesheet" href="inline-edit.css">
 <script type="module" src="app.js"></script></head>
 <body>
@@ -59,6 +59,7 @@
 <div class="row"><h3 id="tableName"></h3><button id="tableClose">关闭</button></div>
 <div class="row" id="tableViewTools">
 <select id="tableView" aria-label="切换数据库视图"></select>
+<button id="tableRemember" hidden>设为此块默认视图</button>
 <label><input id="tableViewName" aria-label="视图名称" placeholder="输入新视图名" maxlength="256"></label>
 <button id="tableAddView">＋ 新建视图</button><button id="tableRenameView">重命名</button>
 </div>

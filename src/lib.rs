@@ -54,7 +54,7 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
-pub struct Store(Connection);
+pub struct Store(Connection, av::CoverCache);
 #[derive(Debug, Serialize)]
 pub struct Link {
     pub id: i64,
@@ -114,7 +114,7 @@ impl Store {
         let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;")?;
         backup::verify(&db)?;
-        Ok(Self(db))
+        Ok(Self(db, Default::default()))
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
@@ -182,7 +182,7 @@ impl Store {
         local_sync::init(&tx)?;
         plugins::init(&tx)?;
         tx.commit()?;
-        Ok(Self(db))
+        Ok(Self(db, Default::default()))
     }
     pub fn books(&self) -> Result<Vec<Book>> {
         let mut q = self

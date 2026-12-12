@@ -17,7 +17,7 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
@@ -134,7 +134,21 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
         await refresh();
     }
     focusBlock(targetId);
-}), avId => queue(async () => {
+}), (avId,block) => transition(async () => {
+    if (block) {
+        const key = {...identity(), block};
+        const mapping = await api("database_view", key);
+        const remember = note.trash ? null : async (view, version) => {
+            if (note?.id !== key.id || dirty || note.revision !== key.revision) {
+                throw new Error("文档已变化，请重新打开数据库块。");
+            }
+            const revision = await api("set_database_view", {...key, file:mapping.file, file_revision:version, view});
+            note.revision = key.revision = revision;
+            $("status").textContent = "已保存此块的默认视图";
+            queue(() => refresh());
+        };
+        return openTable(api, {id:mapping.file, mapping, remember});
+    }
     const resources = await api("resources", {book:note.book});
     const file = resources.find(r => ("/" + r.path).endsWith("/storage/av/" + avId + ".json"));
     if (file) await openTable(api,file);

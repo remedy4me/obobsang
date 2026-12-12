@@ -159,7 +159,7 @@ fn jpeg(data: &[u8]) -> Result<()> {
 // Tesseract's ProcessPagesInternal treats *unrecognized* input as a list
 // of filenames. Require the exact Leptonica PNG/JPEG signatures up front.
 // The native decoder validates CRCs and compressed pixel data after dispatch.
-fn image(data: &[u8]) -> Result<Cow<'_, [u8]>> {
+pub(crate) fn image(data: &[u8]) -> Result<Cow<'_, [u8]>> {
     if data.len() > MAX_INPUT {
         return Err(Error::Invalid("OCR 图片不得超过 2,000,000 字节"));
     }
