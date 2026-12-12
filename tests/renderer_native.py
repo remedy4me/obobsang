@@ -55,7 +55,9 @@ def sanitize(response):
     assert conf["lang"] == "zh-CN" and not conf["keymap"]
     conf.update(serverAddrs=[], api={"token": ""}, logLevel="info",
                 snippet={"enabledJS": False, "enabledCSS": False})
-    conf["ai"] = {"providers": [], "embedding": {"enabled": False}, "mcp": {"servers": []}}
+    conf.pop("ai", None)
+    for key in ("aiModelId","reasoningEffort"):
+        conf["ocr"].pop(key, None)
     conf["system"].update(id="", name="", osPlatform="", downloadInstallPkg=False,
                           disabledFeatures=["ai", "ai-unrestricted-providers"])
     conf["editor"]["plantUMLServePath"] = ""
@@ -87,6 +89,10 @@ def shortcuts():
     for name, digit in re.findall(r'(\w+): "(\d)"', dock):
         current["general"][name] = "⌥" + digit
     current["editor"]["general"].update(redo="⌘Y", selectToPageStart="⇧⌘Home", selectToPageEnd="⇧⌘End")
+    for key in ("agentChat", "agentSend"):
+        current["general"].pop(key, None)
+    for key in ("ai", "aiWriting"):
+        current["editor"]["general"].pop(key, None)
     assert current["general"]["fileTree"] == "⌥1"
     return current
 
@@ -182,6 +188,11 @@ def compare(base, probe):
         if path == "setting/getSection" and native["data"]:
             n, a = native["data"], actual["data"]
             namespace = args["namespace"]
+            # The Tauri profile omits the disabled provider namespace.
+            assert n["conf"].pop("ai", None) is None
+            if namespace == "ocr":
+                for key in ("aiModelId", "reasoningEffort"):
+                    assert n["conf"]["ocr"].pop(key) == ""
             if namespace == "system":
                 n["conf"]["api"]["token"] = ""
                 n["conf"]["system"].update(id="", name="", osPlatform="", downloadInstallPkg=False,

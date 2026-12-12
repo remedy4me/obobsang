@@ -127,7 +127,6 @@ impl RendererConfig {
                 | "sync"
                 | "search"
                 | "flashcard"
-                | "ai"
                 | "ocr"
                 | "secrets"
                 | "variables"

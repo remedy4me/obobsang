@@ -32,7 +32,9 @@ fn bootstrap_is_offline_redacted_and_read_only() {
     assert_eq!(v["appearance"]["lang"], "zh-CN");
     assert_eq!(v["system"]["kernelVersion"], "3.9.0-beta.11");
     assert_eq!(v["system"]["disabledFeatures"][0], "ai");
-    assert_eq!(v["ai"]["providers"], json!([]));
+    assert!(v.get("ai").is_none());
+    assert!(v["ocr"].get("aiModelId").is_none());
+    assert!(v["ocr"].get("reasoningEffort").is_none());
     for path in [
         "/system/id",
         "/system/homeDir",

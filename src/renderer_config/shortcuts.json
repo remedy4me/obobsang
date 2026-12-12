@@ -20,8 +20,6 @@
     "stickSearch": "⇧⌘F",
     "replace": "⌘R",
     "closeTab": "⌘W",
-    "agentChat": "",
-    "agentSend": "⌘↩",
     "flashcardReviewAll": "",
     "config": "⌥P",
     "dataHistory": "⌥H",
@@ -143,12 +141,10 @@
       "copyText": "",
       "exitFocus": "",
       "focusBreadcrumb": "⌥⇧B",
-      "ai": "",
       "switchReadonly": "",
       "switchAdjust": "",
       "rtl": "",
       "ltr": "",
-      "aiWriting": "",
       "openInNewTab": ""
     },
     "insert": {

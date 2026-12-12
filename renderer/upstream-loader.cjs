@@ -1,6 +1,7 @@
 // Only transform the build in memory. No changes to the SiYuan checkout.
 module.exports = function edit(source) {
     const file=this.resourcePath.replaceAll("\\","/").split("/src/").at(-1);
+    source = require("./no-ai.cjs")(file, source);
     source = require("./platform.cjs")(file, source);
     source = require("./workspace.cjs")(file, source);
     if(file==="assets/scss/base.scss") {

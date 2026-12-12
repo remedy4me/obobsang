@@ -1,12 +1,3 @@
-// Optional integration hooks in the desktop build have no backing AI service.
-module.exports=Object.freeze({
-    restorePendingBuiltinAIRequests() {},
-    destroyAIEditor() {},
-    mountBuiltinAIHistoryEntry() {},
-    registerAiTab() {},
-    getReasoningEffortOptions:()=>[],
-    getBuiltinAIModels:()=>[],
-    isBuiltinAIModelID:()=>false,
-    subscribeBuiltinAIAccount:()=>()=>{},
-    aiConfigApi:Object.freeze({}),
-});
+// Fallback for webpack's deny-list. No service, actions, UI or event listeners.
+// The static test also checks that the renderer no longer imports these hooks.
+module.exports = Object.freeze({});

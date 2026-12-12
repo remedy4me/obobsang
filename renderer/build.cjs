@@ -8,14 +8,17 @@ const from = createRequire(path.join(source,"package.json"));
 const upstream = from("./package.json");
 if (upstream.version !== "3.9.0-beta.11") throw Error("Expected SiYuan 3.9.0-beta.11");
 const webpack = from("webpack");
-const out = path.join(__dirname,"dist");
+const target = path.join(__dirname,"dist");
+const stage = fs.mkdtempSync(path.join(__dirname,".work","build-"));
+const out = path.join(stage,"dist");
+const exclude = require("./no-ai.cjs");
 const desktop = "stage/build/desktop";
 const cfg = from("./webpack.desktop.js")({}, {mode:"production"});
 cfg.context = source;
 cfg.output = {...cfg.output, path:path.join(out,desktop)};
 cfg.resolveLoader = {modules:[path.join(source,"node_modules")]};
 cfg.module.rules.unshift({
-    test:/\.(ts|scss)$/,
+    test:/\.(?:ts|scss|js)$/,
     include:[path.join(source,"src")],
     enforce:"pre",
     loader:path.join(__dirname,"upstream-loader.cjs")
@@ -50,19 +53,33 @@ compiler.run((error, stats)=>{
     fs.writeFileSync(html,sourceHTML.replace("<head>",'<head><script src="/bridge.js"></script>'));
     for(const item of ["appearance/themes","appearance/icons/litheness","appearance/fonts","appearance/emojis/conf.json",
         "appearance/LICENSE","stage/icon.svg","stage/icon.png","stage/protyle","stage/images"]) {
-        fs.cpSync(path.join(source,item),path.join(out,item),{recursive:true});
+        fs.cpSync(path.join(source,item),path.join(out,item),{recursive:true,filter:exclude.copy});
     }
     const languages=path.join(out,"appearance/langs");
     fs.mkdirSync(languages,{recursive:true});
     for(const locale of fs.readdirSync(path.join(source,"appearance/langs"))) {
         if(!/^[a-zA-Z-]+\.json$/.test(locale)) continue;
         const json=JSON.parse(fs.readFileSync(path.join(source,"appearance/langs",locale),"utf8"));
-        for(const key of Object.keys(json)) {
-            if (/^(?:ai(?:[A-Z]|$)|builtinAI|chatGPT|openAI|agent(?:[A-Z]|$))/.test(key)) delete json[key];
-        }
+        exclude.language(json);
         fs.writeFileSync(path.join(languages,locale),JSON.stringify(json));
     }
     fs.copyFileSync(path.join(__dirname,"bridge.js"),path.join(out,"bridge.js"));
+    exclude.assets(out,source);
+    // Never overlay an older distribution. Old chunks or provider images
+    // must not survive a rebuild when their sources have been excluded.
+    const previous=path.join(stage,"previous");
+    if(fs.existsSync(target)) {
+        if(!fs.lstatSync(target).isDirectory() ||
+           !fs.readFileSync(path.join(target,desktop,"index.html"),"utf8").includes('src="/bridge.js"'))
+            throw Error("Move the unrecognised renderer/dist directory aside before building");
+        fs.renameSync(target,previous);
+    }
+    try { fs.renameSync(out,target); }
+    catch(error) {
+        if(fs.existsSync(previous))fs.renameSync(previous,target);
+        throw error;
+    }
+    fs.rmSync(stage,{recursive:true});
     console.log(stats.toString({all:false,timings:true,errors:true,warnings:true,colors:false}).slice(-1500));
     console.log("Compiled",upstream.version,[...used].filter(n=>n.startsWith("src/")).length,"upstream modules");
 });
