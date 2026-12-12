@@ -16,7 +16,7 @@ const formats = new Map(Object.entries({
 }));
 const mediaTypes = new Map(Object.entries({
     png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", gif:"image/gif",
-    webp:"image/webp", wav:"audio/wav", mp3:"audio/mpeg", mp4:"video/mp4", webm:"video/webm"
+    webp:"image/webp"
 }));
 
 // Extract only a local block ID. No part of the original URI is navigated.
@@ -106,13 +106,14 @@ function language(node) {
     } catch { return ""; }
 }
 
-export function reader(container, outline, jump, view, download, recognize, pdf) {
+export function reader(container, outline, jump, view, download, recognize, pdf, playback) {
     const title = document.getElementById("richTitle");
     const urls = new Set();
     let observer;
     let generation = 0;
     function reset() {
         generation++;
+        playback?.reset();
         title?.replaceChildren();
         document.getElementById("richSourceDialog")?.close();
         observer?.disconnect();
@@ -125,6 +126,7 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
     }
     function render(doc, resources, toggle, titleNodes, headingNumbers = {}, databases = {}) {
         reset();
+        if (toggle) playback?.bind(doc);
         renderTitle(title,titleNodes,node => mark(node,jump));
         const session = generation;
         const assets = new Map();
@@ -139,10 +141,8 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
                 loading.get(entry.target)?.();
             }
         }, {root:container, rootMargin:"300px"});
-        function media(node) {
-            const src = node.Type === "NodeImage" ?
-                node.Children?.find(c => c.Type === "NodeLinkDest")?.Data :
-                /\bsrc=["']([^"']+)["']/.exec(node.Data)?.[1];
+        function image(node) {
+            const src = node.Children?.find(c => c.Type === "NodeLinkDest")?.Data;
             const holder = document.createElement("span");
             holder.textContent = src || "附件";
             if (typeof src !== "string") return holder;
@@ -157,10 +157,8 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
                     if (generation !== session) return;
                     const url = URL.createObjectURL(new Blob([data], {type:mime}));
                     urls.add(url);
-                    const kind = mime.split("/")[0];
-                    const child = document.createElement(kind === "image" ? "img" : kind);
-                    if (kind === "image") child.alt = key;
-                    else { child.controls = true; child.preload = "metadata"; }
+                    const child = document.createElement("img");
+                    child.alt = key;
                     child.onerror = () => holder.textContent = "无法显示附件 · " + key;
                     child.src = url;
                     holder.replaceChildren(child);
@@ -184,6 +182,10 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
         const tableCells = new WeakMap();
         function build(node) {
             const kind = node.Type;
+            if (playback && toggle) {
+                const control=playback.render(node);
+                if (control) return control;
+            }
             if (pdf && toggle && ["NodeTextMark","NodeLink","NodeFileAnnotationRef"].includes(kind)) {
                 const button = pdfLink(node,assets,pdf);
                 if (button) return kind === "NodeTextMark" ? mark(node,jump,button) : button;
@@ -220,7 +222,8 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
                     return mark({TextMarkAHref:href,TextMarkTextContent:label},jump);
                 }
             }
-            if (["NodeImage","NodeAudio","NodeVideo"].includes(kind)) return media(node);
+            if (kind === "NodeImage") return image(node);
+            if (["NodeAudio","NodeVideo"].includes(kind)) return document.createTextNode("〔媒体不可用〕");
             if (kind === "NodeAttributeView") {
                 const btn = document.createElement("button");
                 const database = databases[node.AttributeViewID];

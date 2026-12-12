@@ -27,6 +27,7 @@ pub mod math;
 pub mod math_edit;
 pub mod mcp;
 pub mod md_import;
+pub mod media;
 pub mod native_history;
 pub mod navigation;
 mod notebook;

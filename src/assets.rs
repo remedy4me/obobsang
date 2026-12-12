@@ -102,8 +102,9 @@ impl Store {
                    {"Type":"NodeCloseBracket"},{"Type":"NodeOpenParen"},{"Type":"NodeLinkDest","Data":path},{"Type":"NodeCloseParen"}
                 ]}]);
             }
-            "mp4" | "webm" | "wav" | "mp3" => {
-                let video = matches!(suffix.as_str(), "mp4" | "webm");
+            _ if crate::media::source_mime(&path).is_some() => {
+                let video =
+                    crate::media::source_mime(&path).is_some_and(|mime| mime.starts_with("video/"));
                 let tag = if video { "video" } else { "audio" };
                 block["Type"] = json!(if video { "NodeVideo" } else { "NodeAudio" });
                 block["Data"] = json!(format!(

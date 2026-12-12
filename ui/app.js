@@ -26,6 +26,7 @@ import {openGraph} from "./graph.js";
 import {ocrDialog} from "./ocr.js";
 import {liveEditor} from "./live-editor.js";
 import {reader} from "./reader.js";
+import {mediaReader} from "./media.js";
 import {insertDatabase} from "./av-create.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
@@ -40,7 +41,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify,restart));
 const bookChanges = new Set(["change_book","change_assets","workspace","import_package","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"duplicate","apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"media_mark","duplicate","apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -289,6 +290,20 @@ async function openDatabaseBlock(block) {
     return openTable(api, {id:mapping.file, mapping, remember, context:key});
 }
 
+const playback = mediaReader({
+    api, identity:()=>note && !note.trash && !inactiveNote() ? identity() : null,
+    bytes:args=>window.__TAURI__.core.invoke("media_bytes",args),
+    download:id=>queue(async()=>notify("已保存到 "+await api("download",{id}))),
+    save:args=>transition(async()=>{
+        if (!note || note.id!==args.id || note.revision!==args.revision || note.trash || inactiveNote())
+            throw Error("文档已更新，请重新打开后记录。");
+        await api("media_mark",args);
+        await show(args.id);
+        await refresh();
+        $("reader").scrollTop = $("reader").scrollHeight;
+        notify("已在文末添加时间标记");
+    })
+});
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
     const from = dock.capture();
     const id = await api("resolve", {id:note.id, target:targetId});
@@ -318,7 +333,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
             await refresh();
         }));
     });
-});
+}, playback);
 
 function hasDynamicAnchor(node) {
     return node.TextMarkBlockRefSubtype === "d" || !!node.Children?.some(hasDynamicAnchor);

@@ -702,6 +702,19 @@ enum Action {
         revision: i64,
         version: i64,
     },
+    MediaInfo {
+        id: i64,
+        revision: i64,
+        path: Vec<usize>,
+    },
+    MediaMark {
+        id: i64,
+        revision: i64,
+        path: Vec<usize>,
+        token: String,
+        ms: u64,
+        caption: String,
+    },
     PreviewHtml {
         id: i64,
         revision: i64,
@@ -1531,6 +1544,15 @@ fn run(
             revision,
             version,
         } => json!(store.restore(id, revision, version)?),
+        Action::MediaInfo { id, revision, path } => json!(store.media_info(id, revision, &path)?),
+        Action::MediaMark {
+            id,
+            revision,
+            path,
+            token,
+            ms,
+            caption,
+        } => json!(store.media_mark(id, revision, &path, &token, ms, &caption)?),
         Action::PreviewHtml { id, revision, tree } => {
             json!(store.preview_html(id, revision, tree)?)
         }
@@ -1621,6 +1643,25 @@ async fn attach(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Resu
         let state: State<'_, Mutex<Store>> = app.state();
         let db = state.lock().map_err(|_| "数据库已锁定")?;
         db.attach(id, revision, &name, &bytes)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn media_bytes(
+    app: tauri::AppHandle,
+    id: i64,
+    revision: i64,
+    path: Vec<usize>,
+    token: String,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state: State<'_, Mutex<Store>> = app.state();
+        let db = state.lock().map_err(|_| "数据库已锁定")?;
+        db.media_bytes(id, revision, &path, &token)
+            .map(tauri::ipc::Response::new)
             .map_err(|e| e.to_string())
     })
     .await
@@ -1853,6 +1894,17 @@ fn main() {
                             .unwrap();
                         window
                             .eval(include_str!("../tests/duplicate_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_MEDIA") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.mediaFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/media_desktop.js"))
                             .unwrap();
                     }
                     return;
@@ -2218,13 +2270,19 @@ fn main() {
             dispatch,
             attach,
             asset,
+            media_bytes,
             finish,
             instance_step,
             change_sync_fixture
         ]);
     #[cfg(not(feature = "smoke"))]
-    let builder =
-        builder.invoke_handler(tauri::generate_handler![open_note, dispatch, attach, asset]);
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        open_note,
+        dispatch,
+        attach,
+        asset,
+        media_bytes
+    ]);
     builder
         .setup(move |app| {
             let base = profile_path(app.path().app_local_data_dir()?);
