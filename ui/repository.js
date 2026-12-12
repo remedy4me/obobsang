@@ -1,3 +1,5 @@
+import {openTransfer} from "./transfers.js";
+
 function element(tag, id, text) {
     const node = document.createElement(tag);
     if (id) node.id = id;
@@ -30,11 +32,24 @@ export function openRepository(api, book, bookName) {
     const header = element("div");
     header.className = "row";
     const close = button("repoClose", "关闭");
-    header.append(element("h3", "repoTitle", "离线加密仓库"), close);
+    header.append(element("h3", "repoTitle", "加密仓库"), close);
     const modes = element("div", "repoModes");
     const create = button("repoCreate", "创建加密快照");
     const restore = button("repoRestore", "恢复到新目录");
-    modes.append(create, restore);
+    const dav = button("repoWebdav", "WebDAV");
+    const notebook = button("repoNotebook", "笔记本转换");
+    notebook.hidden = dav.hidden = true;
+    modes.append(create, restore, dav, notebook);
+    api("transfer", {request:{kind:"supported"}}).then(support => {
+        dav.hidden = false;
+        notebook.hidden = !support.notebooks;
+        for (const item of [dav, notebook]) item.onclick = () => {
+            if (busy || !panel.open) return;
+            clearSecrets();
+            panel.close();
+            openTransfer(api, item === notebook, support.downloads);
+        };
+    }).catch(() => {});
 
     const scope = element("p", "repoScope");
     const warning = element("p", "repoWarning",
@@ -121,7 +136,7 @@ export function openRepository(api, book, bookName) {
     function lock(active) {
         busy = active;
         panel.setAttribute("aria-busy", String(active));
-        close.disabled = restore.disabled = active;
+        dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
         create.disabled = active || !book;
         submit.disabled = secret.input.disabled = active;
         previous.input.disabled = active || !creating;

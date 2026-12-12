@@ -40,6 +40,17 @@ pub struct Head {
     pub catalog_current: bool,
 }
 
+/// Read-only review of a verified upload. Bind confirmation to the exact
+/// source and destination, even on the first upload to an empty directory.
+#[derive(Serialize, Debug)]
+pub struct UploadReview {
+    pub local: String,
+    pub files: usize,
+    pub bytes: u64,
+    pub remote: Head,
+    pub confirmation: String,
+}
+
 #[derive(Serialize, Debug)]
 pub struct Published {
     pub latest: String,
@@ -187,6 +198,15 @@ impl Remote {
     /// Download and verify the latest snapshot into a new encrypted repository.
     /// Restoring a plaintext workspace is a separate, explicit operation.
     pub fn pull(&self, output: &Path, secret: &str) -> Result<Head> {
+        self.pull_inner(output, secret, None)
+    }
+
+    /// Require the same revision the user reviewed before downloading.
+    pub fn pull_checked(&self, output: &Path, secret: &str, expected: &str) -> Result<Head> {
+        self.pull_inner(output, secret, Some(expected))
+    }
+
+    fn pull_inner(&self, output: &Path, secret: &str, expected: Option<&str>) -> Result<Head> {
         if !cfg!(target_os = "linux") {
             return Err(Error::Invalid("此平台暂不支持无覆盖原子发布仓库目录"));
         }
@@ -215,7 +235,10 @@ impl Remote {
         let cipher = key(secret)?;
         let dav = self.session();
         dav.available()?;
-        let state = dav.state()?;
+        let state = match expected {
+            Some(token) => dav.expected(token)?,
+            None => dav.state()?,
+        };
         let id = state
             .head
             .latest
@@ -245,9 +268,50 @@ impl Remote {
     /// Publish the local tip. For a new remote, pass "empty"; otherwise use
     /// the token from the pull of the base snapshot. No automatic rebase.
     pub fn push(&self, repo: &Path, secret: &str, expected: &str) -> Result<Published> {
+        self.push_inner(repo, secret, expected, None)
+    }
+
+    pub fn review_upload(&self, repo: &Path, secret: &str, expected: &str) -> Result<UploadReview> {
         let cipher = key(secret)?;
         let local = Source::read(repo, &cipher)?;
-        let dav = self.session();
+        let remote = self.review_base(&self.session(), expected, &local, &cipher)?;
+        Ok(UploadReview {
+            local: local.index.id.clone(),
+            files: local.index.count,
+            bytes: local.index.size,
+            remote,
+            confirmation: self.confirmation(&local, expected),
+        })
+    }
+
+    pub fn push_checked(
+        &self,
+        repo: &Path,
+        secret: &str,
+        expected: &str,
+        confirmation: &str,
+    ) -> Result<Published> {
+        self.push_inner(repo, secret, expected, Some(confirmation))
+    }
+
+    fn confirmation(&self, local: &Source<'_>, expected: &str) -> String {
+        let mut hash = Sha256::new();
+        hash.update(digest(self.base.as_bytes()));
+        hash.update(digest(expected.as_bytes()));
+        hash.update(digest(&local.packed));
+        for obj in &local.objects {
+            hash.update(obj.encoded);
+        }
+        hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+
+    fn review_base(
+        &self,
+        dav: &Session<'_>,
+        expected: &str,
+        local: &Source<'_>,
+        cipher: &Aes256Gcm,
+    ) -> Result<Head> {
         let state = dav.expected(expected)?;
         condition(state.reference.as_ref())?;
         condition(state.catalog.as_ref())?;
@@ -257,9 +321,26 @@ impl Remote {
             if !state.head.catalog_current && local.index.id != base {
                 return Err(Error::Invalid("请先重新发布当前快照以修复 WebDAV 历史列表"));
             }
-            local.verify_base(&dav, base, &cipher)?;
+            local.verify_base(dav, base, cipher)?;
         }
         dav.available()?;
+        Ok(state.head)
+    }
+
+    fn push_inner(
+        &self,
+        repo: &Path,
+        secret: &str,
+        expected: &str,
+        confirmation: Option<&str>,
+    ) -> Result<Published> {
+        let cipher = key(secret)?;
+        let local = Source::read(repo, &cipher)?;
+        if confirmation.is_some_and(|value| value != self.confirmation(&local, expected)) {
+            return Err(Error::Invalid("已预览的仓库发生变化，请核对后重试"));
+        }
+        let dav = self.session();
+        self.review_base(&dav, expected, &local, &cipher)?;
         dav.prepare()?;
         dav.probe()?;
         let mut lease = dav.acquire()?;

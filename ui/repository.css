@@ -20,3 +20,21 @@
 #repoDialog #repoHistoryHelp,#repoDialog #repoDetails{font-size:13px;color:var(--muted)}
 #repoDialog #repoSnapshot{display:block;margin-top:6px;width:100%;background:var(--side)}
 #repoList{background:var(--active);margin-bottom:12px;width:100%}
+#repoModes{flex-wrap:wrap;gap:3px}
+#repoModes button{flex-basis:105px}
+#transferDialog{width:min(93vw,600px);max-height:90vh;overflow:auto}
+#transferDialog h3{margin:10px 0}
+#transferModes{display:flex;border-radius:9px;background:var(--side);padding:4px}
+#transferModes button{flex:1}
+#transferModes [aria-pressed=true]{background:var(--active);font-weight:600}
+#transferDialog p{line-height:1.6;overflow-wrap:anywhere;margin:9px 0}
+#transferDialog p:empty{display:none}
+#transferNotice{font-size:13px;color:var(--muted);padding-left:10px;border-left:3px solid #bc783e}
+#transferDialog label{display:block;font-weight:500;margin:12px 0}
+#transferDialog input{display:block;width:100%;margin-top:5px;border:1px solid var(--line);background:var(--paper)}
+#transferReview,#transferResult{padding:6px 14px;border-radius:9px;background:var(--side);margin:12px 0}
+#transferResult button{margin:6px 0 0;background:var(--active)}
+#transferSubmit{flex:1;background:var(--accent);color:white;padding:10px}
+#transferError{color:#b04530}
+#transferDialog[aria-busy=true]{cursor:progress}
+@media(prefers-color-scheme:dark){#transferError{color:#f8a193}}

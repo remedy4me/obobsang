@@ -12,6 +12,7 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[cfg(target_os = "linux")]
 mod desktop;
 mod desktop_spaces;
+mod desktop_transfer;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -263,6 +264,9 @@ enum Action {
         book: i64,
         path: std::path::PathBuf,
         token: String,
+    },
+    Transfer {
+        request: Box<desktop_transfer::Request>,
     },
     RepoList {
         path: std::path::PathBuf,
@@ -544,6 +548,9 @@ fn run(
             let result = request.run()?;
             return Ok(json!(lock()?.finish_plugin(result)?));
         }
+        Action::Transfer { request } => {
+            return Ok(desktop_transfer::execute(*request, &profile(app))?);
+        }
         Action::RepoList { path, secret } => {
             let secret = zeroize::Zeroizing::new(secret);
             if !path.is_absolute() {
@@ -762,6 +769,7 @@ fn run(
         | Action::OcrLanguages
         | Action::Preview { .. }
         | Action::RunPlugin { .. }
+        | Action::Transfer { .. }
         | Action::RepoList { .. }
         | Action::RepoCreate { .. }
         | Action::RepoRestore { .. } => {
@@ -1304,6 +1312,17 @@ fn main() {
                             .eval(include_str!("../tests/instance_desktop.js"))
                             .unwrap();
                     }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_TRANSFERS") {
+                    // Only synthetic, per-run loopback fixtures in a smoke profile.
+                    let source = fs::read_to_string(path).unwrap();
+                    window
+                        .eval(format!("window.testTransferJSON={};", json!(source)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/transfers_desktop.js"))
+                        .unwrap();
                     return;
                 }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_CARD_EDIT") {

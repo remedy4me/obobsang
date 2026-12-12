@@ -144,6 +144,14 @@ fn configure(
         parse::<Metadata>(&metadata)?.apply(&mut clean)?;
         keys
     } else {
+        // Box.GetConf deserializes an older notebook on top of NewBoxConf.
+        // Default only absent keys. Explicitly invalid or ambiguous metadata
+        // must never be treated as an unencrypted notebook.
+        for field in ["encrypted", "sort", "icon", "sortMode"] {
+            if conf.get(field).is_none() {
+                conf[field] = clean[field].clone();
+            }
+        }
         if conf["encrypted"] != false || !conf["boxCrypt"].is_null() {
             return Err(INVALID);
         }

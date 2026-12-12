@@ -248,3 +248,36 @@ fn reject_symbolic_and_hard_links_ambiguous_roots_and_files() {
     );
     reject();
 }
+
+#[test]
+fn old_plain_notebook_uses_native_defaults_without_accepting_malformed_flags() {
+    let f = Fixture::new();
+    let path = f.input.join(BOOK).join(CONF);
+    for invalid in [
+        json!({"encrypted": null}),
+        json!({"encrypted": true}),
+        json!({"encrypted": 0}),
+        json!({"Encrypted": false}),
+        json!({"boxCrypt": {}}),
+        json!({"sortMode":"15"}),
+        json!({"icon":null}),
+    ] {
+        let mut data = invalid;
+        data["name"] = json!("Legacy");
+        write(&path, data.to_string());
+        assert!(encrypt(&f.input, &f.locked, &f.password).is_err());
+        assert!(!f.locked.exists());
+    }
+    let original = json!({"name":"Legacy","closed":false});
+    write(&path, original.to_string());
+    f.lock();
+    assert_eq!(json_file(&path), original);
+    let output = f.tmp.path().join("visible");
+    decrypt(&f.locked.join(BOOK), &output, &f.password, None).unwrap();
+    let saved = json_file(output.join(BOOK).join(CONF));
+    assert_eq!(saved["sort"], 0);
+    assert_eq!(saved["sortMode"], 15);
+    assert_eq!(saved["icon"], "");
+    assert_eq!(saved["encrypted"], false);
+    assert_eq!(saved["name"], "Legacy");
+}
