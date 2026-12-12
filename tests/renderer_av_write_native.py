@@ -19,6 +19,11 @@ GO = ROOT.parent / ".siyuan-dev/SiYuan-Kernel"
 def operations():
     base = dict(avID=AV)
     view = dict(base, blockID=TB, viewID=V)
+    # Even an unformatted Protyle text editor emits paragraph/document IALs.
+    rich = dict(format="kramdown", spec=1, content='liu\n{: id="20261212112113-7aix7qw"}\n\n{: id="20261212112114-hju18zi"}')
+    yield dict(base, action="updateAttrViewCell", id="20240208155932-xyjs1nc", blockID=TB,
+               keyID=X, rowID=FIRST, data=dict(type="text", blockID=FIRST, keyID=X,
+               id="20240208155932-xyjs1nc", text=dict(content="liu", rich=rich)))
     yield dict(base, action="updateAttrViewCell", id="20240208155932-xyjs1nc", keyID=X,
                rowID=FIRST, data=dict(type="text", text=dict(content="更新")))
     yield dict(view, action="addAttrViewCol", id=COL, name="备注", type="text", previousID=K)
@@ -89,7 +94,7 @@ def run(folder):
     output.mkdir()
     binary = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug/examples/renderer_av_write"
     calls = list(batches())
-    snapshots = [8, len(calls) - 1]
+    snapshots = [0, 9, len(calls) - 1]
     payload = dict(read=READ, batches=calls, snapshots=snapshots)
     result = subprocess.run([binary, source, output], input=json.dumps(payload), text=True,
                             check=True, stdout=subprocess.PIPE)

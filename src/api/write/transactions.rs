@@ -251,7 +251,7 @@ fn apply(
     known: &mut HashSet<String>,
 ) -> Result<(Value, bool)> {
     for node in op.node.iter().chain(&op.tail) {
-        crate::renderer_media::check_images(db,row,node)?;
+        crate::renderer_media::check_images(db, row, node)?;
     }
     match op.action {
         "move" => return movement::relocate(db, root, op),

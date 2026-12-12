@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! A Tauri host for the original SiYuan desktop web renderer.
 //! No HTTP listener, cloud credentials, Electron runtime or auxiliary Go process.
+mod clipboard;
+mod media;
 mod prefs;
+mod window;
 use obobsang::{
     Store, renderer_config::RendererConfig, renderer_recent::RendererRecent,
     renderer_styles::RendererStyles,
@@ -57,6 +60,10 @@ impl Kernel {
             return response;
         }
         match path {
+            "/api/av/renderAttributeView" => self
+                .editors
+                .render_view(&self.notes, body)
+                .unwrap_or_else(failure),
             "/api/filetree/getDoc" if body.get("obobsangSession").is_some() => self
                 .editors
                 .open(&self.notes, body)
@@ -127,7 +134,22 @@ fn renderer_report(text: String) {
     if std::env::var_os("OBOBSANG_RENDERER_TRACE").is_some()
         && matches!(
             text.as_str(),
-            "bridge" | "DOM" | "session" | "error" | "rejection" | "resource" | "ready"
+            "bridge"
+                | "DOM"
+                | "session"
+                | "error"
+                | "rejection"
+                | "resource"
+                | "ready"
+                | "paste"
+                | "paste-files"
+                | "paste-received"
+                | "paste-denied"
+                | "upload-open"
+                | "upload-send"
+                | "upload-ok"
+                | "upload-failed"
+                | "upload-error"
         )
     {
         eprintln!("WEB {text}");
@@ -159,9 +181,25 @@ fn main() {
                 recent: RendererRecent::new(&dir)?,
                 styles: RendererStyles::new(&dir)?,
             }));
+            let handle = app.handle().clone();
+            let _window =
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .on_navigation(window::local)
+                    .on_web_resource_request(move |req, response| {
+                        media::resource(&handle, req, response)
+                    })
+                    .build()?;
+            #[cfg(target_os = "linux")]
+            clipboard::install(&_window)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![renderer_request, renderer_report])
+        .invoke_handler(tauri::generate_handler![
+            renderer_request,
+            renderer_report,
+            media::renderer_upload,
+            clipboard::renderer_paste_image,
+            window::renderer_window
+        ])
         .run(tauri::generate_context!("renderer/tauri.conf.json"))
         .expect("无法启动原版界面");
 }

@@ -63,6 +63,9 @@ pub(super) fn property(n: &Value, k: &str, v: &str) -> bool {
     match (n["Type"].as_str(), k) {
         (Some("NodeTable"), "colgroup") => v.split('|').all(|col| col.is_empty() || style(col)),
         (Some("NodeAttributeView"), "custom-sy-av-view") => crate::api::valid(v),
+        // Database membership is display metadata. Never let generic block
+        // writes create a binding, or use this hint as a read grant.
+        (_, "custom-avs") => v.split(',').all(crate::api::valid),
         _ => false,
     }
 }

@@ -163,6 +163,14 @@ fn footer(n: &Value, out: &mut String, refs: usize) -> Result<()> {
         }
         out.push_str("</div>");
     }
+    if n["Properties"]["custom-avs"]
+        .as_str()
+        .is_some_and(|v| !v.is_empty())
+    {
+        out.push_str(r#"<div class="protyle-attr--av">"#);
+        icon(out, "Database");
+        out.push_str("</div>");
+    }
     if refs > 0 {
         out.push_str(&format!(
             r#"<div class="protyle-attr--refcount popover__block">{refs}</div>"#

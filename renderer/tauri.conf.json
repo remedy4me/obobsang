@@ -5,7 +5,7 @@
   "build": {"frontendDist":"dist"},
   "app": {
     "withGlobalTauri": true,
-    "windows": [{"title":"obobsang", "label":"renderer", "url":"stage/build/desktop/index.html", "width":1120, "height":760, "minWidth":760, "minHeight":480, "dragDropEnabled":false}],
+    "windows": [{"title":"obobsang", "label":"renderer", "create":false, "decorations":false, "url":"stage/build/desktop/index.html", "width":1120, "height":760, "minWidth":760, "minHeight":480, "dragDropEnabled":false}],
     "security": {
       "csp":"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'"
     }

@@ -1,6 +1,7 @@
 // Only transform the build in memory. No changes to the SiYuan checkout.
 module.exports = function edit(source) {
     const file=this.resourcePath.replaceAll("\\","/").split("/src/").at(-1);
+    source = require("./platform.cjs")(file, source);
     if(file==="assets/scss/base.scss") {
         return source.replace(/^@use "business\/ai_(?:editor|agent)" as \*;.*$/gm,"");
     }
@@ -8,6 +9,25 @@ module.exports = function edit(source) {
         source=source.replace(/^\s*restorePendingBuiltinAIRequests\(\);/gm,"")
             .replace(/^\s*import \{restorePendingBuiltinAIRequests\}.*$/gm,"")
             .replace(/!isChromeBrowser\(\)/g,"false");
+    }
+    if (file==="protyle/render/av/render.ts") {
+        source=source.replace(" : fetchAVRender({"," : fetchAVRender({obobsangSession:protyle.id,");
+    }
+    if (file==="protyle/util/paste.ts") {
+        source=source.replace("files = event.clipboardData.files;",`
+            files = event.clipboardData.files;
+            if (event.isTrusted && !files?.length && !textHTML && !textPlain && !siyuanHTML &&
+                !protyle.disabled && !isProtyleUploadDisabled(protyle)) {
+                const pasted = await window.obobsangPasteImage();
+                if (pasted) {
+                    if (!isPasteInsertPositionAvailable()) return;
+                    files = [pasted];
+                }
+            }`);
+    }
+    if (file==="protyle/upload/index.ts") {
+        source=source.replace("const xhr = new XMLHttpRequest();",
+            "const xhr = new window.obobsangUpload(protyle.id);");
     }
     if (file==="protyle/index.ts") {
         source=source.replaceAll('fetchPost("/api/filetree/getDoc", getDocParam,',

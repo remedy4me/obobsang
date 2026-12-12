@@ -689,3 +689,117 @@ fn renderer_av_switch_is_per_carrier_and_batch_scope_binds_following_layout_edit
         );
     }
 }
+
+#[test]
+fn protyle_text_source_round_trips_and_rejects_unverified_replacements() {
+    let db = fixture(&editable_av());
+    let request = json!({"id":AV,"blockID":CARRIER});
+    let (_, rev) = db.renderer_av_render(&request).unwrap();
+    let source = |name: &str| json!({"format":"kramdown","spec":1,"content":format!("{name}\n{{: id=\"20261212112113-7aix7qw\"}}\n\n{{: id=\"20261212112114-hju18zi\"}}")});
+    let mut op = change_author("liu");
+    op["data"]["id"] = op["id"].clone();
+    op["data"]["keyID"] = TEXT.into();
+    op["data"]["blockID"] = FIRST.into();
+    op["data"]["text"]["rich"] = source("liu");
+    let mut input =
+        batch(json!([op,{"action":"doUpdateUpdated","id":CARRIER,"data":"20261212112116"}]));
+    input["transactions"][0]["undoOperations"] = json!([change_author("刘慈欣")]);
+    let (_, next) = db.renderer_av_transactions_for(AV, &input, rev).unwrap();
+    let rendered = || {
+        db.renderer_av_render(&request).unwrap().0["data"]["view"]["rows"][0]["cells"][1]["value"]["text"].clone()
+    };
+    assert_eq!(rendered(), op["data"]["text"]);
+    for bad in [
+        source("wrong"),
+        source("<script>x</script>"),
+        json!({"spec":2,"format":"kramdown","content":"x"}),
+        json!({"spec":1,"format":"kramdown","content":"liu"}),
+    ] {
+        let mut malformed = op.clone();
+        malformed["data"]["text"]["rich"] = bad;
+        assert!(
+            db.renderer_av_transactions_for(
+                AV,
+                &batch(json!([change_author("rollback"), malformed])),
+                next
+            )
+            .is_err()
+        );
+        assert_eq!(rendered(), op["data"]["text"]);
+    }
+    let mut edited = change_author("Liu 刘");
+    edited["data"]["text"]["rich"] = source("Liu 刘");
+    let (_, next) = db
+        .renderer_av_transactions_for(AV, &batch(json!([edited])), next)
+        .unwrap();
+    assert_eq!(rendered(), edited["data"]["text"]);
+    db.renderer_av_transactions_for(AV, &batch(json!([change_author("刘慈欣")])), next)
+        .unwrap();
+    assert_eq!(rendered(), json!({"content":"刘慈欣"}));
+}
+
+#[test]
+fn only_the_opened_editor_can_edit_its_rendered_view() {
+    use obobsang::api::renderer::Editors;
+    let db = fixture(&editable_av());
+    let mut editors = Editors::default();
+    let render = json!({"id":AV,"blockID":CARRIER,"obobsangSession":"protyle"});
+    let edit = batch(json!([change_author("林")]));
+    assert_eq!(editors.render_view(&db, &render).unwrap()["code"], 0);
+    assert!(editors.apply(&db, &edit).is_err());
+    editors
+        .open(&db, &json!({"id":DOC,"obobsangSession":"protyle"}))
+        .unwrap();
+    assert!(editors.apply(&db, &edit).is_err());
+    editors.render_view(&db, &render).unwrap();
+    editors
+        .open(&db, &json!({"id":DOC,"obobsangSession":"other"}))
+        .unwrap();
+    let mut stale = render.clone();
+    stale["obobsangSession"] = "other".into();
+    editors.render_view(&db, &stale).unwrap();
+    assert_eq!(editors.apply(&db, &edit).unwrap()["code"], 0);
+    let mut old = batch(json!([change_author("旧值")]));
+    old["session"] = "other".into();
+    assert!(editors.apply(&db, &old).is_err());
+    assert!(editors.render_view(&db, &stale).is_err());
+    let latest = editors.render_view(&db, &render).unwrap();
+    assert!(latest.to_string().contains("林"));
+    editors.close("protyle");
+    assert!(editors.apply(&db, &edit).is_err());
+}
+
+#[test]
+fn protyle_displays_membership_next_to_a_carrier_without_granting_a_binding() {
+    let tmp = tempdir().unwrap();
+    seed(tmp.path(), &editable_av());
+    let path = tmp.path().join(BOOK).join(format!("{DOC}.sy"));
+    let paragraph = "20261027110101-para001";
+    let mut root: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    root["Children"].as_array_mut().unwrap().insert(
+        0,
+        json!({
+            "ID":paragraph,"Type":"NodeParagraph",
+            "Properties":{"id":paragraph,"custom-avs":AV},
+            "Children":[{"Type":"NodeText","Data":"起始 First paragraph"}]
+        }),
+    );
+    fs::write(path, root.to_string()).unwrap();
+    let mut db = Store::open(":memory:").unwrap();
+    db.import_workspace(tmp.path()).unwrap();
+    let mut editors = obobsang::api::renderer::Editors::default();
+    let page = editors
+        .open(&db, &json!({"id":DOC,"obobsangSession":"protyle"}))
+        .unwrap();
+    let dom = page["content"].as_str().unwrap();
+    assert!(dom.contains(&format!("custom-avs=\"{AV}\"")));
+    assert!(dom.contains("protyle-attr--av") && dom.contains("#iconDatabase"));
+    assert!(dom.contains("data-type=\"NodeAttributeView\""));
+    let wrong = json!({"id":AV,"blockID":paragraph,"obobsangSession":"protyle"});
+    assert!(editors.render_view(&db, &wrong).is_err());
+    assert!(
+        editors
+            .apply(&db, &batch(json!([change_author("另一位")])))
+            .is_err()
+    );
+}

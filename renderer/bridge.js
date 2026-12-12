@@ -9,9 +9,20 @@
         trace(url?"resource":"error");
     },true);
     window.addEventListener("unhandledrejection",()=>trace("rejection"));
+    window.addEventListener("paste",event=>{
+        if(event.isTrusted) trace(event.clipboardData?.files.length?"paste-files":"paste");
+    },true);
+    Object.defineProperty(window,"obobsangPasteImage",{value:async()=>{
+        try {
+            const bytes=await invoke("renderer_paste_image",{});
+            trace("paste-received");
+            if(bytes?.byteLength)return new File([bytes],"image.png",{type:"image/png"});
+        } catch { trace("paste-denied"); }
+        return null;
+    }});
     const original=window.fetch.bind(window);
     const channels=new Set();
-    const treeChange=/^\/api\/(?:filetree\/(?:createDocByParent|renameDoc|removeDocs?|moveDocs|reorderDocs)|notebook\/(?:createNotebook|renameNotebook|openNotebook|closeNotebook|removeNotebook|reorder|changeSortNotebook|setNotebookIcon)|history\/rollbackNotebookHistory|attr\/setBlockAttrs)$/;
+    const treeChange=/^\/api\/(?:filetree\/(?:createDocByParent|createDailyNote|renameDoc|removeDocs?|moveDocs|reorderDocs)|notebook\/(?:createNotebook|renameNotebook|openNotebook|closeNotebook|removeNotebook|reorder|changeSortNotebook|setNotebookIcon)|history\/rollback(?:Notebook|Doc)History|attr\/setBlockAttrs)$/;
     function notify(cmd,data,skip) {
         const message=JSON.stringify({code:0,cmd,data,msg:"",reqId:0});
         for (const channel of channels) {
@@ -24,6 +35,10 @@
         if (result.code!==0) return;
         if (path==="/api/notebook/closeNotebook" || path==="/api/notebook/removeNotebook") {
             notify(path.endsWith("closeNotebook")?"closeBox":"removeBox",{box:body.notebook});
+        } else if (path==="/api/filetree/updatePinnedDocs") {
+            notify("pinnedDocsChanged",null);
+        } else if (path==="/api/filetree/setDocSortMode") {
+            notify("docSortModeChanged",{...result.data,scope:"document"});
         } else if (treeChange.test(path)) {
             notify("reloadFiletree",{});
         } else if (path==="/api/transactions" && Array.isArray(result.data)) {
@@ -57,6 +72,52 @@
         return new Response(JSON.stringify(result),{headers:{"Content-Type":"application/json;charset=utf-8"}});
     }
     Object.defineProperty(window,"obobsangRequest",{value:request});
+    // Protyle uses XHR for file[] uploads. Keep its callbacks, progress and
+    // insertion logic, and transport only the manifest and raw image bytes.
+    class Upload {
+        constructor(session) {
+            this.session=session;
+            this.upload={};
+            this.readyState=XMLHttpRequest.UNSENT;
+        }
+        open(method,path) {
+            const url=new URL(path,location.href);
+            if(method!=="POST"||url.host!==location.host||url.protocol!==location.protocol||
+                !["/upload","/api/asset/upload"].includes(url.pathname))throw Error("仅支持本地文档内上传");
+            trace("upload-open");
+            this.readyState=XMLHttpRequest.OPENED;
+        }
+        setRequestHeader() {} // No remote service or bearer token.
+        async send(form) {
+            try {
+                if(this.readyState!==XMLHttpRequest.OPENED)throw Error();
+                const files=form.getAll("file[]");
+                const total=files.reduce((n,f)=>n+f.size,0);
+                if(!files.length||files.length>32||total>32*1024*1024||
+                    files.some(f=>!(f instanceof File)||f.size>16*1024*1024))throw Error();
+                const header=new TextEncoder().encode(JSON.stringify({
+                    id:form.get("id"),session:this.session,files:files.map(({name,size})=>({name,size}))
+                }));
+                const size=new DataView(new ArrayBuffer(4));
+                size.setUint32(0,header.length,true);
+                const payload=await new Blob([size,header,...files]).arrayBuffer();
+                await writes;
+                trace("upload-send");
+                const result=await invoke("renderer_upload",payload);
+                trace(result.code?"upload-failed":"upload-ok");
+                this.upload.onprogress?.({lengthComputable:true,loaded:total,total});
+                this.responseText=JSON.stringify(result);
+                this.status=200;
+            } catch {
+                trace("upload-error");
+                this.status=400;
+                this.responseText="图片上传失败。请检查文件格式、大小和目标文档。";
+            }
+            this.readyState=XMLHttpRequest.DONE;
+            this.onreadystatechange?.();
+        }
+    }
+    Object.defineProperty(window,"obobsangUpload",{value:Upload});
     // SiYuan's Model expects WebSocket-shaped session notifications. The
     // transport is local to the WebView and never opens a TCP socket.
     class LocalChannel extends EventTarget {

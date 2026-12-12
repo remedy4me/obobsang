@@ -9,6 +9,7 @@ struct Snapshot {
     note: i64,
     revision: i64,
     root: String,
+    views: HashMap<String, Av>,
 }
 
 #[derive(Default)]
@@ -42,6 +43,7 @@ impl Editors {
             note: row.get(0)?,
             revision: row.get(1)?,
             root: root.into(),
+            views: HashMap::new(),
         };
         if result.next()?.is_some() {
             return Err(BAD);
@@ -53,8 +55,17 @@ impl Editors {
         {
             return Err(Error::Conflict);
         }
-        self.0.insert(session.to_owned(), snapshot);
+        self.0.entry(session.to_owned()).or_insert(snapshot);
         Ok(page)
+    }
+
+    pub fn verify_open(&self, store: &Store, session: &str, root: &str) -> Result<()> {
+        let view = self.0.get(session).filter(|e| e.root == root).ok_or(BAD)?;
+        let note = store.get(view.note)?;
+        if note.trash || note.revision != view.revision {
+            return Err(Error::Conflict);
+        }
+        Ok(())
     }
 
     pub fn close(&mut self, session: &str) {
@@ -96,6 +107,9 @@ impl Editors {
     pub fn apply(&mut self, store: &Store, body: &Value) -> Result<Value> {
         let session = key(&body["session"])?;
         let editor = self.0.get_mut(session).ok_or(BAD)?;
+        if let Some(id) = av_in(body)? {
+            return editor.apply_av(store, id, body);
+        }
         let (result, next) = store.renderer_transactions_for(editor.note, body, editor.revision)?;
         editor.revision = next;
         Ok(result)
@@ -141,5 +155,127 @@ impl Store {
             return Err(Error::Invalid("此文档含旧版思维导图，暂未转换，已保留原文"));
         }
         Ok(serde_json::json!({"blocks":[],"converted":0}))
+    }
+}
+
+/// View choices are per editor and carrier. A read-only preview or a search
+/// result never grants another tab permission to update the database.
+#[derive(Debug, Clone)]
+struct Av {
+    revision: i64,
+    carriers: HashMap<String, String>,
+}
+
+fn av_in(request: &Value) -> Result<Option<&str>> {
+    let Some(txns) = request["transactions"].as_array() else {
+        return Ok(None);
+    };
+    let mut av = None;
+    for op in txns
+        .iter()
+        .filter_map(|t| t["doOperations"].as_array())
+        .flatten()
+    {
+        let action = op["action"].as_str().unwrap_or_default();
+        if !action.contains("AttrView") {
+            continue;
+        }
+        let id = op[if action == "setAttrViewName" {
+            "id"
+        } else {
+            "avID"
+        }]
+        .as_str()
+        .filter(|s| super::valid(s))
+        .ok_or(BAD)?;
+        if av.is_some_and(|other| other != id) {
+            return Err(BAD);
+        }
+        av = Some(id);
+    }
+    Ok(av)
+}
+
+impl Editors {
+    pub fn render_view(&mut self, store: &Store, body: &Value) -> Result<Value> {
+        let Some(editor) = body["obobsangSession"]
+            .as_str()
+            .and_then(|id| self.0.get_mut(id))
+        else {
+            return Ok(store.renderer_av_render(body)?.0);
+        };
+        let block = body["blockID"].as_str().unwrap_or_default();
+        let id = body["id"].as_str().filter(|s| super::valid(s)).ok_or(BAD)?;
+        if !super::valid(block)||!store.0.prepare_cached(
+            "SELECT 1 FROM source_blocks s JOIN notes n ON n.id=s.note WHERE s.block=? AND n.id=? AND n.revision=? AND n.trash=0")?
+            .exists(rusqlite::params![block,editor.note,editor.revision])? {
+            return Ok(store.renderer_av_render(body)?.0)
+        }
+        let mut query = body.clone();
+        if body["viewID"].as_str().unwrap_or_default().is_empty()
+            && let Some(selected) = editor.views.get(id).and_then(|av| av.carriers.get(block))
+            && !selected.is_empty()
+        {
+            query["viewID"] = selected.clone().into();
+        }
+        let (envelope, version) = store.renderer_av_render(&query)?;
+        if editor.views.len() >= 512 && !editor.views.contains_key(id) {
+            return Err(BAD);
+        }
+        let state = editor.views.entry(id.to_owned()).or_insert_with(|| Av {
+            revision: version,
+            carriers: HashMap::new(),
+        });
+        if state.revision != version {
+            return Err(Error::Conflict);
+        }
+        state.carriers.entry(block.to_owned()).or_default();
+        Ok(envelope)
+    }
+}
+impl Snapshot {
+    fn apply_av(&mut self, store: &Store, id: &str, body: &Value) -> Result<Value> {
+        let av = self.views.get_mut(id).ok_or(BAD)?;
+        let mut next = av.clone();
+        let mut request = body.clone();
+        for txn in request["transactions"].as_array_mut().ok_or(BAD)? {
+            for op in txn["doOperations"].as_array_mut().ok_or(BAD)? {
+                let action = op["action"].as_str().ok_or(BAD)?;
+                if action == "doUpdateUpdated" {
+                    if !av.carriers.contains_key(op["id"].as_str().ok_or(BAD)?) {
+                        return Err(BAD);
+                    }
+                    continue;
+                }
+                if !action.contains("AttrView") {
+                    return Err(BAD);
+                }
+                let carrier = op["blockID"].as_str().unwrap_or_default();
+                if !carrier.is_empty() {
+                    let selected = next.carriers.get_mut(carrier).ok_or(BAD)?;
+                    if action == "setAttrViewBlockView" {
+                        *selected = op["id"]
+                            .as_str()
+                            .filter(|s| super::valid(s))
+                            .ok_or(BAD)?
+                            .to_owned();
+                    } else if op["viewID"].as_str().unwrap_or_default().is_empty()
+                        && !selected.is_empty()
+                    {
+                        op["viewID"] = selected.clone().into();
+                    }
+                }
+            }
+        }
+        // Always validate the document carrying this AV in addition to its
+        // resource revision. An external move or edit invalidates the view.
+        let owner = store.get(self.note)?;
+        if owner.trash || owner.revision != self.revision {
+            return Err(Error::Conflict);
+        }
+        let (result, version) = store.renderer_av_transactions_for(id, &request, av.revision)?;
+        next.revision = version;
+        *av = next;
+        Ok(result)
     }
 }

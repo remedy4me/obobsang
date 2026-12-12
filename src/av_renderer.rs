@@ -20,6 +20,104 @@ fn primary(doc: &Value) -> Result<&Value> {
         .ok_or(BAD)
 }
 
+// Protyle serializes even a plain AV text cell as Kramdown followed by
+// paragraph and document IALs. Preserve that source byte for byte. Only
+// accept a single literal paragraph that agrees with the text projection.
+// Never flatten an existing rich cell whose structure we cannot verify.
+fn literal_rich(value: &Value) -> Result<()> {
+    let rich = &value["rich"];
+    if rich.is_null() {
+        return Ok(());
+    }
+    if rich["format"] != "kramdown"
+        || rich["spec"] != 1
+        || rich.as_object().is_none_or(|m| m.len() != 3)
+    {
+        return Err(BAD);
+    }
+    let content = value["content"].as_str().ok_or(BAD)?;
+    let source = rich["content"].as_str().ok_or(BAD)?;
+    if source.len() > 1 << 20
+        || content.is_empty()
+        || content.contains(['\n', '\r', '\0'])
+        || content.contains("{:")
+        || content.contains("((")
+        || content.contains("{{")
+        || content.contains("$$")
+        || content.contains("<<")
+    {
+        return Err(BAD);
+    }
+    let tail = source
+        .strip_prefix(content)
+        .and_then(|v| v.strip_prefix('\n'))
+        .ok_or(BAD)?;
+    let (p, d) = tail.split_once("\n\n").ok_or(BAD)?;
+    fn ial(s: &str) -> Result<&str> {
+        s.strip_prefix("{: id=\"")
+            .and_then(|s| s.strip_suffix("\"}"))
+            .filter(|v| valid(v))
+            .ok_or(BAD)
+    }
+    if ial(p)? == ial(d)? {
+        return Err(BAD);
+    }
+    use pulldown_cmark::{Event, Parser, Tag, TagEnd};
+    let mut plain = String::new();
+    for event in Parser::new(content) {
+        match event {
+            Event::Start(Tag::Paragraph) | Event::End(TagEnd::Paragraph) => {}
+            Event::Text(t) => plain.push_str(&t),
+            _ => return Err(BAD),
+        }
+    }
+    if plain != content {
+        return Err(BAD);
+    }
+    Ok(())
+}
+
+fn input_cells(op: &Value) -> &[Value] {
+    if op["action"] == "updateAttrViewCells" {
+        array(&op["cellUpdates"])
+    } else {
+        std::slice::from_ref(op)
+    }
+}
+
+fn patch_text_sources(doc: &mut Value, op: &Value, restore: bool) -> Result<()> {
+    for cell in input_cells(op)
+        .iter()
+        .filter(|c| c["data"]["type"] == "text")
+    {
+        let key = doc["keyValues"]
+            .as_array_mut()
+            .ok_or(BAD)?
+            .iter_mut()
+            .find(|kv| kv["key"]["id"] == cell["keyID"])
+            .ok_or(BAD)?;
+        let Some(value) = key["values"]
+            .as_array_mut()
+            .and_then(|v| v.iter_mut().find(|c| c["blockID"] == cell["rowID"]))
+        else {
+            if restore {
+                return Err(BAD);
+            }
+            continue;
+        };
+        if restore {
+            let rich = &cell["data"]["text"]["rich"];
+            if !rich.is_null() {
+                value["text"]["rich"] = rich.clone()
+            }
+        } else if !value["text"]["rich"].is_null() {
+            literal_rich(&value["text"])?;
+            value["text"].as_object_mut().ok_or(BAD)?.remove("rich");
+        }
+    }
+    Ok(())
+}
+
 fn cell_data(kind: &str, data: &Value) -> Result<String> {
     if data["type"] != kind {
         return Err(BAD);
@@ -27,7 +125,10 @@ fn cell_data(kind: &str, data: &Value) -> Result<String> {
     let v = &data[kind];
     match kind {
         "text" | "phone" | "email" | "url" | "block" => {
-            if !v["rich"].is_null() || !text(&v["richBlockDOM"]).is_empty() {
+            if kind == "text" {
+                literal_rich(v)?
+            }
+            if kind != "text" && !v["rich"].is_null() || !text(&v["richBlockDOM"]).is_empty() {
                 return Err(BAD);
             }
             Ok(v["content"].as_str().ok_or(BAD)?.to_owned())
@@ -67,11 +168,7 @@ fn cell_data(kind: &str, data: &Value) -> Result<String> {
 }
 
 fn edits(doc: &Value, view: &Value, op: &Value) -> Result<Vec<CellEdit>> {
-    let input = if op["action"] == "updateAttrViewCells" {
-        array(&op["cellUpdates"])
-    } else {
-        std::slice::from_ref(op)
-    };
+    let input = input_cells(op);
     let titles = array(&primary(doc)?["values"]);
     if input.is_empty()
         || input.len() > 4096
@@ -98,7 +195,9 @@ fn edits(doc: &Value, view: &Value, op: &Value) -> Result<Vec<CellEdit>> {
             return Err(BAD);
         }
         if let Some(old) = array(&kv["values"]).iter().find(|v| v["blockID"] == row) {
-            if !text(&c["id"]).is_empty() && c["id"] != old["id"] {
+            if !text(&c["id"]).is_empty() && c["id"] != old["id"]
+                || !text(&data["id"]).is_empty() && data["id"] != old["id"]
+            {
                 return Err(Error::Conflict);
             }
             if kind == "block"
@@ -412,7 +511,9 @@ impl Store {
                     .iter()
                     .map(|edit| edit.row.clone())
                     .collect::<HashSet<_>>();
+                patch_text_sources(&mut doc, op, false)?;
                 let now = self.apply_table_edits(&mut doc, changes)?;
+                patch_text_sources(&mut doc, op, true)?;
                 let titles = doc["keyValues"]
                     .as_array_mut()
                     .ok_or(BAD)?

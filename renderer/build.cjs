@@ -41,6 +41,9 @@ compiler.run((error, stats)=>{
         throw Error("Renderer build failed "+violations.join(", "));
     }
     fs.writeFileSync(path.join(__dirname,"webpack-stats.json"), JSON.stringify([...used].sort(),null,2)+"\n");
+    // Tauri resolves a static fallback before the per-window resource handler.
+    // This inert document lets that handler answer local /assets/ requests.
+    fs.writeFileSync(path.join(out,"index.html"),"<!doctype html><title>obobsang</title>");
     const html=path.join(out,desktop,"index.html");
     const sourceHTML=fs.readFileSync(html,"utf8");
     if(!sourceHTML.includes("<head>")) throw Error("Unexpected upstream HTML");
