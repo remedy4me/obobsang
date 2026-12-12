@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
+<title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
 <link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><script type="module" src="app.js"></script></head>
 <body>
 <aside>
@@ -10,7 +10,7 @@
 <div class="row"><input type="date" id="day" aria-label="日记日期"><button id="daily">日记</button></div>
 <div class="row"><button id="bookmarks">书签</button><button id="tags">标签</button><button id="repository">加密仓库</button></div>
 <div class="row" id="dataTools"><button id="backup" title="备份所有已保存的数据到本机（未加密）">本地备份</button><button id="cards" hidden>闪卡</button><button id="templates" hidden>从模板新建</button></div>
-<div class="row"><input id="search" type="search" placeholder="搜索标题或正文" aria-label="搜索"><button id="deepSearch" title="搜索文档与块 Ctrl / ⌘ + Shift + F">块搜索</button></div>
+<div class="row"><input id="search" type="search" placeholder="搜索或粘贴块链接" title="搜索标题或正文，粘贴思源块链接后按回车跳转" aria-label="搜索"><button id="deepSearch" title="搜索文档与块 Ctrl / ⌘ + Shift + F">块搜索</button></div>
 <div class="row"><select id="book" aria-label="笔记本"></select><button id="add" title="新建笔记本" aria-label="新建笔记本">＋</button></div>
 <div class="row" id="tools" hidden><button id="outline">目录</button><button id="move">移动</button><button id="localSync" hidden>更新</button><button id="resources">资源</button></div>
 <nav id="items" aria-label="笔记列表"></nav>
@@ -56,17 +56,21 @@
 <dialog id="database">
 <div class="row"><h3 id="tableName"></h3><button id="tableClose">关闭</button></div>
 <div class="row" id="tableViewTools">
-<select id="tableView" aria-label="切换表格视图"></select>
+<select id="tableView" aria-label="切换数据库视图"></select>
 <label><input id="tableViewName" aria-label="视图名称" placeholder="输入新视图名" maxlength="256"></label>
 <button id="tableAddView">＋ 新建视图</button><button id="tableRenameView">重命名</button>
 </div>
-<div class="row"><input id="tableFilter" type="search" placeholder="筛选当前表格"><small id="tableCount"></small></div>
+<div class="row"><input id="tableFilter" type="search" placeholder="筛选当前表格" aria-label="筛选当前视图">
+<div id="galleryTools" class="row" hidden><select id="gallerySort" aria-label="卡片排序字段"></select><button id="galleryDirection" disabled>升序</button></div>
+<small id="tableCount"></small></div>
+<div id="galleryCards" aria-label="画廊卡片" hidden></div>
+<small id="galleryNotice" hidden></small>
 <form class="row" id="tableAddForm">
 <input id="tableNewTitle" placeholder="新增独立行的标题" aria-label="新增独立行的标题" required maxlength="4096">
 <button id="tableAddRow" type="submit">＋&nbsp;添加行</button>
 </form>
-<div class="tableScroll"><table><thead><tr id="tableHeads"></tr></thead><tbody id="tableRows"></tbody></table></div>
-<div class="row"><small>点击列名排序，浅色输入框可编辑</small><button id="tableSave">保存修改</button></div>
+<div id="tableScroll" class="tableScroll"><table><thead><tr id="tableHeads"></tr></thead><tbody id="tableRows"></tbody></table></div>
+<div class="row" id="tableFooter"><small>点击列名排序，浅色输入框可编辑</small><button id="tableSave">保存修改</button></div>
 <div id="tableError" role="alert"></div>
 </dialog>
 </body></html>

@@ -10,6 +10,17 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 enum Action {
     Books,
     LaunchTarget,
+    OpenLink {
+        link: String,
+    },
+    DynamicAnchors {
+        id: i64,
+        revision: i64,
+    },
+    GalleryView {
+        id: i64,
+        view: String,
+    },
     Preview {
         text: String,
     },
@@ -113,6 +124,7 @@ enum Action {
         book: i64,
     },
     RenderTemplate {
+        note: Option<i64>,
         book: i64,
         resource: i64,
     },
@@ -299,6 +311,7 @@ fn run(
         Action::ApplyLocalSync { book, path, token } => {
             json!(store.apply_local_sync(book, &path, &token)?)
         }
+        Action::OpenLink { link } => json!(store.launch_target(&link)?),
         Action::LaunchTarget => {
             let link = std::env::args_os()
                 .skip(1)
@@ -360,7 +373,13 @@ fn run(
             block,
         } => json!(store.create_card(id, revision, &block)?),
         Action::Templates { book } => json!(store.templates(book)?),
-        Action::RenderTemplate { book, resource } => json!(store.render_template(book, resource)?),
+        Action::RenderTemplate {
+            book,
+            resource,
+            note,
+        } => json!(store.render_template_for(book, resource, note)?),
+        Action::DynamicAnchors { id, revision } => json!(store.dynamic_anchors(id, revision)?),
+        Action::GalleryView { id, view } => json!(store.gallery_view(id, &view)?),
         Action::Graph { id } => json!(store.graph(id)?),
         Action::AddTableRow {
             id,

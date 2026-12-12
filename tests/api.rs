@@ -203,3 +203,23 @@ fn missing_invalid_and_unsupported_requests_cannot_write() {
         json!({})
     );
 }
+
+#[test]
+fn api_returns_decoded_attributes_but_kramdown_keeps_escaped_source() {
+    let mut db = Store::open(":memory:").unwrap();
+    let id = "20261023000000-title01";
+    let raw = json!({"Type":"NodeDocument","Spec":"6","ID":id,"Children":[],
+        "Properties":{"id":id,"title":"计划 / A &amp; B &lt;测试&gt;","custom-x":"&amp;lt; &#47; &sol;"}});
+    db.import(1, vec![raw.to_string()]).unwrap();
+    let args = json!({"id":id});
+    let fields = query(&db, "attr/getBlockAttrs", args.clone());
+    assert_eq!(fields["title"], "计划 / A & B <测试>");
+    assert_eq!(fields["custom-x"], "&lt; / /");
+    let kramdown = query(&db, "block/getBlockKramdown", args);
+    assert!(
+        kramdown["kramdown"]
+            .as_str()
+            .unwrap()
+            .contains("计划 / A &amp; B &lt;测试&gt;")
+    );
+}

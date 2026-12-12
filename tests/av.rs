@@ -320,3 +320,79 @@ fn ambiguous_or_unsupported_views_reject_modifications() {
     assert!(db.rename_table_view(id, 1, "overview", "新名").is_err());
     assert!(db.add_table_view(id, 1, "新表").is_err());
 }
+
+#[test]
+fn gallery_is_read_only_and_respects_visibility_manual_order_and_rollups() {
+    let mut doc = view_fixture();
+    let gallery = &mut doc["views"][2];
+    gallery["itemIds"] = json!(["missing", "second", "second", "first"]);
+    gallery["gallery"] = json!({
+        "id":"layout3","cardSize":0,"cardLayout":1,"displayFieldName":true,
+        "displayEmptyFields":true,"cardIds":["first","second"],
+        "fields":[{"id":"title","fullRow":true},{"id":"total"},{"id":"related","hidden":true}]
+    });
+    let (db, _, id) = av_fixture(&doc);
+    let table = db.table(id).unwrap();
+    assert!(table.gallery.is_none());
+    assert_eq!(table.galleries[0].id, "covers");
+    assert_eq!(table.views.len(), 2);
+    assert!(db.gallery_view(id, "overview").is_err());
+    let result = db.gallery_view(id, "covers").unwrap();
+    assert_eq!(result.view, "covers");
+    assert_eq!(result.rows.len(), 2);
+    assert_eq!(result.columns.len(), 2);
+    assert_eq!(result.columns[1].id, "total");
+    assert_eq!(result.rows[0].id, "second");
+    assert_eq!(result.rows[0].cells[0].text, "B");
+    assert_eq!(result.rows[0].cells[1].text, "2");
+    assert!(!result.can_add_row);
+    assert!(
+        result
+            .rows
+            .iter()
+            .flat_map(|r| &r.cells)
+            .all(|c| !c.editable)
+    );
+    let config = result.gallery.unwrap();
+    assert_eq!(config.width, 180);
+    assert_eq!(config.full_rows, ["title"]);
+    assert!(config.compact && config.show_labels && config.show_empty);
+    assert!(!config.has_rules);
+    assert_eq!(db.table(id).unwrap().revision, table.revision);
+    assert!(db.table(id).unwrap().rows[0].cells[0].editable);
+}
+
+#[test]
+fn legacy_gallery_supports_stable_numeric_sort_on_hidden_key() {
+    let mut doc = view_fixture();
+    doc["spec"] = json!(2);
+    doc["keyValues"][0]["values"]
+        .as_array_mut()
+        .unwrap()
+        .extend([
+            json!({"type":"block","blockID":"third","block":{"content":"C"}}),
+            json!({"type":"block","blockID":"fourth","block":{"content":"D"}}),
+        ]);
+    doc["keyValues"].as_array_mut().unwrap().push(json!({
+    "key":{"id":"score","type":"number"},"values":[
+        {"type":"number","blockID":"first","number":{"content":2}},
+        {"type":"number","blockID":"second","number":{"content":10}},
+        {"type":"number","blockID":"third","number":{"content":10}}
+    ]}));
+    doc["views"] = json!([{"id":"gallery","type":"gallery","name":"画廊",
+        "sorts":[{"column":"score","order":"DESC"}],
+        "filters":[{"column":"title","operator":"contains"}],
+        "gallery":{"cardWidth":1024,"cardIds":["fourth","third","first","second"],
+            "fields":[{"id":"title"},{"id":"score","hidden":true}]}}]);
+    let (db, _, id) = av_fixture(&doc);
+    let gallery = db.gallery_view(id, "").unwrap();
+    let order: Vec<_> = gallery.rows.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(order, ["third", "second", "first", "fourth"]);
+    assert_eq!(gallery.columns.len(), 1);
+    assert!(gallery.rows.iter().all(|r| r.cells.len() == 1));
+    assert_eq!(gallery.gallery.as_ref().unwrap().width, 600);
+    assert!(gallery.gallery.unwrap().has_rules);
+    doc["views"][0]["sorts"] = json!([]);
+    let (db, _, id) = av_fixture(&doc);
+    assert_eq!(db.gallery_view(id, "gallery").unwrap().rows[0].id, "fourth");
+}

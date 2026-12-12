@@ -34,6 +34,11 @@ def check(folder, guide):
     if guide:
         cmd.append(str(app / "guide"))
     ids = json.loads(subprocess.check_output(cmd))
+    # A slash in a title must never introduce a new folder or change the ID.
+    titled, = (workspace / "data").glob(f'*/{ids["titled"]}.sy')
+    data = json.loads(titled.read_text())
+    assert data["Spec"] == "6", data["Spec"]
+    assert data["Properties"]["title"] == "计划 / A &amp; B &lt;测试&gt;", data["Properties"]
     log = folder / "kernel.log"
     with log.open("wb") as stream:
         process = subprocess.Popen([str(kernel), "serve", "--mode=dev", "--fixed-port=false",
@@ -55,6 +60,10 @@ def check(folder, guide):
             assert len(books) >= (5 if guide else 1)
             info = post("block/getBlockInfo", id=ids["child"])
             assert info["path"] == f'/{ids["parent"]}/{ids["child"]}.sy'
+            title_info = post("block/getBlockInfo", id=ids["titled"])
+            assert title_info["path"] == f'/{ids["titled"]}.sy', title_info
+            title_attrs = post("attr/getBlockAttrs", id=ids["titled"])
+            assert title_attrs["title"] == "计划 / A & B <测试>", title_attrs
             target = post("block/getBlockKramdown", id=ids["target"])["kramdown"]
             assert "## obobsang-heading" in target
             child = post("block/getBlockKramdown", id=ids["child"])["kramdown"]
@@ -64,7 +73,7 @@ def check(folder, guide):
             assert attrs["bookmark"] == "obobsang-mark", attrs
             assert attrs["alias"] == "first,second" and attrs["custom-state"] == "ready", attrs
             md = post("block/getBlockKramdown", id=ids["markdown"])["kramdown"]
-            for expected in ("## native-heading", "**native-bold**", "[X] native-task", "[ ] native-open",
+            for expected in ("## native-heading", "**native-bold**", "[ ] native-task", "[X] native-open",
                              f'(({ids["target"]} "anchor"))', "[site](https://example.org/)", "```rust", "let x = 42;", "native-cell"):
                 assert expected in md, (expected, md)
             diary = post("block/getBlockKramdown", id=ids["daily"])["kramdown"]
@@ -81,7 +90,7 @@ def check(folder, guide):
                         assert "obobsang-renamed-view" in json.dumps(av)
             text = log.read_text(errors="replace")
             assert "parse attribute view" not in text
-            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark, tag, attributes and Markdown passed")
+            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark, tag, attributes, Markdown, task edits and slash titles passed")
         finally:
             process.terminate()
             process.wait(timeout=20)

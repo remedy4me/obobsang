@@ -27,7 +27,18 @@ pub struct TableView {
     pub name: String,
 }
 #[derive(Serialize, Debug)]
+pub struct Gallery {
+    pub width: u64,
+    pub compact: bool,
+    pub full_rows: Vec<String>,
+    pub show_labels: bool,
+    pub show_empty: bool,
+    pub has_rules: bool,
+}
+#[derive(Serialize, Debug)]
 pub struct Table {
+    pub gallery: Option<Gallery>,
+    pub galleries: Vec<TableView>,
     pub view: String,
     pub views: Vec<TableView>,
     pub can_add_view: bool,
@@ -122,6 +133,87 @@ fn row_order(view: &Value) -> &[Value] {
 
 fn table_layout(view: &Value) -> bool {
     view["type"] == "table" && view["table"].is_object()
+}
+
+fn gallery_layout(view: &Value) -> bool {
+    view["type"] == "gallery" && view["gallery"].is_object()
+}
+
+fn gallery_settings(view: &Value) -> Gallery {
+    let config = &view["gallery"];
+    let preset = match config["cardSize"].as_u64() {
+        Some(0) => 180,
+        Some(2) => 320,
+        _ => 260,
+    };
+    let width = config["cardWidth"]
+        .as_u64()
+        .filter(|w| *w > 0)
+        .unwrap_or(preset)
+        .clamp(140, 600);
+    Gallery {
+        width,
+        compact: config["cardLayout"] == 1,
+        full_rows: array(&config["fields"])
+            .iter()
+            .filter(|f| f["fullRow"] == true)
+            .map(|f| text(&f["id"]).to_owned())
+            .collect(),
+        show_labels: config["displayFieldName"] == true,
+        show_empty: config["displayEmptyFields"] == true,
+        has_rules: !view["group"].is_null()
+            || !array(&config["filters"]).is_empty()
+            || array(&view["filters"])
+                .iter()
+                .any(|f| !array(&f["filters"]).is_empty() || !text(&f["column"]).is_empty()),
+    }
+}
+
+// Stable order preserves manual card ordering for ties. Empty cells sort last
+// in both directions. Hidden sort keys are removed before returning the result.
+fn sort_cards(rows: &mut [Row], columns: &[Column], sorts: &[Value]) {
+    let rules: Vec<_> = sorts
+        .iter()
+        .filter_map(|rule| {
+            let index = columns.iter().position(|c| c.id == rule["column"])?;
+            let descending = match text(&rule["order"]) {
+                "DESC" => true,
+                "ASC" => false,
+                _ => return None,
+            };
+            Some((index, descending))
+        })
+        .collect();
+    if rules.is_empty() {
+        return;
+    }
+    rows.sort_by(|a, b| {
+        for &(index, desc) in &rules {
+            let left = &a.cells[index].text;
+            let right = &b.cells[index].text;
+            let empty = left.is_empty().cmp(&right.is_empty());
+            if !empty.is_eq() {
+                return empty;
+            }
+            let cmp = if matches!(
+                columns[index].kind.as_str(),
+                "number" | "rollup" | "date" | "created" | "updated"
+            ) {
+                match (left.parse::<f64>(), right.parse::<f64>()) {
+                    (Ok(x), Ok(y)) => x.total_cmp(&y),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                    _ => left.cmp(right),
+                }
+            } else {
+                left.cmp(right)
+            };
+            if !cmp.is_eq() {
+                return if desc { cmp.reverse() } else { cmp };
+            }
+        }
+        std::cmp::Ordering::Equal
+    });
 }
 
 fn checked_name(name: &str) -> Result<&str> {
@@ -317,34 +409,52 @@ impl Store {
     // The selected view belongs to the caller's window. SiYuan removed the
     // database-wide selection in spec 7, so switching never rewrites the file.
     pub fn table_view(&self, id: i64, view: &str) -> Result<Table> {
+        self.read_view(id, view, false)
+    }
+    pub fn gallery_view(&self, id: i64, view: &str) -> Result<Table> {
+        self.read_view(id, view, true)
+    }
+    fn read_view(&self, id: i64, view: &str, gallery: bool) -> Result<Table> {
         let (workspace, revision, doc) = self.av(id)?;
         let layouts = array(&doc["views"]);
-        let views = layouts
-            .iter()
-            .filter(|v| table_layout(v) && !text(&v["id"]).is_empty())
-            .map(|v| TableView {
-                id: text(&v["id"]).into(),
-                name: text(&v["name"]).into(),
-            })
-            .collect();
+        let list = |accept: fn(&Value) -> bool| {
+            layouts
+                .iter()
+                .filter(|v| accept(v) && !text(&v["id"]).is_empty())
+                .map(|v| TableView {
+                    id: text(&v["id"]).into(),
+                    name: text(&v["name"]).into(),
+                })
+                .collect()
+        };
+        let views = list(table_layout);
+        let galleries = list(gallery_layout);
+        let accept: fn(&Value) -> bool = if gallery {
+            gallery_layout
+        } else {
+            table_layout
+        };
         let selected = if view.is_empty() {
             let legacy = doc["spec"].as_u64().is_some_and(|spec| spec < 7);
             layouts
                 .iter()
-                .find(|v| {
-                    legacy && table_layout(v) && v["id"].is_string() && v["id"] == doc["viewID"]
-                })
-                .or_else(|| layouts.iter().find(|v| table_layout(v)))
+                .find(|v| legacy && accept(v) && v["id"].is_string() && v["id"] == doc["viewID"])
+                .or_else(|| layouts.iter().find(|v| accept(v)))
         } else {
             let mut matches = layouts.iter().filter(|v| v["id"] == view);
             let chosen = matches
                 .next()
-                .filter(|v| table_layout(v))
-                .ok_or(Error::Invalid("未找到表格视图"))?;
+                .filter(|v| accept(v))
+                .ok_or(Error::Invalid("未找到对应的数据库视图"))?;
             if matches.next().is_some() {
                 return Err(invalid());
             }
             Some(chosen)
+        };
+        let gallery_view = if gallery {
+            Some(selected.ok_or(Error::Invalid("未找到画廊视图"))?)
+        } else {
+            None
         };
         let fields = array(&doc["keyValues"]);
         let labels = self.linked_labels(workspace, &doc)?;
@@ -375,18 +485,57 @@ impl Store {
                 cells.insert((key_id, row), cell);
             }
         }
+        if gallery {
+            let primary = fields
+                .iter()
+                .find(|f| f["key"]["type"] == "block")
+                .ok_or_else(invalid)?;
+            let primary_id = text(&primary["key"]["id"]);
+            order.retain(|row| cells.contains_key(&(primary_id, *row)));
+        }
         let mut ordered = Vec::new();
-        if let Some(table) = selected {
-            for config in array(&table["table"]["columns"]) {
-                if let Some(field) = by_id.remove(text(&config["id"]))
-                    && config["hidden"] != true
-                {
+        let configs = match (gallery_view, selected) {
+            (Some(v), _) => array(&v["gallery"]["fields"]),
+            (_, Some(v)) => array(&v["table"]["columns"]),
+            _ => &[],
+        };
+        let mut configured = HashSet::new();
+        for config in configs {
+            let key = text(&config["id"]);
+            if let Some(&field) = by_id.get(key)
+                && configured.insert(key)
+                && config["hidden"] != true
+            {
+                ordered.push(field);
+            }
+        }
+        if !gallery || configs.is_empty() {
+            for field in fields {
+                if configured.insert(text(&field["key"]["id"])) {
                     ordered.push(field);
                 }
             }
         }
-        for field in fields {
-            if by_id.remove(text(&field["key"]["id"])).is_some() {
+        let visible = ordered.len();
+        let sorts = gallery_view
+            .map(|v| {
+                let rules = array(&v["sorts"]);
+                if rules.is_empty() {
+                    array(&v["gallery"]["sorts"])
+                } else {
+                    rules
+                }
+            })
+            .unwrap_or_default();
+        let mut needed: HashSet<_> = ordered
+            .iter()
+            .map(|field| text(&field["key"]["id"]))
+            .collect();
+        for rule in sorts {
+            let key = text(&rule["column"]);
+            if let Some(&field) = by_id.get(key)
+                && needed.insert(key)
+            {
                 ordered.push(field);
             }
         }
@@ -398,7 +547,7 @@ impl Store {
                 name: text(&key["name"]).into(),
             });
         }
-        let rows = order
+        let mut rows: Vec<Row> = order
             .into_iter()
             .map(|row| {
                 let values = ordered
@@ -422,7 +571,7 @@ impl Store {
                         };
                         Cell {
                             text: value,
-                            editable: is_editable(cell),
+                            editable: !gallery && is_editable(cell),
                         }
                     })
                     .collect();
@@ -432,14 +581,23 @@ impl Store {
                 }
             })
             .collect();
+        if gallery {
+            sort_cards(&mut rows, &columns, sorts);
+            columns.truncate(visible);
+            for row in &mut rows {
+                row.cells.truncate(visible);
+            }
+        }
         Ok(Table {
+            gallery: gallery_view.map(gallery_settings),
+            galleries,
             view: selected.map(|v| text(&v["id"])).unwrap_or_default().into(),
             views,
             can_add_view: can_add_view(&doc),
             name: text(&doc["name"]).into(),
             columns,
             rows,
-            can_add_row: can_add_row(&doc),
+            can_add_row: !gallery && can_add_row(&doc),
             revision,
         })
     }

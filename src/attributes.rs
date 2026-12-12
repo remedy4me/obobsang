@@ -48,15 +48,8 @@ fn editable(key: &str) -> bool {
 }
 
 // Native .sy Properties store Lute's escaped inline-attribute values.
-fn decode(raw: &str) -> String {
-    raw.replace("_esc_newline_", "\n")
-        .replace("&#123;", "{")
-        .replace("&#125;", "}")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#95;", "_")
-        .replace("&amp;", "&")
+pub(crate) fn decode(raw: &str) -> String {
+    crate::siyuan::decode_title(raw)
 }
 
 fn encode(key: &str, value: &str) -> Result<String> {

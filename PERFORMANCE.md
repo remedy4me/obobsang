@@ -5,11 +5,21 @@
 | 已有索引 | 第一次 | 第二次 | 第三次 | 总中位数 |
 |---|---:|---:|---:|---:|
 | 思源 3.9.0-beta.11，Electron 44.11.5 和 Go 内核 | 614.63 | 620.98 | 619.78 | 619.78 |
-| obobsang ef9058a，Tauri 2、WebKitGTK 和 Rust，开发构建 | 342.19 | 343.99 | 343.46 | 343.46 |
+| obobsang 0.1.0，Tauri 2、WebKitGTK 和 Rust，优化构建 | 338.05 | 336.97 | 337.37 | 337.37 |
 
-这次测试中 obobsang 的进程树 PSS 低 44.6%。进程树包含渲染、网络、GPU 或独立内核等子进程。共享内存按使用比例计入 PSS。数据不含其他系统服务或全部 GPU 显存，也不代表峰值、长时间编辑、加载插件或同步中的表现。
+这次测试中 obobsang 的进程树 PSS 低 282.41 MiB，降幅约 45.6%。进程树包含渲染、网络、GPU 或独立内核等子进程。共享内存按使用比例计入 PSS。数据不含其他系统服务或全部 GPU 显存，也不代表峰值、长时间编辑、加载插件或同步中的表现。
 
 两组都在同一台 Linux 云端机器的隔离 X11 显示器运行。原版使用生产前端和原版 Go 内核，使用独立端口和临时用户配置。原版退出时会清理内置指南，故在临时副本里给五个笔记本目录换成普通 ID，保留文档 ID 和内容。先分别建库，再复用三个已有索引的工作空间，每次使用新的桌面配置。原版首次建库的九次采样中位数为 668.29 MiB，不计入上表。重构版使用同一预导入副本重启。窗口尺寸分别为 1091 × 819 和 1120 × 760。两版功能覆盖、索引和渲染模式不同，不能据此推断完整迁移后的节省比例。
+
+## 逐次采样
+
+| 启动轮次 | 原版 PSS（MiB） | 重构版 PSS（MiB） |
+|---|---|---|
+| 1 | 615.71、614.61、614.63 | 338.20、338.05、337.07 |
+| 2 | 622.06、620.95、620.98 | 337.67、336.97、336.49 |
+| 3 | 620.64、619.78、619.74 | 337.54、337.37、336.29 |
+
+此前版本 ef9058a 的开发构建在相同文档中为 343.46 MiB。另一次优化构建从文档中间打开，观测到 346.62 MiB。修正链接滚动定位后，上表重测时两版均从顶部打开。数 MiB 的变化可能来自页面渲染、缓存和系统负载，不能单独归因于编译选项。
 
 ## 复测步骤
 
@@ -18,8 +28,8 @@
 ```sh
 profile="$(mktemp -d)/profile"
 cargo run --locked --no-default-features --example seed_benchmark -- ../siyuanVIP/app/guide "$profile"
-cargo build --locked
-OBOBSANG_PROFILE="$profile" "${CARGO_TARGET_DIR:-target}/debug/obobsang" 'siyuan://blocks/20261122113000-oey5dc8' &
+cargo build --locked --release --features server
+OBOBSANG_PROFILE="$profile" "${CARGO_TARGET_DIR:-target}/release/obobsang" 'siyuan://blocks/20261122113000-oey5dc8' &
 python3 tests/measure_pss.py "$!" --require WebKitWebProces
 ```
 

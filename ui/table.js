@@ -11,16 +11,48 @@ export async function openTable(api, file) {
     let table;
     if (selected) {
         try {
-            table = await api("table_view", {id:file.id, view:selected});
+            table = await api(selected.op, {id:file.id, view:selected.view});
         } catch {
             // A synchronized database may no longer contain the selected view.
             selections.delete(file.id);
         }
     }
     table ??= await api("table", {id:file.id});
+    if (!table.gallery && !table.views.length && table.galleries.length) {
+        table = await api("gallery_view", {id:file.id, view:table.galleries[0].id});
+    }
     if (dialog.open) return;
     renderTable(api, file, table);
     dialog.showModal();
+}
+
+function galleryCard(row, columns, settings) {
+    const card = document.createElement("article");
+    card.className = "gallery-card";
+    card.dataset.row = row.id;
+    const values = row.cells.map(cell => cell.text);
+    columns.forEach((column, index) => {
+        const primary = column.kind === "block";
+        const text = values[index];
+        if (!text && !primary && !settings.show_empty) return;
+        const field = document.createElement(primary ? "h4" : "div");
+        const label = column.name || column.kind;
+        field.setAttribute("aria-label", label);
+        field.dataset.column = column.id;
+        if (settings.full_rows.includes(column.id)) field.className = "gallery-full";
+        if (settings.show_labels && !primary) {
+            const caption = document.createElement("small");
+            caption.textContent = label;
+            field.append(caption);
+        }
+        const value = document.createElement("span");
+        value.textContent = text || (primary ? "无标题" : "—");
+        if (["select", "mSelect"].includes(column.kind)) value.className = "gallery-choice";
+        field.append(value);
+        card.append(field);
+    });
+    if (!card.children.length) card.textContent = "无可见字段";
+    return {element:card, values};
 }
 
 function renderTable(api, file, table) {
@@ -31,13 +63,45 @@ function renderTable(api, file, table) {
     const error = $("tableError");
     const identity = {id:file.id, revision:table.revision};
     const active = table.view;
-    if (active) selections.set(file.id, active);
+    const gallery = table.gallery;
+    if (active) selections.set(file.id, {view:active, op:gallery ? "gallery_view" : "table_view"});
     else selections.delete(file.id);
     const changes = new Map();
     let sort = -1;
     let direction = 1;
     const collator = new Intl.Collator("zh-CN", {numeric: true});
+    const cards = $("galleryCards");
+    const sortField = $("gallerySort");
+    const directionButton = $("galleryDirection");
+    cards.hidden = $("galleryNotice").hidden = $("galleryTools").hidden = !gallery;
+    $("tableScroll").hidden = $("tableFooter").hidden = !!gallery;
+    cards.replaceChildren();
+    $("tableRows").replaceChildren();
+    $("tableHeads").replaceChildren();
+    sortField.onchange = directionButton.onclick = null;
+    if (gallery) {
+        cards.style.setProperty("--card-width", gallery.width + "px");
+        cards.classList.toggle("compact", gallery.compact);
+        $("galleryNotice").textContent = gallery.has_rules
+            ? "画廊只读，暂未应用原视图分组和筛选规则。封面图片暂不显示。"
+            : "画廊只读，临时排序和筛选仅在当前窗口生效。封面图片暂不显示。";
+        sortField.replaceChildren(new Option("视图原序", "-1"), ...table.columns.map((c, index) =>
+            new Option(c.name || c.kind, String(index))));
+        directionButton.disabled = true;
+        directionButton.textContent = "升序";
+        sortField.onchange = () => {
+            sort = Number(sortField.value);
+            directionButton.disabled = sort < 0;
+            draw();
+        };
+        directionButton.onclick = () => {
+            direction *= -1;
+            directionButton.textContent = direction === 1 ? "升序" : "降序";
+            draw();
+        };
+    }
     const nodes = table.rows.map(row => {
+        if (gallery) return galleryCard(row, table.columns, gallery);
         const tr = document.createElement("tr");
         tr.dataset.row = row.id;
         const values = row.cells.map(cell => cell.text);
@@ -60,18 +124,24 @@ function renderTable(api, file, table) {
             };
             td.append(input);
         });
-        return {tr, values};
+        return {element:tr, values};
     });
     function draw() {
         const term = $("tableFilter").value.toLocaleLowerCase();
-        const visible = nodes.filter(row => row.values.some(v => v.toLocaleLowerCase().includes(term)));
+        const visible = nodes.filter(row => !term || row.values.some(v => v.toLocaleLowerCase().includes(term)));
         if (sort !== -1) {
-            visible.sort((a,b) => direction * collator.compare(a.values[sort], b.values[sort]));
+            const numeric = ["number", "rollup"].includes(table.columns[sort].kind);
+            visible.sort((a,b) => {
+                const left = a.values[sort], right = b.values[sort];
+                if (!left || !right) return Number(!left) - Number(!right);
+                if (numeric && Number.isFinite(+left) && Number.isFinite(+right)) return direction * (+left - +right);
+                return direction * collator.compare(left, right);
+            });
         }
-        $("tableRows").replaceChildren(...visible.map(row => row.tr));
-        $("tableCount").textContent = visible.length + " / " + nodes.length + " 行";
+        (gallery ? cards : $("tableRows")).replaceChildren(...visible.map(row => row.element));
+        $("tableCount").textContent = visible.length + " / " + nodes.length + (gallery ? " 张卡片" : " 行");
     }
-    $("tableHeads").replaceChildren(...table.columns.map((col, index) => {
+    if (!gallery) $("tableHeads").replaceChildren(...table.columns.map((col, index) => {
         const th = document.createElement("th");
         const button = document.createElement("button");
         button.textContent = col.name || col.kind;
@@ -87,17 +157,20 @@ function renderTable(api, file, table) {
         return th;
     }));
     $("tableName").textContent = table.name || "未命名数据库";
+    $("tableFilter").placeholder = gallery ? "筛选当前画廊" : "筛选当前表格";
     $("tableFilter").value = "";
     $("tableFilter").oninput = draw;
     error.textContent = "";
     name.value = title.value = "";
     $("tableAddForm").hidden = !table.can_add_row;
-    $("tableViewTools").hidden = !table.views.length && !table.can_add_view;
-    $("tableRenameView").disabled = !active;
-    $("tableAddView").disabled = !table.can_add_view;
-    chooser.replaceChildren(...table.views.map(v => new Option(v.name || "未命名视图", v.id)));
+    $("tableViewTools").hidden = !table.views.length && !table.galleries.length && !table.can_add_view;
+    name.parentElement.hidden = $("tableRenameView").hidden = $("tableAddView").hidden = !!gallery;
+    $("tableRenameView").disabled = !active || !!gallery;
+    $("tableAddView").disabled = !table.can_add_view || !!gallery;
+    chooser.replaceChildren(...table.views.map(v => new Option(v.name || "未命名视图", v.id)),
+        ...table.galleries.map(v => new Option((v.name || "未命名") + " · 画廊", v.id)));
     chooser.value = active;
-    chooser.disabled = !table.views.length;
+    chooser.disabled = !chooser.options.length;
 
     async function run(operation) {
         if (dialog.inert) return;
@@ -112,7 +185,8 @@ function renderTable(api, file, table) {
         }
     }
     async function reload(view) {
-        const current = view ? await api("table_view", {id:file.id, view})
+        const operation = table.galleries.some(v => v.id === view) ? "gallery_view" : "table_view";
+        const current = view ? await api(operation, {id:file.id, view})
                              : await api("table", {id:file.id});
         renderTable(api, file, current);
     }
@@ -131,6 +205,7 @@ function renderTable(api, file, table) {
         run(() => reload(next));
     };
     function writeView(create) {
+        if (gallery) return;
         if (changes.size) {
             error.textContent = "请先保存单元格修改，再操作视图。";
             return;
@@ -158,6 +233,7 @@ function renderTable(api, file, table) {
     $("tableRenameView").onclick = () => writeView(false);
     $("tableAddForm").onsubmit = event => {
         event.preventDefault();
+        if (gallery) return;
         if (changes.size) {
             error.textContent = "请先保存单元格修改，再添加新行。";
             return;

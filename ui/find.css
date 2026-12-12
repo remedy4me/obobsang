@@ -1,0 +1,8 @@
+#findOpen{padding:3px 8px;color:var(--ink)}
+#findBar{display:flex;gap:6px;align-items:center;padding:6px;background:var(--side);border-radius:9px;margin:0 0 10px}
+#findText{flex:1;background:var(--paper);border:1px solid var(--line)}
+#findCount{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted);white-space:nowrap}
+#findBar button{font-size:16px;line-height:1}
+#findMirror{position:fixed;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:break-word;box-sizing:border-box}
+#findOverlay{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+#findOverlay span{position:absolute;z-index:1;pointer-events:none;background:rgba(247,170,29,.4);border-radius:3px;box-shadow:0 0 0 1px #ca8727}

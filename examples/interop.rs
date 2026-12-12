@@ -111,12 +111,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         name:"obobsang-import.md".into(),
         content:format!("## native-heading\n\n> **native-bold**\n\n- [x] native-task\n- [ ] native-open\n\n[anchor](siyuan://blocks/{target}) [site](https://example.org/)\n\n```rust\nlet x = 42;\n```\n\n| left | right |\n| :--- | ---: |\n| native-cell | 123 |\n"),
     }])?[0];
-    let markdown_id = db.document(markdown, db.get(markdown)?.revision)?["ID"].clone();
+    let md_revision = db.get(markdown)?.revision;
+    let doc = db.document(markdown, md_revision)?;
+    let markdown_id = doc["ID"].clone();
+    let tasks = doc["Children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|block| block["Type"] == "NodeList")
+        .unwrap();
+    let task = |index: usize, checked| Edit::ToggleTask {
+        block: tasks["Children"][index]["ID"].as_str().unwrap().to_string(),
+        checked,
+    };
+    db.edit(markdown, md_revision, vec![task(0, false), task(1, true)])?;
+    let titled = db.create(
+        book,
+        Draft {
+            title: "计划 / A & B <测试>".into(),
+            body: "检查文档标题与路径".into(),
+        },
+    )?;
+    let titled_id = db.document(titled, 1)?["ID"].clone();
     let daily_id = db.document(daily, revision)?["ID"].clone();
     db.export_current(book, &root)?;
     println!(
         "{}",
-        serde_json::json!({"markdown":markdown_id,"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
+        serde_json::json!({"titled":titled_id,"markdown":markdown_id,"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
     );
     Ok(())
 }

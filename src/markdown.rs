@@ -181,6 +181,35 @@ fn code_block(node: &Value) -> String {
     format!("{delim}{language}\n{text}{ending}{delim}")
 }
 
+/// Newer Lute versions persist the marker byte, which takes precedence
+/// over the legacy boolean. Preserve custom ASCII states such as [-].
+pub(crate) fn task_prefix(item: &Value, list_task: bool, checked: char) -> String {
+    let marker = children(item)
+        .iter()
+        .find(|n| kind(n) == "NodeTaskListItemMarker");
+    let value = if let Some(marker) = marker {
+        match marker["TaskListItemMarker"].as_u64() {
+            Some(88 | 120) => checked,
+            Some(ascii @ 32..=126) => ascii as u8 as char,
+            _ => match data(marker).as_bytes() {
+                [b'[', b'x' | b'X', b']'] => checked,
+                [b'[', c @ 32..=126, b']'] => *c as char,
+                _ if marker["TaskListItemChecked"] == true => checked,
+                _ => ' ',
+            },
+        }
+    } else if list_task || item["ListData"]["Typ"] == 3 {
+        if item["ListData"]["Checked"] == true {
+            checked
+        } else {
+            ' '
+        }
+    } else {
+        return String::new();
+    };
+    format!("[{value}] ")
+}
+
 fn list(node: &Value) -> String {
     let mut lines = Vec::new();
     let list = &node["ListData"];
@@ -195,21 +224,7 @@ fn list(node: &Value) -> String {
         } else {
             "- ".into()
         };
-        let checkbox = children(item)
-            .iter()
-            .find(|n| kind(n) == "NodeTaskListItemMarker");
-        let task = if ty == Some(3) || checkbox.is_some() {
-            if checkbox
-                .map(|n| n["TaskListItemChecked"] == true || data(n).eq_ignore_ascii_case("[x]"))
-                .unwrap_or(details["Checked"] == true)
-            {
-                "[x] "
-            } else {
-                "[ ] "
-            }
-        } else {
-            ""
-        };
+        let task = task_prefix(item, ty == Some(3), 'x');
         let indent = " ".repeat(marker.len());
         let body = join(item, "\n").replace('\n', &format!("\n{indent}"));
         lines.push(format!("{marker}{task}{body}"));

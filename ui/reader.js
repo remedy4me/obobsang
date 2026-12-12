@@ -49,15 +49,26 @@ function orderedStart(node) {
         .find(n => Number.isInteger(n) && n >= 0 && n <= 2147483647) ?? 1;
 }
 
-function taskMarker(item, node) {
+function taskMarker(item, node, toggle) {
     const marker = node.Children?.find(child => child.Type === "NodeTaskListItemMarker");
     if (!marker && node.ListData?.Typ !== 3 && typeof node.ListData?.Checked !== "boolean") return;
     const box = document.createElement("input");
     box.type = "checkbox";
-    box.disabled = true;
-    box.checked = marker
+    const code = marker?.TaskListItemMarker ?? 0;
+    const custom = ![0,32,88,120].includes(code) || !["","[ ]","[x]","[X]"].includes(marker?.Data ?? "");
+    box.disabled = !toggle || !node.ID || custom || (!marker && node.ListData?.Typ !== 3);
+    box.checked = code !== 0 ? code !== 32 : marker
         ? marker.TaskListItemChecked === true || /^\[x\]$/i.test(marker.Data)
         : node.ListData?.Checked === true;
+    if (!box.disabled) {
+        box.onchange = () => {
+            const checked = box.checked;
+            // Keep the persisted state until the revision check and save succeed.
+            box.checked = !checked;
+            box.disabled = true;
+            toggle(node.ID, checked).finally(() => { box.disabled = false; });
+        };
+    }
     box.setAttribute("aria-label",box.checked ? "任务已完成" : "任务未完成");
     item.classList.add("task-item");
     item.dataset.checked = String(box.checked);
@@ -89,7 +100,7 @@ export function reader(container, outline, jump, view, download) {
         outline.hidden = true;
         container.hidden = true;
     }
-    function render(doc, resources) {
+    function render(doc, resources, toggle) {
         reset();
         const session = generation;
         const assets = new Map();
@@ -171,7 +182,7 @@ export function reader(container, outline, jump, view, download) {
             const el = document.createElement(tag || "div");
             if (node.ID) el.dataset.block = node.ID;
             if (tag === "ol") el.start = orderedStart(node);
-            if (kind === "NodeListItem") taskMarker(el,node);
+            if (kind === "NodeListItem") taskMarker(el,node,toggle);
             if (kind === "NodeCodeBlock") {
                 const lang = language(node);
                 if (lang) {

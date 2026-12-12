@@ -1,0 +1,32 @@
+#galleryTools{min-width:0}
+#gallerySort{max-width:190px;background:var(--side)}
+#galleryDirection{white-space:nowrap}
+#galleryCards{
+    display:grid;
+    grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card-width,260px)),1fr));
+    align-items:start;
+    gap:14px;
+    max-height:54vh;
+    overflow:auto;
+    padding:14px 2px;
+}
+#galleryCards:empty::before{content:"暂无匹配的卡片";color:var(--muted)}
+.gallery-card{
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+    min-width:0;
+    padding:16px;
+    background:var(--paper);
+    border:1px solid var(--line);
+    border-radius:12px;
+    overflow-wrap:anywhere;
+    white-space:pre-wrap;
+    line-height:1.5;
+}
+.gallery-card h4{font-size:17px;color:var(--ink);margin:0}
+.gallery-card small{margin:0 0 3px}
+.gallery-choice{display:inline-block;color:var(--accent);background:var(--active);border-radius:6px;padding:2px 7px}
+#galleryCards.compact .gallery-card{flex-flow:row wrap;align-items:baseline}
+#galleryCards.compact :is(h4,.gallery-full){flex-basis:100%}
+#galleryNotice{white-space:normal;line-height:1.5}

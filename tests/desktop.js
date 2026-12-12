@@ -65,6 +65,14 @@
                 preview.querySelector("h2")?.textContent === "预览标题" && preview.querySelector("input:checked") &&
                 !preview.querySelector("img") && preview.clientWidth > 50 && el("body").clientWidth > 50);
             el("previewToggle").click();
+            input("body", "笔记查找 笔记查找");
+            document.dispatchEvent(new KeyboardEvent("keydown", {key:"f",ctrlKey:true,bubbles:true}));
+            await wait("find bar", () => !el("findBar").hidden);
+            input("findText","查找");
+            await wait("find result", () => el("findCount").textContent.includes("1 / 2"));
+            el("findNext").click();
+            await wait("next match", () => el("body").selectionStart === 7 && el("body").selectionEnd === 9);
+            el("findClose").click();
             input("title", "测试笔记");
             input("body", "Rust 保存到磁盘");
             await wait("saved", () => el("items").innerText.includes("测试笔记"));
@@ -263,10 +271,14 @@
             const data = new DataTransfer();
             const linked = "20260901123000-zzzzzzz";
             const docsToRead = [
-                {ID:linked, Children:[{Type:"NodeParagraph", Data:"内链目的地"}]},
+                {ID:linked, Properties:{title:"更新后的标题"}, Children:Array.from({length:40},() => ({Type:"NodeParagraph", Data:"内链目的地"}))},
                 {ID:"reader", Children:[
                     {Type:"NodeList",ListData:{Typ:1,Start:3},Children:[{Type:"NodeListItem",Children:[{Type:"NodeText",Data:"三"}]}]},
                     {Type:"NodeList",ListData:{Typ:3},Children:[{Type:"NodeListItem",Children:[{Type:"NodeTaskListItemMarker",TaskListItemChecked:true}]}]},
+                    {Type:"NodeList",ListData:{Typ:3},Children:[{Type:"NodeListItem",ID:"20260901123000-taskabc",ListData:{Typ:3},Children:[
+                        {Type:"NodeTaskListItemMarker",TaskListItemMarker:32},{Type:"NodeParagraph",Children:[{Type:"NodeText",Data:"检查任务"}]}
+                    ]}]},
+                    {Type:"NodeTextMark",TextMarkBlockRefID:linked,TextMarkBlockRefSubtype:"d",TextMarkTextContent:"旧标题"},
                     {Type:"NodeCodeBlock",CodeBlockInfo:btoa("rust"),Data:"let i = 42;"},
                     {Type:"NodeTextMark",TextMarkAHref:"siyuan://blocks/" + linked + "?focus=1",TextMarkTextContent:"内部链接"}
                 ]}
@@ -279,8 +291,23 @@
             await wait("task, language, order and link", () => el("reader").querySelector("li.task-item > input:disabled:checked") &&
                 el("reader").querySelector('ol[start="3"]') && el("reader").querySelector('pre[data-language="rust"] > code') &&
                 el("reader").querySelector(".internal-link[data-target]"));
+            await wait("dynamic title", () => !el("editor").inert && el("reader").querySelector(".reference:not(.internal-link)")?.textContent === "更新后的标题");
+            el("findOpen").click();
+            await wait("find bar open", () => !el("findBar").hidden);
+            input("findText", "检查任务");
+            await wait("find in structured document", () => el("findBar").dataset.match === "检查任务");
+            el("findClose").click();
+            const task = () => el("reader").querySelector('li[data-block="20260901123000-taskabc"] input');
+            task().click();
+            await wait("check task", () => task()?.checked && !task().disabled && !el("editor").inert);
+            task().click();
+            await wait("uncheck task", () => task() && !task().checked && !task().disabled && !el("editor").inert);
             el("reader").querySelector(".internal-link").click();
-            await wait("internal jump", () => el("title").value === linked);
+            await wait("internal jump", () => el("title").value === "更新后的标题" && !el("editor").inert);
+            if (el("reader").scrollTop !== 0) throw Error("document link should open at top");
+            input("search", "siyuan://blocks/20260901123000-taskabc?focus=1");
+            el("search").dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true}));
+            await wait("pasted block link", () => el("title").value === "reader" && task() && !el("search").value && !el("editor").inert);
             if (window.testTemplates) {
                 el("workspace").click();
                 input("name", window.testTemplates);
@@ -355,6 +382,16 @@
                 el("tableAddRow").click();
                 await wait("detached row", () => el("tableRows").children.length === 3 &&
                     [...el("tableRows").querySelectorAll("input")].some(i => i.value === "新增作家"));
+                el("tableClose").click();
+                const novels = [...el("versions").querySelectorAll("button")].find(b => b.textContent.includes("20240208155918-uylgwbj"));
+                novels.click();
+                await wait("book table", () => el("database").open && !el("database").inert);
+                el("tableView").value = "20250615173530-5yn6s87";
+                el("tableView").dispatchEvent(new Event("change"));
+                const gallery = () => document.querySelectorAll("#galleryCards .gallery-card");
+                await wait("gallery", () => gallery().length === 3 && !el("database").inert);
+                input("tableFilter", "三体");
+                await wait("filter gallery", () => gallery().length === 1);
                 el("tableClose").click();
                 el("cancel").click();
                 const icons = [...el("items").querySelectorAll("button")].find(b => b.textContent === "图标");

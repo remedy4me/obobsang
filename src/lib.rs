@@ -1,3 +1,4 @@
+pub mod anchors;
 pub mod api;
 pub mod assets;
 pub mod attributes;
@@ -156,6 +157,7 @@ impl Store {
              CREATE INDEX IF NOT EXISTS active_book ON notes(book,id DESC) WHERE trash=0;
              DROP INDEX IF EXISTS by_book;",
         )?;
+        siyuan::migrate_titles(&tx)?;
         local_sync::init(&tx)?;
         plugins::init(&tx)?;
         tx.commit()?;
@@ -316,10 +318,7 @@ impl Store {
             let mut root: serde_json::Value =
                 serde_json::from_str(raw.trim_start_matches('\u{feff}'))
                     .map_err(|_| Error::Invalid("文档结构无效"))?;
-            if !root["Properties"].is_null() && !root["Properties"].is_object() {
-                return Err(Error::Invalid("文档属性无效"));
-            }
-            root["Properties"]["title"] = serde_json::json!(d.title);
+            siyuan::write_title(&mut root, &d.title)?;
             let now = blocks::stamp(&self.0)?;
             blocks::touch(&mut root, &now)?;
             if !same {

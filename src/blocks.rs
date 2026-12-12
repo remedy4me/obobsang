@@ -6,6 +6,10 @@ use serde_json::{Value, json};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    ToggleTask {
+        block: String,
+        checked: bool,
+    },
     Format {
         path: Vec<usize>,
         start: usize,
@@ -127,6 +131,74 @@ fn edit_text(root: &mut Value, path: &[usize], text: &str, now: &str) -> Result<
     Ok(())
 }
 
+// Lute stores the byte between the brackets in newer documents. Older
+// documents may only have the boolean, the literal Data, or an empty marker.
+fn task_state(item: &mut Value, checked: bool) -> Result<()> {
+    if item["Type"] != "NodeListItem"
+        || (!item["ListData"].is_null() && !item["ListData"].is_object())
+    {
+        return Err(invalid());
+    }
+    let is_task = item["ListData"]["Typ"] == 3 || item["ListData"]["Checked"].is_boolean();
+    let children = item["Children"].as_array_mut().ok_or_else(invalid)?;
+    let mut positions = children
+        .iter()
+        .enumerate()
+        .filter_map(|(i, child)| (child["Type"] == "NodeTaskListItemMarker").then_some(i));
+    let index = match (positions.next(), positions.next()) {
+        (Some(index), None) => index,
+        (None, None) if is_task => {
+            children.insert(0, json!({"Type":"NodeTaskListItemMarker"}));
+            0
+        }
+        _ => return Err(invalid()),
+    };
+    let marker = &mut children[index];
+    // A checkbox cannot represent custom states such as [-] or [!]. Do
+    // not erase those, even if the caller attempts an ordinary check.
+    if (!marker["TaskListItemMarker"].is_null()
+        && !matches!(
+            marker["TaskListItemMarker"].as_u64(),
+            Some(0 | 32 | 88 | 120)
+        ))
+        || (!marker["Data"].is_null()
+            && !matches!(marker["Data"].as_str(), Some("" | "[ ]" | "[x]" | "[X]")))
+    {
+        return Err(Error::Invalid("此任务使用自定义标记，无法用复选框修改"));
+    }
+    marker["TaskListItemMarker"] = json!(if checked { b'X' } else { b' ' });
+    marker["TaskListItemChecked"] = json!(checked);
+    marker["Data"] = json!(if checked { "[X]" } else { "[ ]" });
+    item["ListData"]["Checked"] = json!(checked);
+    if item["ListData"]["Typ"].is_null() {
+        item["ListData"]["Typ"] = json!(3);
+    }
+    Ok(())
+}
+
+// Target the list item's own ID, even when nested. Never propagate a task
+// state to another item. Reject duplicate IDs instead of guessing a target.
+fn toggle_task(node: &mut Value, block: &str, checked: bool, now: &str) -> Result<bool> {
+    let mut found = node["ID"] == block;
+    if found {
+        task_state(node, checked)?;
+    }
+    if let Some(children) = node.get_mut("Children").and_then(Value::as_array_mut) {
+        for child in children {
+            if toggle_task(child, block, checked, now)? {
+                if found {
+                    return Err(Error::Invalid("存在重复的任务块 ID"));
+                }
+                found = true;
+            }
+        }
+    }
+    if found {
+        touch(node, now)?
+    }
+    Ok(found)
+}
+
 impl Store {
     pub fn document(&self, id: i64, revision: i64) -> Result<Value> {
         let (structure, source_id, title, body, current): (
@@ -162,10 +234,7 @@ impl Store {
             }
             json!({"ID":doc_id,"Spec":"2","Type":"NodeDocument","Properties":{"id":doc_id,"type":"doc","updated":now},"Children":blocks})
         };
-        if !root["Properties"].is_null() && !root["Properties"].is_object() {
-            return Err(invalid());
-        }
-        root["Properties"]["title"] = json!(title);
+        siyuan::write_title(&mut root, &title)?;
         if initialize {
             let raw = serde_json::to_string(&root).map_err(|_| invalid())?;
             let changed = self.0.execute(
@@ -182,12 +251,35 @@ impl Store {
         if edits.is_empty() || edits.len() > 4096 {
             return Err(invalid());
         }
+        // A task ID can only come from an existing block tree. Reject a
+        // stale or invalid request before document() materializes plain text.
+        if edits
+            .iter()
+            .any(|edit| matches!(edit, Edit::ToggleTask { .. }))
+        {
+            let (current, trash, structured): (i64, bool, bool) = self.0.query_row(
+                "SELECT revision,trash,structure IS NOT NULL FROM notes WHERE id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            if current != revision || trash {
+                return Err(Error::Conflict);
+            }
+            if !structured {
+                return Err(invalid());
+            }
+        }
         let mut root = self.document(id, revision)?;
         let now = stamp(&self.0)?;
         touch(&mut root, &now)?;
         for edit in edits {
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::ToggleTask { block, checked } => {
+                    if block.trim().is_empty() || !toggle_task(&mut root, &block, checked, &now)? {
+                        return Err(invalid());
+                    }
+                }
                 Edit::Format {
                     path,
                     start,

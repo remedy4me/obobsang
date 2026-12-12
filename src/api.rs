@@ -131,7 +131,17 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     };
     let node = doc.find(id)?;
     match path {
-        ATTR => Ok(properties(node)),
+        ATTR => {
+            let mut attrs = properties(node);
+            if let Some(fields) = attrs.as_object_mut() {
+                for value in fields.values_mut() {
+                    if let Some(s) = value.as_str() {
+                        *value = Value::String(crate::attributes::decode(s));
+                    }
+                }
+            }
+            Ok(attrs)
+        }
         MD => Ok(json!({"id":id,"kramdown":kramdown(node)?})),
         HPATH | FULL => {
             let prefix = if path == FULL { &doc.book_name } else { "" };
@@ -383,15 +393,9 @@ fn kramdown(node: &Value) -> Result<String> {
             };
             let indent = " ".repeat(prefix.len());
             let mut body = vec![];
-            let mut check = "";
+            let check = markdown::task_prefix(node, false, 'X');
             for child in children {
-                if child["Type"] == "NodeTaskListItemMarker" {
-                    check = if child["TaskListItemChecked"] == true {
-                        "[X] "
-                    } else {
-                        "[ ] "
-                    };
-                } else {
+                if child["Type"] != "NodeTaskListItemMarker" {
                     body.push(kramdown(child)?)
                 }
             }

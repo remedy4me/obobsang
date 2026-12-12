@@ -1,3 +1,4 @@
+import {documentFind} from "./find.js";
 import {installPreview} from "./preview.js";
 import {assetReport} from "./asset-report.js";
 import {openPlugins} from "./plugins.js";
@@ -107,6 +108,7 @@ async function loadBooks(selected) {
 }
 
 const preview = installPreview(api);
+const finder = documentFind();
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
     const id = await api("resolve", {id:note.id, target:targetId});
     if (!id) return notify("目标块尚未导入或已在回收站");
@@ -124,7 +126,40 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
     else notify("此工作空间中缺少对应数据库文件");
 }), id => queue(async () => notify("已保存到 " + await api("download", {id}))));
 
+function hasDynamicAnchor(node) {
+    return node.TextMarkBlockRefSubtype === "d" || !!node.Children?.some(hasDynamicAnchor);
+}
+
+async function resolveAnchors(doc) {
+    if (!hasDynamicAnchor(doc)) return;
+    try {
+        const result = await api("dynamic_anchors",identity());
+        for (const entry of result.items) {
+            const mark = entry.path.reduce((node,index) => node?.Children?.[index], doc);
+            if (mark?.TextMarkBlockRefSubtype === "d" && mark.TextMarkBlockRefID === entry.target) {
+                mark.TextMarkTextContent = entry.text;
+            }
+        }
+        if (result.truncated) notify("动态引用过多，部分仍显示保存时的文字");
+    } catch {
+        notify("动态引用更新失败，已保留原文");
+    }
+}
+
+function toggleTask(block, checked) {
+    const id = note.id;
+    const position = $("reader").scrollTop;
+    return transition(async () => {
+        if (note?.id !== id || !note.structured || note.trash) return;
+        await api("edit", {...identity(), edits:[{kind:"toggle_task",block,checked}]});
+        await show(id);
+        $("reader").scrollTop = position;
+        await refresh();
+    });
+}
+
 async function show(id) {
+    finder.reset();
     note = id ? await api("get", {id}) : null;
     updateWindowTitle();
     pages.reset();
@@ -145,7 +180,8 @@ async function show(id) {
     if (note.structured) {
         try {
             const [doc, assets] = await Promise.all([api("document", identity()), api("assets", {id})]);
-            pages.render(doc, assets);
+            if (!note.trash) await resolveAnchors(doc);
+            pages.render(doc, assets, note.trash ? null : toggleTask);
             $("body").hidden = true;
         } catch (error) {
             pages.reset();
@@ -252,7 +288,22 @@ $("title").oninput = $("body").oninput = changed;
 $("title").onkeydown = event => { if (event.key === "Enter" && !event.isComposing) $("body").focus(); };
 $("search").oninput = () => {
     clearTimeout(searchTimer);
+    if ($("search").value.trim().startsWith("siyuan://blocks/")) return;
     searchTimer = setTimeout(() => transition(() => { limit = 100; return refresh(true); }), 250);
+};
+$("search").onkeydown = event => {
+    const link = $("search").value.trim();
+    if (event.key !== "Enter" || event.isComposing || !link.startsWith("siyuan://blocks/")) return;
+    event.preventDefault();
+    clearTimeout(searchTimer);
+    transition(async () => {
+        const target = await api("open_link", {link});
+        resetView();
+        await show(target.id);
+        if (selectedBook() && selectedBook() !== note.book) $("book").value = "";
+        await refresh();
+        focusBlock(target.block);
+    });
 };
 $("book").onchange = () => transition(() => {limit = 100; return refresh(true);});
 $("trash").onclick = () => transition(() => {
@@ -536,7 +587,7 @@ $("templates").onclick = () => transition(async () => {
     $("heading").textContent = "选择模板";
     for (const file of files) {
         $("versions").append(item(file.path.slice(10), "预览模板", () => queue(async () => {
-            const body = await api("render_template", {book,resource:file.id});
+            const body = await api("render_template", {book,resource:file.id,note:note?.book === book && !note.trash ? note.id : null});
             const title = file.path.split("/").pop().replace(/\.md$/i,"");
             const preview = document.createElement("pre");
             preview.className = "template-preview";
@@ -597,6 +648,7 @@ $("resources").onclick = () => transition(async () => {
 
 $("flatten").onclick = () => {
     if (!confirm("修改纯文本后，当前版本将不再保留块 ID、格式和引用。可通过历史版本恢复。继续编辑纯文本？")) return;
+    finder.reset();
     pages.reset();
     $("body").hidden = false;
     $("body").readOnly = false;
@@ -656,7 +708,9 @@ changes.onmessage = event => queue(async () => {
 
 function focusBlock(targetId) {
     const block = Array.from($("reader").querySelectorAll("[data-block]")).find(el => el.dataset.block === targetId);
-    if (block) {
+    if (block?.tagName === "ARTICLE") {
+        $("reader").scrollTop = 0;
+    } else if (block) {
         block.scrollIntoView({block:"center"});
         block.animate([{backgroundColor:"#ed995566"}, {backgroundColor:"transparent"}], 1800);
     }

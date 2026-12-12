@@ -73,9 +73,9 @@ impl Store {
                 nodes.push(builder.paragraph("")?)
             }
             let mut root = builder.block("NodeDocument", nodes)?;
-            root["Properties"]["title"] = json!(title);
             root["Properties"]["type"] = json!("doc");
             root["Spec"] = json!("2");
+            siyuan::write_title(&mut root, title)?;
             let raw = root.to_string();
             if raw.len() > 32 * 1024 * 1024 {
                 return Err(too_large());
