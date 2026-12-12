@@ -4,6 +4,7 @@ use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
 pub use usage::AssetUsage;
+pub(crate) use usage::unescape;
 #[derive(Debug, Serialize)]
 pub struct Asset {
     pub id: i64,

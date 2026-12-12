@@ -96,6 +96,12 @@ python3 -B tests/notebook_compat.py --app ../siyuanVIP/app --kernel /path/to/SiY
 python3 -B tests/notebook_title_compat.py --app ../siyuanVIP/app --kernel /path/to/SiYuan-Kernel --report /tmp/notebook-title-cases.json
 ```
 
+### 交换思源压缩包
+
+点击「工作空间」，输入明文 `.sy.zip` 文件的绝对路径，再选择「导入副本」。可导入原版导出的单个笔记本或文档树，保留文档与块 ID。若与已有数据冲突，整批取消。导出时从「资源与导出」选择「导出本册 .sy.zip」或「导出文档树 .sy.zip」。
+
+**分享前请核对压缩包。** 导出的内容是明文，可能包含所引用数据库的完整行、隐藏列和关联表，以及附件和批注。支持的格式、范围与大小限制见[交换包说明](docs/sy-package.md)。
+
 ### 恢复原版文件历史（Linux）
 
 导入思源笔记本后，在「资源与导出」选择「思源文件历史」，输入原始工作空间或 `history` 目录的绝对路径。可限定日期导入，按文档筛选并对比正文，再恢复到本地副本。原有文档会留下本地修订记录，找回已缺失的文档时会在当前本中创建新条目。原始目录和导入时的快照保持不变。

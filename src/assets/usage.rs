@@ -39,7 +39,7 @@ struct Scan {
 
 // Keep literal percent signs as a separate candidate: older workspaces can
 // contain both a literal "a%20b" and a file named "a b".
-fn unescape(raw: &str) -> String {
+pub(crate) fn unescape(raw: &str) -> String {
     let mut bytes = Vec::with_capacity(raw.len());
     let mut rest = raw.as_bytes();
     while let Some((&b, tail)) = rest.split_first() {

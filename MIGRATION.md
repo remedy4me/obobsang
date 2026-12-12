@@ -42,6 +42,10 @@ AI 功能已从迁移范围、进度统计和验收中移除，包括模型配�
 - `tests/desktop_spaces.rs` 覆盖特殊字符、重复和无效参数、目录重叠、链接、同名独立库、八个并发启动请求、损坏记录与离线重开。Linux `tests/spaces_desktop.py` 在独立配置中验证取消、首次确认后跳转、再次打开和源目录离线。通过菜单启动三个同时运行的库，两个无显示环境的进程分别转发 Markdown 文档，检查三个 SQLite 的内容与默认库草稿，源文件逐字节未变。
 - 暂不支持原目录就地写入或恢复上次工作空间。单实例转发已在 Linux 验证。多个工作空间同时打开时有各自的桌面进程。
 
+## 思源交换包
+
+[明文 .sy.zip](docs/sy-package.md) 已在原版内核中通过 `importSYAuto` 识别整本与文档树两类导出。再由 `exportNotebookSY`、`exportSY` 导出，Rust 回读并重新打包。`tests/package_desktop.py` 检查桌面导入导出和重复 ID 拒绝，`tests/package.rs` 检查冲突回滚、异常压缩包、关联数据库和附件范围。尚不支持整库交换、加密包、冲突 ID 重映射或从包内恢复复习记录。
+
 ## 原版文件历史
 
 [文件历史](docs/native-history.md)已在 Linux 上验证分批只读导入、日期筛选、按文档查找、比较、恢复及冲突保护。`tests/history_compat.py` 用原版内核生成并索引历史，Rust 恢复现有文档及缺失文档后，再用原版重开验证。`tests/native_history_desktop.py` 检查原位编辑草稿、取消、恢复及源文件完整性。历史附件、加密历史和完整目录树回滚仍待处理。

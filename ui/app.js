@@ -34,7 +34,7 @@ if (space.current.id !== "default") {
     $("switchSpace").classList.add("namedSpace");
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
-const bookChanges = new Set(["change_book","workspace","add_book","add_workspace_book","rename_book"]);
+const bookChanges = new Set(["change_book","workspace","import_package","add_book","add_workspace_book","rename_book"]);
 const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
@@ -560,10 +560,10 @@ function bookDialog(mode) {
     let scope;
     const copy = "只修改导入的工作空间副本，影响当前版本的导出。原始目录和原始文件快照保持不变。";
     if (importing) {
-        $("heading").textContent = "导入思源工作空间或笔记本";
-        help.textContent = "请输入可信的本地目录绝对路径。导入未加密文档、附件及视图数据的副本，不修改源目录。";
-        input.placeholder = "工作空间 / data / 笔记本目录";
-        input.setAttribute("aria-label","工作空间或笔记本路径");
+        $("heading").textContent = "导入思源目录或 .sy.zip 压缩包";
+        help.textContent = "输入工作空间、笔记本目录或单个 .sy.zip 文件的绝对路径。压缩包会导入为独立笔记本副本，保留文档和块 ID。如 ID 重复，整批取消。";
+        input.placeholder = "目录或 .sy.zip 文件的绝对路径";
+        input.setAttribute("aria-label","工作空间、笔记本或 .sy.zip 路径");
         input.maxLength = 4096;
         confirm.textContent = "导入副本";
     } else if (rename) {
@@ -608,8 +608,8 @@ function bookDialog(mode) {
                 throw Error("所选笔记本已切换，请取消后重新打开。");
             let stats, id, rootId;
             if (importing) {
-                if (!value) throw Error("请输入工作空间或笔记本路径。");
-                stats = await api("workspace",{path:value});
+                if (!value) throw Error("请输入工作空间、笔记本或 .sy.zip 路径。");
+                stats = await api(/\.sy\.zip$/i.test(value) ? "import_package" : "workspace",{path:value});
                 id = stats.books[0];
             } else if (rename) {
                 rootId = await api("rename_book",{book:selected.id,expected:selected.name,name:value});
@@ -996,6 +996,23 @@ $("resources").onclick = () => transition(async () => {
         $("dialog").close();
         queue(async () => notify("已导出至 " + await api("snapshot", {book, current: false})));
     }));
+    function packageButton(id, label, detail, selection) {
+        const button = item(label, detail + "。明文分享包包含引用的附件及关联数据库的完整内容，不含闪卡复习记录。", () => {
+            if (!panel.open || panel.inert || !button.isConnected) return;
+            panel.close();
+            queue(async () => {
+                if (selectedBook() !== book) throw Error("笔记本已切换，请重新选择。");
+                notify("正在制作思源压缩包…");
+                notify("已导出至 " + await api("export_package", {book, selection}));
+            });
+        });
+        button.id = id;
+        $("versions").append(button);
+    }
+    packageButton("packageBook","导出本册 .sy.zip","仅含当前笔记本，排除回收站",null);
+    if (note && note.book === book && !note.trash && !note.notebook_document) {
+        packageButton("packageTree","导出文档树 .sy.zip","包含「" + (note.title || "无标题") + "」及其子文档",[note.id,note.revision]);
+    }
     const root = item("打开笔记本文档", imported
         ? "不存在时仅在工作空间副本中创建，保留原始目录和文件。修改标题会同步更改笔记本名称。"
         : "不存在时在本地创建。修改标题会同步更改笔记本名称。", () => {

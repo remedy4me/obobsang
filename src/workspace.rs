@@ -128,7 +128,22 @@ struct Loader<'a> {
     report: Report,
 }
 
-impl Loader<'_> {
+impl<'db> Loader<'db> {
+    fn new(db: &'db Connection, root: PathBuf) -> Result<Self> {
+        db.execute("INSERT INTO workspaces DEFAULT VALUES", [])?;
+        Ok(Self {
+            db,
+            root,
+            report: Report {
+                workspace: db.last_insert_rowid(),
+                books: vec![],
+                notes: 0,
+                files: 0,
+                bytes: 0,
+            },
+        })
+    }
+
     fn relative(&self, path: &Path) -> Result<String> {
         let mut parts = vec![];
         for c in path
@@ -288,6 +303,27 @@ impl Loader<'_> {
     }
 }
 
+// SY archives are transport copies, not bound to a directory for incremental sync.
+// Caller owns the transaction and registers visibility after validating identities.
+pub(crate) fn load_package(db: &Connection, root: &Path, folder: &str) -> Result<Report> {
+    let mut loader = Loader::new(db, root.to_owned())?;
+    loader.notebook(&root.join(folder))?;
+    loader.extras(root)?;
+    for extra in ["storage/riff", "emojis"] {
+        let dir = root.join(extra);
+        if directory(&dir)? {
+            loader.resources(&dir, 0)?
+        }
+    }
+    let report = loader.report;
+    crate::ocr::index_workspace(db, report.workspace)?;
+    db.execute(
+        "INSERT INTO workspace_origins(workspace,full_import) VALUES(?,1)",
+        [report.workspace],
+    )?;
+    Ok(report)
+}
+
 impl Store {
     pub fn import_workspace(&mut self, root: &Path) -> Result<Report> {
         if !root.is_absolute() || !directory(root)? {
@@ -300,24 +336,16 @@ impl Store {
         };
         let single = directory(&root.join(".siyuan"))? && root.join(".siyuan/conf.json").is_file();
         let tx = self.0.transaction()?;
-        tx.execute("INSERT INTO workspaces DEFAULT VALUES", [])?;
-        let mut loader = Loader {
-            db: &tx,
-            root: if single {
+        let mut loader = Loader::new(
+            &tx,
+            if single {
                 root.parent()
                     .ok_or(Error::Invalid("无法导入根目录"))?
                     .to_owned()
             } else {
                 root.clone()
             },
-            report: Report {
-                workspace: tx.last_insert_rowid(),
-                books: vec![],
-                notes: 0,
-                files: 0,
-                bytes: 0,
-            },
-        };
+        )?;
         if single {
             loader.notebook(&root)?
         } else {

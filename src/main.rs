@@ -442,6 +442,13 @@ enum Action {
     Workspace {
         path: std::path::PathBuf,
     },
+    ImportPackage {
+        path: std::path::PathBuf,
+    },
+    ExportPackage {
+        book: i64,
+        selection: Option<(i64, i64)>,
+    },
     Snapshot {
         book: i64,
         current: bool,
@@ -987,6 +994,18 @@ fn run(
         Action::References { id, revision } => json!(store.references(id, revision)?),
         Action::Links { id } => json!(store.links(id)?),
         Action::Workspace { path } => json!(store.import_workspace(&path)?),
+        Action::ImportPackage { path } => json!(store.import_sy_package(&path)?),
+        Action::ExportPackage { book, selection } => {
+            #[cfg(not(feature = "smoke"))]
+            let dir = app.path().download_dir()?.join("obobsang");
+            #[cfg(feature = "smoke")]
+            let dir = profile(app).join("packages");
+            fs::create_dir_all(&dir)?;
+            let kind = if selection.is_some() { "tree" } else { "book" };
+            let target = dir.join(format!("{kind}-{}.sy.zip", uuid::Uuid::new_v4()));
+            store.export_sy_package(book, selection, &target)?;
+            json!(target)
+        }
         Action::Snapshot { book, current } => {
             let dir = app.path().download_dir()?.join("obobsang");
             fs::create_dir_all(&dir)?;
@@ -1428,6 +1447,17 @@ fn main() {
         })
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_PACKAGE") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.packageFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/package_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if std::env::var_os("OBOBSANG_TEST_BOOK_STATE").is_some() {
                     if window.label() == "main" {
                         window

@@ -84,7 +84,7 @@ impl Tree {
             }
             Token::TagToken(tag) => {
                 let mut el = self.stack.pop().ok_or(INVALID)?;
-                if tag.name.as_ref() != el.tag || !tag.attrs.is_empty() || tag.self_closing {
+                if *tag.name != el.tag || !tag.attrs.is_empty() || tag.self_closing {
                     return Err(INVALID);
                 }
                 if el.attrs.get("class").is_some_and(|s| s == "protyle-attr")
