@@ -16,7 +16,7 @@ pub(super) fn read(raw: &str) -> Result<BTreeMap<String, i64>> {
     serde_json::from_str(&decoded).map_err(|_| INVALID)
 }
 
-pub(super) fn labels(n: &Value) -> Result<BTreeSet<String>> {
+pub(crate) fn labels(n: &Value) -> Result<BTreeSet<String>> {
     let mut labels = BTreeSet::new();
     for part in children(n)? {
         if part["Type"] == "NodeTextMark"

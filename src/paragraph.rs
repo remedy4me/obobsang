@@ -18,7 +18,7 @@ fn children(block: &Value) -> Result<&[Value]> {
 }
 
 // Match source_blocks: it indexes ID keys even inside extension objects.
-fn occurrences(value: &Value, ids: &HashSet<&str>) -> usize {
+pub(crate) fn occurrences(value: &Value, ids: &HashSet<&str>) -> usize {
     match value {
         Value::Object(map) => {
             usize::from(value["ID"].as_str().is_some_and(|id| ids.contains(id)))

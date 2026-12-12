@@ -17,7 +17,7 @@ export function basic(node) {
 }
 
 export function prediction(row) {
-    return {path:row.path,id:row.id ?? null,parts:row.nodes.map(node =>
+    return {path:row.path,id:row.id ?? null,level:row.level || 0,parts:row.nodes.map(node =>
         [node.Type,node.TextMarkType ?? null,basic(node)?.value ?? null])};
 }
 

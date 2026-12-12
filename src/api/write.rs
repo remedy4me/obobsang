@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 mod attrs;
 mod blocks;
 mod docs;
-mod markdown;
+pub(crate) mod markdown;
 mod replace;
 mod tags;
 

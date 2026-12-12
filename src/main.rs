@@ -495,6 +495,10 @@ enum Action {
         id: i64,
         revision: i64,
     },
+    ParseClip {
+        format: String,
+        data: String,
+    },
     EditLive {
         id: i64,
         revision: i64,
@@ -1201,6 +1205,7 @@ fn run(
             view["numbers"] = numbers;
             view
         }
+        Action::ParseClip { format, data } => json!(store.parse_clipboard(&format, &data)?),
         Action::EditLive {
             id,
             revision,
@@ -1620,6 +1625,14 @@ fn main() {
         })
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if std::env::var_os("OBOBSANG_TEST_CLIPBOARD_SYSTEM").is_some() {
+                    if window.label() == "main" {
+                        window
+                            .eval(include_str!("../tests/clipboard_system.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_PACKAGE") {
                     if window.label() == "main" {
                         window
@@ -1824,6 +1837,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/live_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/clipboard_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/table_spans_desktop.js"))

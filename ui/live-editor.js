@@ -1,3 +1,4 @@
+import {readRange,replaceRange,transfer} from "./live-transfer.js";
 import {point} from "./live-model.js";
 import {collectRows, prepare, session} from "./live-session.js";
 import {atEdge,capture,clickPoint,paint,patch,place,read,step} from "./live-dom.js";
@@ -13,6 +14,52 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     let history = [], future = [], known, armed, generation = 0;
     const styles = [...tools.querySelectorAll("[data-style]")];
     const active = () => current && !reader.closest("[inert]") && !document.querySelector("dialog[open]");
+    let selecting=false, view;
+    const selection=()=>readRange(model,hosts);
+    const clipboard=transfer({api,reader,notify,active,selection,get:()=>({model,current,composition,generation})});
+    function rangeMode(on) {
+        selecting=on;
+        reader.classList.toggle("liveSelecting",on);
+        $("liveReplace").hidden=!on;
+        $("liveSelect").setAttribute("aria-pressed",String(on));
+        $("liveSelect").textContent=on ? "返回输入" : "跨段选择";
+        if (!on) {
+            reader.removeAttribute("tabindex");
+            return;
+        }
+        armed=null;
+        current.host.removeAttribute("contenteditable");
+        reader.tabIndex=0;
+        reader.focus({preventScroll:true});
+        getSelection().removeAllRanges();
+        notify("拖选同一容器的连续段落，可复制、剪切、粘贴或设置格式。Esc 返回输入。");
+    }
+    function resume() {
+        let row=current, offset=lastPoint?.offset ?? 0;
+        try {
+            const range=selection();
+            row=range.rows.at(-1);
+            offset=range.sel.end;
+        } catch { /* No range yet. Keep the previous caret. */ }
+        activate(row,offset);
+    }
+    $("liveSelect").onclick=()=>{
+        if (!active() || composition) return;
+        if (selecting) safe(resume);
+        else rangeMode(true);
+    };
+    $("liveReplace").onclick=()=>safe(()=>{
+        if (!selecting || !active() || composition) return;
+        const {rows,sel}=selection();
+        if (rows.length===1 && sel.start===sel.end) throw Error("请先拖选要替换的文字。");
+        clipboard.cancel();
+        const original=model, version=generation;
+        replaceRange(rows.length,value=>{
+            if (model!==original || generation!==version || !selecting || reader.closest("[inert]"))
+                throw Error("选区已变化，请保留输入的文字并重新选择。");
+            model.textRange(rows,sel,value);
+        },()=>{ if (current && !selecting) activate(current,lastPoint?.offset,lastPoint?.bias); });
+    });
     function buttons() {
         undo.disabled = !model?.dirty && !history.length;
         redo.disabled = !model?.redo && (!future.length || model?.dirty);
@@ -26,6 +73,8 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         buttons();
     }
     function off() {
+        if (selecting) rangeMode(false);
+        clipboard.cancel();
         armed = null;
         current?.host.removeAttribute("contenteditable");
         current?.host.removeAttribute("role");
@@ -34,19 +83,20 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     }
     function stop() {
         off();
+        clipboard.reset();
         buttons();
     }
     function reset() {
         generation++;
         stop();
-        model = hosts = atoms = outline = lastPoint = composition = null;
+        model = hosts = atoms = outline = lastPoint = composition = view = null;
         clearHistory();
         $("liveFailure").hidden = true;
     }
     function activate(row,offset=0,bias) {
         if (!row || composition) return;
         prepare(row);
-        if (row !== current) {
+        if (row !== current || selecting) {
             off();
             capture(row,atoms);
             if (!row.painted) paint(row,atoms);
@@ -57,24 +107,51 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             row.host.spellcheck = false;
             buttons();
         }
-        place(row,offset,bias);
+        // A replacement dialog temporarily makes the editor inert. Restore
+        // its caret after close, once WebKit can focus the new host.
+        if (!$("liveReplacement")?.open) place(row,offset,bias);
         lastPoint = {path:row.path,offset,bias};
     }
     function render(from,to,point) {
         for (const {row,nodes} of from) capture(row,atoms,nodes);
-        for (const {row} of from.slice(to.length)) row.host.remove();
+        let restructure=false;
+        const keep=new Set(to.map(item=>item.row));
+        for (const {row} of from) {
+            if (keep.has(row)) continue;
+            if (row.type==="NodeHeading") restructure=true;
+            row.host.remove();
+        }
         for (const [i,{row}] of to.entries()) {
-            if (i >= from.length) to[i-1].row.host.after(row.host);
+            const tag=row.level ? "h"+row.level : "p";
+            if (row.host.localName!==tag) {
+                if (row===current) off();
+                const replacement=document.createElement(tag);
+                if (row.id) replacement.dataset.block=row.id;
+                row.host.replaceWith(replacement);
+                row.host=replacement;
+                row.painted=false;
+                restructure=true;
+            }
+            if (i && !row.host.isConnected) {
+                to[i-1].row.host.after(row.host);
+                if (row.level) restructure=true;
+            }
             hosts.set(row.host,row);
             row.host.dataset.liveLine = "";
+            for (const part of row.runs) {
+                if (part.atomic && !atoms.has(part.node) && part.node.Type==="NodeTextMark")
+                    atoms.set(part.node,view.renderMark(part.node));
+            }
             if (from[i]?.row === row) patch(row,atoms,from[i].nodes);
             else paint(row,atoms);
-            if (row.type === "NodeHeading") outline(row.host);
+            if (row.type === "NodeHeading" && !restructure) outline(row.host);
         }
+        if (restructure) view.rebuildHeadings();
         activate(point.row,point.offset,point.bias);
     }
-    function bind(doc,view) {
+    function bind(doc,readerView) {
         reset();
+        view=readerView;
         const rows = collectRows(doc,view.hosts);
         if (!rows.length) return;
         hosts = new WeakMap();
@@ -84,7 +161,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             row.host.dataset.liveLine = "";
             hosts.set(row.host,row);
         }
-        model = session(rows,{makeHost:() => document.createElement("p"),render,changed:() => {
+        model = session(rows,{makeHost:level => document.createElement(level ? "h"+level : "p"),render,changed:() => {
             generation++;
             buttons();
             changed();
@@ -97,7 +174,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         catch (e) { notify(e.message || String(e)); }
     }
     function target(event) {
-        if (!model || composition || event.target.closest(interactive)) return;
+        if (!model || composition || selecting || event.target.closest(interactive)) return;
         return hosts.get(event.target.closest("[data-live-line]"));
     }
     function enter(event) {
@@ -124,11 +201,14 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     // Retain a native caret while the system input method owns the DOM.
     // Only its final plain candidate is applied to the original model range.
     function owns(event) {
+        if (selecting) return !!current && reader.contains(event.target);
         return current && (event.target === current.host ||
             current.host.contains(event.target) && !event.target.closest(interactive));
     }
     reader.addEventListener("compositionstart",event => {
         if (!owns(event)) return;
+        if (selecting) return;
+        clipboard.cancel();
         composition = {row:current};
         safe(() => { composition.sel = read(current); });
     });
@@ -144,6 +224,11 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     });
 
     function erase(forward,word=false) {
+        if (selecting) {
+            const {rows,sel}=selection();
+            if (rows.length>1 || sel.start!==sel.end) model.textRange(rows,sel,"");
+            return;
+        }
         const sel = read(current);
         if (sel.start === sel.end) {
             const at = model.rows.indexOf(current);
@@ -200,6 +285,10 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     }
     function style(name) {
         if (!current || composition) return;
+        if (selecting) {
+            const {rows,sel}=selection();
+            return model.styleRange(rows,sel,name);
+        }
         const sel = read(current);
         if (sel.start === sel.end) {
             const inherited = point(current.runs,sel.start,sel.bias)?.styles ?? [];
@@ -228,6 +317,9 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         let fn;
         if (combo && (key === "z" || key === "y")) fn = () => historyStep(key === "z" && !event.shiftKey);
         else if (combo && shortcuts[key]) fn = () => style(shortcuts[key]);
+        else if (selecting && key==="escape") fn=resume;
+        else if (selecting && (key==="backspace" || key==="delete")) fn=()=>erase(false);
+        else if (selecting) return;
         else if (combo && key === "a") fn = () => {
             const range = document.createRange();
             range.selectNodeContents(current.host);
@@ -250,15 +342,15 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (!owns(event)) return;
         if (composition && (event.isComposing || /Composition/.test(event.inputType))) return;
         event.preventDefault();
-        if (!active() || composition) return;
+        if (!active() || composition || selecting) return;
         safe(() => {
             switch (event.inputType) {
             case "insertText": case "insertReplacementText":
                 if (typeof event.data === "string") write(read(current),event.data);
                 break;
             case "insertFromPaste": {
-                const text = event.dataTransfer?.getData("text/plain") || event.data;
-                if (text) model.type(current,read(current),text,true);
+                if (event.dataTransfer) clipboard.paste(event.dataTransfer);
+                else if (event.data) model.type(current,read(current),event.data,true);
                 break;
             }
             case "insertParagraph": case "insertLineBreak":
@@ -283,20 +375,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     reader.addEventListener("paste",event => {
         if (!owns(event)) return;
         event.preventDefault();
-        if (composition) return;
-        const text = event.clipboardData?.getData("text/plain");
-        if (text) safe(() => model.type(current,read(current),text,true));
-    });
-    reader.addEventListener("cut",event => {
-        if (!owns(event)) return;
-        event.preventDefault();
-        if (composition || !event.clipboardData) return;
-        safe(() => {
-            const selected = read(current);
-            if (selected.start === selected.end) return;
-            event.clipboardData.setData("text/plain",window.getSelection().toString());
-            model.type(current,selected,"");
-        });
+        if (!composition && active()) clipboard.paste(event.clipboardData);
     });
     for (const type of ["dragover","drop"]) reader.addEventListener(type,event => {
         if (current) event.preventDefault();

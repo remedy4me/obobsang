@@ -13,3 +13,13 @@
 #reader .liveLine [data-live-run]{overflow-wrap:anywhere}
 @media(max-width:720px){#liveTools{font-size:12px;gap:1px}#liveTools button{padding:4px 6px}}
 #liveTools [aria-pressed=true]{background:var(--active);color:var(--accent)}
+
+#reader.liveSelecting,#reader.liveSelecting [data-live-line]{-webkit-user-select:text;user-select:text;cursor:text}
+#reader.liveSelecting{outline:1px dashed var(--accent);outline-offset:2px}
+#reader.liveSelecting [data-live-line] button{pointer-events:none;-webkit-user-select:text;user-select:text}
+#liveTools button{white-space:nowrap}
+#liveReplacement{max-width:92vw;max-height:90vh;overflow:auto}
+#liveReplacement textarea{display:block;box-sizing:border-box;width:100%;padding:8px;background:var(--side);border-radius:6px;resize:vertical}
+#liveReplacement textarea:focus{outline:2px solid var(--accent)}
+#liveReplacement [role=alert]{margin:10px 0;color:#c26b48;overflow-wrap:anywhere}
+#liveReplaceApply{background:var(--accent);color:white}

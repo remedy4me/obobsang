@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 pub struct Line {
     path: Vec<usize>,
     id: Option<String>,
+    level: Option<u8>,
     parts: Vec<(String, Option<String>, Option<String>)>,
 }
 
@@ -67,6 +68,14 @@ fn visible(node: &Value) -> Result<String> {
 fn verify(root: &Value, line: &Line) -> Result<Option<String>> {
     let block = paragraph_at(root, &line.path)?;
     let id = block["ID"].as_str();
+    let actual = if block["Type"] == "NodeHeading" {
+        block["HeadingLevel"].as_u64()
+    } else {
+        Some(0)
+    };
+    if line.level.is_some_and(|level| Some(level as u64) != actual) {
+        return Err(mismatch());
+    }
     if line
         .id
         .as_deref()
@@ -143,6 +152,9 @@ pub(crate) fn check(root: &Value, edit: &Edit) -> Result<()> {
         }
         Edit::FormatRange { parent, .. } => {
             paragraph_at(root, parent)?;
+        }
+        Edit::PasteRich { insertion } => {
+            paragraph_at(root, &insertion.path)?;
         }
         Edit::InsertInline { .. }
         | Edit::SplitBlock { .. }

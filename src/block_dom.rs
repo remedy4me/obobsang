@@ -1,7 +1,7 @@
 //! Safe, offline subset of Lute BlockDOM. This is an interchange format,
 //! not general HTML: no scripts, embedded queries, external loads or WebView.
 pub(crate) mod dates;
-mod read;
+pub(crate) mod read;
 pub(crate) mod write;
 
 use crate::{Error, Result, api, attributes, siyuan};

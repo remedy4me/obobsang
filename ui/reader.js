@@ -286,7 +286,10 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
         container.append(build(doc));
         container.hidden = false;
         container.scrollTop = 0;
-        if (headings.length) {
+        function rebuild() {
+            outline.replaceChildren();
+            outline.hidden=!headings.length;
+            if (!headings.length) return;
             outline.hidden = false;
             outline.append(new Option("大纲 · " + headings.length, ""));
             headings.forEach((el,i) => {
@@ -298,7 +301,12 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
                 outline.value = "";
             };
         }
-        return {hosts,updateHeading(el) {
+        rebuild();
+        return {hosts,renderMark:node=>mark(node,jump),rebuildHeadings() {
+            headings.length=0;
+            for (const h of container.querySelectorAll("h1,h2,h3,h4,h5,h6")) headings.push(h);
+            rebuild();
+        },updateHeading(el) {
             const option = outline.options[headings.indexOf(el)+1];
             const prefix = el.dataset.headingNumber ? el.dataset.headingNumber + " " : "";
             if (option) option.text = prefix + el.textContent.slice(0,80);

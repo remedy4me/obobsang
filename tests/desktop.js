@@ -720,6 +720,7 @@
             await window.runTagSmoke(el,input,wait);
             await window.runTableSpanSmoke(el,input,wait);
             await window.runLiveSmoke(el,wait);
+            await window.runClipboardSmoke(el,wait);
 
             const headingFixture = {
                 ID:"20261213000000-outline", Type:"NodeDocument", Spec:"2",

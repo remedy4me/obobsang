@@ -44,6 +44,9 @@ pub(crate) fn is_block(n: &Value) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    PasteRich {
+        insertion: crate::clipboard::Insertion,
+    },
     Math {
         edit: crate::math_edit::MathEdit,
     },
@@ -296,7 +299,23 @@ impl Store {
                 *bookmark = crate::attributes::decode(bookmark);
             }
             if node["Type"] == "NodeTextMark" {
-                for key in ["TextMarkTextContent", "TextMarkInlineMathContent"] {
+                // Present external link metadata as visible values too, so
+                // copying a saved URL does not escape its query twice.
+                // Leave local asset keys untouched for exact path matching.
+                let external = node["TextMarkAHref"].as_str().is_some_and(|href| {
+                    ["https://", "http://", "mailto:"]
+                        .iter()
+                        .any(|prefix| href.starts_with(prefix))
+                });
+                for key in ["TextMarkTextContent", "TextMarkInlineMathContent"]
+                    .into_iter()
+                    .chain(
+                        external
+                            .then_some(["TextMarkAHref", "TextMarkATitle"])
+                            .into_iter()
+                            .flatten(),
+                    )
+                {
                     if let Some(Value::String(text)) = node.get_mut(key)
                         && text.contains('&')
                     {
@@ -461,6 +480,8 @@ impl Store {
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::PasteRich { insertion } if live => insertion.apply(&tx, &mut root, &now)?,
+                Edit::PasteRich { .. } => return Err(invalid()),
                 Edit::InsertInline {
                     parent,
                     index,

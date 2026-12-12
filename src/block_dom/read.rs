@@ -8,11 +8,11 @@ use std::{cell::RefCell, collections::BTreeMap};
 // Deliberately no browser tree builder, HTML error recovery, CSS or URL
 // resolution. Every end tag must close the exact element on the stack.
 #[derive(Default, PartialEq)]
-struct Element {
-    tag: String,
-    attrs: BTreeMap<String, String>,
-    children: Vec<Element>,
-    text: String,
+pub(crate) struct Element {
+    pub(crate) tag: String,
+    pub(crate) attrs: BTreeMap<String, String>,
+    pub(crate) children: Vec<Element>,
+    pub(crate) text: String,
 }
 impl Element {
     fn get(&self, k: &str) -> Result<&str> {
@@ -45,6 +45,7 @@ impl Element {
     }
 }
 struct Tree {
+    html: bool,
     stack: Vec<Element>,
     count: usize,
     error: bool,
@@ -63,7 +64,36 @@ impl Tree {
                     self.stack.last_mut().ok_or(INVALID)?.push("\n");
                     return Ok(());
                 }
-                if !matches!(name, "div" | "span" | "svg" | "use")
+                let allowed = if self.html {
+                    matches!(
+                        name,
+                        "html"
+                            | "body"
+                            | "div"
+                            | "p"
+                            | "span"
+                            | "h1"
+                            | "h2"
+                            | "h3"
+                            | "h4"
+                            | "h5"
+                            | "h6"
+                            | "strong"
+                            | "b"
+                            | "i"
+                            | "em"
+                            | "del"
+                            | "strike"
+                            | "s"
+                            | "u"
+                            | "mark"
+                            | "code"
+                            | "a"
+                    )
+                } else {
+                    matches!(name, "div" | "span" | "svg" | "use")
+                };
+                if !allowed
                     || tag.self_closing
                     || tag.attrs.len() > 80
                     || self.stack.len() > MAX_DEPTH + 12
@@ -87,18 +117,21 @@ impl Tree {
                 if *tag.name != el.tag || !tag.attrs.is_empty() || tag.self_closing {
                     return Err(INVALID);
                 }
-                if el.attrs.get("class").is_some_and(|s| s == "protyle-attr")
+                if !self.html
+                    && el.attrs.get("class").is_some_and(|s| s == "protyle-attr")
                     && el.children.is_empty()
                 {
                     el.push(&ZW.to_string())
                 }
-                if el.attrs.contains_key("data-node-id")
+                if !self.html
+                    && el.attrs.contains_key("data-node-id")
                     && let Some(id) = el.attrs.remove("parent-heading")
                     && !crate::api::valid(&id)
                 {
                     return Err(INVALID);
                 }
-                if self.stack.len() == 1
+                if !self.html
+                    && self.stack.len() == 1
                     && let Some(index) = el.attrs.remove("data-node-index")
                     && index.parse::<u32>().ok().is_none_or(|n| n == 0)
                 {
@@ -158,6 +191,9 @@ fn bounded_tags(mut rest: &str) -> Result<()> {
 }
 
 fn tokenize(dom: &str) -> Result<Vec<Element>> {
+    tree(dom, false)
+}
+pub(crate) fn tree(dom: &str, html: bool) -> Result<Vec<Element>> {
     if dom.len() > LIMIT {
         return Err(LARGE);
     }
@@ -166,6 +202,7 @@ fn tokenize(dom: &str) -> Result<Vec<Element>> {
     queue.push_back(dom.into());
     let parser = Tokenizer::new(
         Sink(RefCell::new(Tree {
+            html,
             stack: vec![Element::default()],
             count: 0,
             error: false,
@@ -179,7 +216,11 @@ fn tokenize(dom: &str) -> Result<Vec<Element>> {
         return Err(INVALID);
     }
     let mut roots = tree.stack.pop().ok_or(INVALID)?.children;
-    roots.retain(|n| !n.tag.is_empty() || !n.text.trim_matches([' ', '\r', '\n', '\t']).is_empty());
+    if !html {
+        roots.retain(|n| {
+            !n.tag.is_empty() || !n.text.trim_matches([' ', '\r', '\n', '\t']).is_empty()
+        });
+    }
     Ok(roots)
 }
 

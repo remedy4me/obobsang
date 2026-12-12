@@ -76,7 +76,7 @@ export function paint(row,atoms) {
     row.host.classList.add("liveLine");
 }
 
-function endpoint(row,node,offset) {
+export function endpoint(row,node,offset) {
     if (!node || !inside(node,row.host)) throw Error("请在同一个段落内选择文字。");
     if (node === row.host) {
         const i = row.painted ? offset : row.runs.findIndex(p => p.index >= offset);

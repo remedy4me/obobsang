@@ -1,5 +1,7 @@
 import {format, join, prediction, replace, runs, split} from "./live-model.js";
 
+import {flattened,richRange,styledRange} from "./live-range.js";
+
 const containers = new Set(["NodeDocument","NodeList","NodeListItem","NodeBlockquote","NodeSuperBlock","NodeCallout"]);
 const basicBlock = node => ["NodeParagraph","NodeHeading"].includes(node.Type);
 const same = (a,b) => a.length === b.length && a.every((v,i) => v === b[i]);
@@ -17,12 +19,17 @@ export function collectRows(doc, hosts) {
                 if (node.ID) walk(node,[...path,i]);
                 continue;
             }
+            if (node.Type==="NodeHeading" && (!Number.isInteger(node.HeadingLevel) ||
+                node.HeadingLevel<1 || node.HeadingLevel>6)) continue;
             const host = hosts.get(node), nodes = node.Children ?? [];
             if (!host || !Array.isArray(nodes) || node.Properties?.fold === "1" || !nodes.length && node.Data ||
                 nodes.some(n => n.Type === "NodeKramdownBlockIAL" || basicBlock(n))) continue;
             const extra = Object.keys(node).some(k => !["Type","ID","Properties","Children"].includes(k)) ||
                 Object.keys(node.Properties ?? {}).some(k => !["id","updated"].includes(k));
-            rows.push({host,path:[...path,i],type:node.Type,id:node.ID,nodes,protected:extra});
+            rows.push({host,path:[...path,i],type:node.Type,id:node.ID,nodes,protected:extra,
+                level:node.Type==="NodeHeading" ? node.HeadingLevel : 0,
+                hasTags:!!node.Properties?.["custom-sy-tag-created"] ||
+                    nodes.some(p=>String(p.TextMarkType || "").split(" ").includes("tag"))});
         }
     }
     walk(doc,[]);
@@ -85,9 +92,13 @@ export function session(rows, {makeHost,render,changed}) {
                 row.path = [...row.path];
                 row.path[depth] += delta;
             }
-            rows.splice(at,from.length,...to.map(item => item.row));
         }
-        for (const {row,nodes} of to) {
+        if (delta || to.some((x,i)=>x.row!==from[i]?.row)) rows.splice(at,from.length,...to.map(item => item.row));
+        for (const {row,nodes,level} of to) {
+            if (level!==undefined) {
+                row.level=level;
+                row.type=level ? "NodeHeading" : "NodeParagraph";
+            }
             row.nodes = nodes;
             row.runs = runs(nodes);
         }
@@ -99,8 +110,8 @@ export function session(rows, {makeHost,render,changed}) {
         const row = before[0];
         const after = result.after ?? [{row,nodes:result.nodes}];
         const frame = {
-            before:before.map(row => ({row,nodes:row.nodes})),after,edits:result.edits,
-            start:{row:before.at(-1),path:before.at(-1).path,offset:sel.start,bias:sel.bias},
+            before:before.map(row => ({row,nodes:row.nodes,level:row.level || 0})),after,edits:result.edits,
+            start:{row:sel.first ?? before.at(-1),path:(sel.first ?? before.at(-1)).path,offset:sel.start,bias:sel.bias},
             end:{row:after.at(-1).row,offset:result.offset,bias:result.bias}
         };
         const last = pending.length > sent && pending.at(-1);
@@ -134,6 +145,25 @@ export function session(rows, {makeHost,render,changed}) {
             result.bias = runs(after.nodes).find(p => p.start < result.offset && p.end >= result.offset)?.index;
         }
         return submit([row],result,sel,lines.length === 1 && sel.start === sel.end && !typingStyles.length);
+    }
+    function paste(group,sel,blocks) {
+        const result=richRange(group,sel,blocks,(i,level)=>{
+            const path=[...group[0].path];
+            path[path.length-1]+=i;
+            return fresh(path,makeHost(level));
+        });
+        return submit(group,result,{...sel,first:group[0]},false);
+    }
+    function textRange(group,sel,value) {
+        if (group.length===1) return type(group[0],sel,value,true);
+        if (value.length>1048576) throw Error("单次粘贴最多 100 万字符。");
+        const lines=value.replace(/\r\n?/g,"\n").split("\n",257);
+        if (lines.length>256) throw Error("单次粘贴最多 256 行。");
+        const flat=flattened(group,sel);
+        const result=splitLines(flat.row,flat.sel,lines,makeHost);
+        result.after[0].row=group[0];
+        result.edits.unshift(...flat.edits);
+        return submit(group,result,{...sel,first:group[0]},false);
     }
     function combine(left,right) {
         if (!left || !right) throw Error("这里没有相邻的段落。");
@@ -171,7 +201,8 @@ export function session(rows, {makeHost,render,changed}) {
         }
     }
     return {
-        rows,type,combine,flush,replay,
+        rows,type,combine,flush,replay,paste,textRange,
+        styleRange:(group,sel,style)=>submit(group,styledRange(group,sel,style),{...sel,first:group[0]},false),
         style:(row,sel,style) => submit([row],format(row,sel,style),sel,false),
         get dirty() { return !!pending.length; },
         get redo() { return !!redo.length; },

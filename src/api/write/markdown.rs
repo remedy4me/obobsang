@@ -124,7 +124,7 @@ fn marks(node: &mut Value) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn parse(db: &Connection, root_id: &str, now: &str, data: &str) -> Result<Vec<Value>> {
+pub(crate) fn parse(db: &Connection, root_id: &str, now: &str, data: &str) -> Result<Vec<Value>> {
     // A generic Markdown importer may preserve HTML as text or omit link
     // definitions. Neither fallback is appropriate for a destructive update.
     let normalized = data.replace("\r\n", "\n").replace('\r', "\n");
