@@ -132,6 +132,18 @@ jobs:
               sh "$script" "$PWD/target/debug/obobsang-siyuan" || failed=1
           done
           exit "$failed"
+      - name: Test database row defaults from a filtered desktop view
+        if: ${{ !cancelled() && steps.desktop_host.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          LC_ALL: C.UTF-8
+          GDK_SCALE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
+            sh -ec 'exec python3 -B tests/renderer_av_anchor_desktop.py --binary "$1" --private-display "$DISPLAY"' \
+            sh "$PWD/target/debug/obobsang-siyuan"
       - name: Set up Go for the original SiYuan kernel
         id: reference_go
         if: ${{ !cancelled() && steps.desktop_host.outcome == 'success' }}
