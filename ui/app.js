@@ -1,3 +1,4 @@
+import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const api = (op, args = {}) => window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
 const date = time => new Date(time * 1000).toLocaleString("zh-CN");
@@ -37,6 +38,7 @@ async function save() {
         const snapshot = draft();
         $("status").textContent = "保存中…";
         note.revision = await api("save", {...identity(), draft: snapshot});
+        if (note.body !== snapshot.body) note.structured = false;
         Object.assign(note, snapshot);
         dirty = note.title !== $("title").value || note.body !== $("body").value;
         if (!dirty) {
@@ -94,12 +96,15 @@ async function show(id) {
     $("title").value = note.title;
     $("body").value = note.body;
     $("body").scrollTop = 0;
-    $("title").readOnly = $("body").readOnly = note.trash;
-    $("original").hidden = $("links").hidden = !note.imported;
+    $("title").readOnly = note.trash;
+    $("body").readOnly = note.trash || note.structured;
+    $("flatten").hidden = note.trash || !note.structured;
+    $("original").hidden = !note.imported;
+    $("blocks").hidden = note.trash;
     $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
     $("meta").textContent = books.find(b => b.id === note.book)?.name +
-        (note.imported ? "　/　思源文本副本 · 原文已保留" : "　/　Markdown");
+        (note.structured ? "　/　块文档" : "　/　Markdown");
     updateCount();
 }
 
@@ -249,9 +254,9 @@ $("confirm").onclick = event => {
 };
 $("links").onclick = () => transition(async () => {
     const links = await api("links", {id: note.id});
-    if (!links.length) return notify("没有匹配到其他已导入文档中的引用");
+    if (!links.length) return notify("没有匹配到其他文档中的引用");
     dialog(true);
-    $("heading").textContent = "原文中的块引用";
+    $("heading").textContent = "文档中的块引用";
     for (const link of links) {
         $("versions").append(item(link.title, link.incoming ? "引用了本文" : "本文引用", () => {
             $("dialog").close();
@@ -303,7 +308,7 @@ for (const key of ["original", "export"]) {
     });
 }
 document.addEventListener("keydown", event => {
-    if ((!event.ctrlKey && !event.metaKey) || $("dialog").open) return;
+    if ((!event.ctrlKey && !event.metaKey) || $("dialog").open || $("blockEditor").open) return;
     const key = event.key.toLowerCase();
     if (!["n","s","k"].includes(key)) return;
     event.preventDefault();
@@ -315,6 +320,10 @@ queue(async () => {
     const win = window.__TAURI__.window.getCurrentWindow();
     await win.onCloseRequested(event => {
         event.preventDefault();
+        if ($("blockEditor").open) {
+            $("blockError").textContent = "请先保存并退出块编辑。";
+            return;
+        }
         transition(() => win.destroy());
     });
     await loadBooks(null);
@@ -412,3 +421,16 @@ $("resources").onclick = () => transition(async () => {
         $("versions").append(line);
     }
 });
+
+$("flatten").onclick = () => {
+    if (!confirm("修改纯文本后，当前版本将不再保留块 ID、格式和引用。可通过历史版本恢复。继续编辑纯文本？")) return;
+    $("body").readOnly = false;
+    $("flatten").hidden = true;
+    $("body").focus();
+};
+const openBlocks = blockEditor(api, async id => {
+    await show(id);
+    await refresh();
+});
+$("blocks").onclick = () => transition(() => openBlocks(identity()));
+$("sy").onclick = () => transition(async () => notify("已导出至 " + await api("export_sy", identity())));

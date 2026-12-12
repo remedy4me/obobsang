@@ -9,6 +9,19 @@ use tauri::{Manager, State};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Document {
+        id: i64,
+        revision: i64,
+    },
+    Edit {
+        id: i64,
+        revision: i64,
+        edits: Vec<obobsang::blocks::Edit>,
+    },
+    ExportSy {
+        id: i64,
+        revision: i64,
+    },
     Workspace {
         path: std::path::PathBuf,
     },
@@ -102,6 +115,33 @@ fn run(
         } => {
             store.move_note(id, revision, parent, book)?;
             Value::Null
+        }
+        Action::Document { id, revision } => store.document(id, revision)?,
+        Action::Edit {
+            id,
+            revision,
+            edits,
+        } => json!(store.edit(id, revision, edits)?),
+        Action::ExportSy { id, revision } => {
+            let doc = store.document(id, revision)?;
+            let dir = app.path().download_dir()?.join("obobsang");
+            fs::create_dir_all(&dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let target = dir.join(format!("edited-{stamp}"));
+            fs::create_dir(&target)?;
+            let key = doc["ID"]
+                .as_str()
+                .filter(|key| {
+                    !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                })
+                .ok_or("无效文档名")?;
+            let path = target.join(format!("{key}.sy"));
+            let mut out = fs::File::create_new(&path)?;
+            serde_json::to_writer_pretty(&mut out, &doc)?;
+            out.sync_all()?;
+            json!(path)
         }
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),

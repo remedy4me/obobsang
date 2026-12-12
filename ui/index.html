@@ -21,7 +21,7 @@
 <div id="empty"><div class="folio">¶</div><h1>从一条笔记开始</h1><p>新建笔记，或从思源导入 .sy 文档。</p><button id="begin">新建笔记</button></div>
 <section hidden id="editor">
 <input id="title" aria-label="笔记标题" placeholder="无标题" maxlength="1000">
-<div id="meta"></div>
+<div class="row"><div id="meta"></div><div><button id="flatten" hidden>编辑纯文本</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
 <textarea id="body" aria-label="笔记正文" placeholder="从这里开始写…" spellcheck="false"></textarea>
 <div class="row foot"><span id="count"></span><span>Ctrl / ⌘ + S　保存</span></div>
 </section>
@@ -29,4 +29,18 @@
 </main>
 <dialog id="dialog"><form method="dialog"><div class="row"><h3 id="heading"></h3><button value="cancel" aria-label="关闭" type="button" id="cancel">×</button></div>
 <p id="dialogError" role="alert" hidden></p><div id="versions"></div><input id="name" placeholder="笔记本名称" maxlength="80" aria-label="笔记本名称"><button id="confirm" value="ok">创建</button></form></dialog>
+<dialog id="blockEditor">
+<div class="row"><h3>块编辑</h3><button id="blockCancel">关闭</button></div>
+<div class="split">
+<nav id="blockList" aria-label="顶层块"></nav>
+<div class="inspector">
+<div class="row"><select id="level" aria-label="块类型"><option value="0">段落</option><option value="1">标题 1</option><option value="2">标题 2</option><option value="3">标题 3</option><option value="4">标题 4</option><option value="5">标题 5</option><option value="6">标题 6</option></select>
+<button id="up">上移</button><button id="down">下移</button><button id="deleteBlock">删除</button></div>
+<small id="blockId"></small>
+<div id="fields"></div>
+<div class="row"><button id="insert">＋ 下方插入段落</button><button id="ref">插入引用</button></div>
+</div></div>
+<p role="alert" id="blockError"></p>
+<div class="row"><small>切换块或调整结构时会自动保存</small><button id="blockSave">保存并退出</button></div>
+</dialog>
 </body></html>

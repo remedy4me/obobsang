@@ -1,3 +1,4 @@
+pub mod blocks;
 mod siyuan;
 pub mod workspace;
 use rusqlite::{Connection, params};
@@ -42,6 +43,7 @@ pub struct Note {
     pub revision: i64,
     pub trash: bool,
     pub imported: bool,
+    pub structured: bool,
 }
 #[derive(Serialize, Debug)]
 pub struct Summary {
@@ -83,7 +85,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=3 => (),
+            1..=4 => (),
             _ => return Err(Error::Invalid("数据库版本过新，请升级应用")),
         }
         if version < 2 {
@@ -91,6 +93,9 @@ impl Store {
         }
         if version < 3 {
             tx.execute_batch(include_str!("workspace.sql"))?;
+        }
+        if version < 4 {
+            tx.execute_batch(include_str!("blocks.sql"))?;
         }
         tx.commit()?;
         Ok(Self(db))
@@ -161,7 +166,7 @@ impl Store {
     }
     pub fn get(&self, id: i64) -> Result<Note> {
         Ok(self.0.query_row(
-            "SELECT id,book,title,body,revision,trash,source_id IS NOT NULL FROM notes WHERE id=?",
+            "SELECT id,book,title,body,revision,trash,source_id IS NOT NULL, structure IS NOT NULL FROM notes WHERE id=?",
             [id],
             |r| {
                 Ok(Note {
@@ -172,6 +177,7 @@ impl Store {
                     revision: r.get(4)?,
                     trash: r.get(5)?,
                     imported: r.get(6)?,
+                    structured:r.get(7)?,
                 })
             },
         )?)
@@ -238,16 +244,12 @@ impl Store {
             .query_row("SELECT source FROM notes WHERE id=?", [id], |r| r.get(0))?)
     }
     pub fn save(&self, id: i64, revision: i64, d: Draft) -> Result<i64> {
-        check(&d)?;
-        let changed = self.0.execute(
-            "UPDATE notes SET title=?,body=?,revision=revision+1,updated=unixepoch()
-             WHERE id=? AND revision=? AND trash=0",
-            params![d.title, d.body, id, revision],
+        let structure = self.0.query_row(
+            "SELECT CASE WHEN body=? THEN structure END FROM notes WHERE id=?",
+            params![d.body, id],
+            |r| r.get(0),
         )?;
-        if changed == 0 {
-            return Err(Error::Conflict);
-        }
-        Ok(revision + 1)
+        self.write_revision(id, revision, d, structure)
     }
     pub fn trash(&self, id: i64, revision: i64, trash: bool) -> Result<()> {
         let changed = self.0.execute(
@@ -274,16 +276,19 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn restore(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
-        let d = self.0.query_row(
-            "SELECT title,body FROM history WHERE note=? AND revision=?",
+        let (d, structure) = self.0.query_row(
+            "SELECT title,body,structure FROM history WHERE note=? AND revision=?",
             params![id, version],
             |r| {
-                Ok(Draft {
-                    title: r.get(0)?,
-                    body: r.get(1)?,
-                })
+                Ok((
+                    Draft {
+                        title: r.get(0)?,
+                        body: r.get(1)?,
+                    },
+                    r.get(2)?,
+                ))
             },
         )?;
-        self.save(id, revision, d)
+        self.write_revision(id, revision, d, structure)
     }
 }

@@ -56,6 +56,25 @@
             await wait("backlinks", () => el("versions").innerText.includes("test-a"));
             el("versions").firstElementChild.click();
             await wait("navigate", () => el("title").value === "test-a");
+            el("blocks").click();
+            await wait("open blocks", () => el("blockList").children.length === 1);
+            el("insert").click();
+            await wait("insert", () => el("blockList").children.length === 2);
+            const area = el("fields").querySelector("textarea");
+            area.value = "新增标题";
+            el("level").value = "2";
+            el("up").click();
+            await wait("heading", () => el("blockList").firstElementChild.textContent.includes("新增标题"));
+            el("blockSave").click();
+            await wait("block save", () => !el("blockEditor").open && el("body").value.startsWith("## 新增标题") && el("body").readOnly);
+            el("book").value = "1";
+            el("book").dispatchEvent(new Event("change"));
+            await wait("book", () => !el("tools").hidden);
+            el("outline").click();
+            await wait("tree", () => el("items").querySelector(".tree"));
+            el("move").click();
+            await wait("parents", () => el("versions").querySelector(".tree"));
+            el("cancel").click();
         }
         await finish("");
     } catch (e) {
