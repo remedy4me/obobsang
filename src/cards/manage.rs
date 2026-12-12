@@ -54,26 +54,34 @@ impl Journal {
     // order and repeat rules. A reviewed card that has graduated is no longer
     // pending. Only our own explicit one-card sessions can be abandoned here.
     pub(super) fn pending_sessions(&self) -> BTreeMap<String, Option<String>> {
+        self.pending_except(None)
+    }
+    pub(super) fn pending_except(&self, ignore: Option<&str>) -> BTreeMap<String, Option<String>> {
         let mut pending = BTreeMap::new();
         for ((kind, _), heads) in &self.entries {
             if kind != "sessionCard" {
                 continue;
             }
-            for entry in heads
-                .values()
-                .filter(|r| !r.deleted && r.payload["status"] != "skipped")
-            {
+            for entry in heads.values().filter(|r| !r.deleted) {
                 let sc = &entry.payload;
                 let Some(id) = sc["cardID"].as_str() else {
                     continue;
                 };
                 let sid = sc["sessionID"].as_str().unwrap_or_default();
+                let local_round = sid.starts_with(super::round::PREFIX);
+                if Some(sid) == ignore || (!local_round && sc["status"] == "skipped") {
+                    continue;
+                }
                 let Some(session) = self.head("studySession", sid) else {
                     pending.insert(id.to_owned(), None);
                     continue;
                 };
                 let s = &session.payload;
                 if session.deleted || s["status"] == "completed" || s["status"] == "abandoned" {
+                    continue;
+                }
+                if local_round {
+                    pending.insert(id.to_owned(), None);
                     continue;
                 }
                 if sc["status"] == "reviewed"

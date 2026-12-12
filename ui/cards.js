@@ -255,7 +255,7 @@ export async function openCards(api, book, note, onSelect, onPrepared) {
             if (list.writable) {
                 const action = button("管理", () => manage(card));
                 action.disabled = card.held;
-                if (card.held) action.title = "请先在思源中结束相关复习会话";
+                if (card.held) action.title = "请先结束多卡学习或原版思源中的相关会话";
                 action.className = "cardManage";
                 action.dataset.direction = card.direction;
                 content.append(row(link, action));
@@ -359,6 +359,26 @@ export async function openCards(api, book, note, onSelect, onPrepared) {
     refresh.id = "cardRefresh";
     const controls = row(filter, label, refresh, preview, review, early);
     if (list.writable) {
+        const rounds = button("多卡学习", async () => {
+            if (panel.inert) return;
+            panel.inert = true;
+            panel.setAttribute("aria-busy", "true");
+            try {
+                const {openRounds} = await import("./card-rounds.js");
+                await openRounds(api, book);
+                list = await api("cards", {book});
+                browse();
+                footer.textContent = "会话进度已保留，重新进入多卡学习可继续。";
+            } catch (error) {
+                footer.textContent = String(error);
+            } finally {
+                panel.inert = false;
+                panel.removeAttribute("aria-busy");
+                rounds.focus();
+            }
+        });
+        rounds.id = "cardRounds";
+        controls.append(rounds);
         const qa = button("新建问答卡", () => compose(null));
         qa.id = "qaNew";
         controls.append(qa);

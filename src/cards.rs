@@ -6,8 +6,10 @@ mod manage;
 pub use basic::{CardBlock, Direction, Pick, QaEdit};
 pub use manage::{Management, Target};
 mod fsrs;
+mod round;
 mod session;
 pub use review::{StudyRating, StudyResult};
+pub use round::{RoundAction, RoundPlan, RoundScope, RoundView};
 mod review;
 use crate::{Error, Result, Store};
 use rusqlite::{OptionalExtension, params};
@@ -37,6 +39,7 @@ pub struct CardList {
 
 #[derive(Serialize)]
 pub struct Card {
+    pub book: i64,
     pub held: bool,
     pub parts: Vec<CardBlock>,
     pub qa_direction: Option<Direction>,
@@ -289,11 +292,10 @@ impl Journal {
             .map(|head| &head.payload)
     }
     fn stamp(&self, book: i64) -> String {
-        canonical_digest(json!([
-            book,
-            self.initialize,
-            self.snapshot.clone().finalize().to_vec()
-        ]))
+        self.stamp_with(book, self.snapshot.clone())
+    }
+    fn stamp_with(&self, book: i64, snapshot: Sha256) -> String {
+        canonical_digest(json!([book, self.initialize, snapshot.finalize().to_vec()]))
     }
     fn writable(&self) -> bool {
         self.initialize
@@ -502,8 +504,8 @@ const CARD_OWNER: &str = "
         JOIN main.books b ON b.id=n.book
         WHERE s.block=?2 AND b.workspace=(SELECT workspace FROM books WHERE id=?1)
     )
-    SELECT owner.matches, n.id, n.title, n.structure, n.revision FROM owner
-    LEFT JOIN notes n ON owner.matches=1 AND n.id=owner.note AND n.book=?1 AND n.trash=0";
+    SELECT owner.matches, n.id, n.title, n.structure, n.revision, n.book FROM owner
+    LEFT JOIN notes n ON owner.matches=1 AND n.id=owner.note AND (?3 OR n.book=?1) AND n.trash=0";
 
 // The block index stores distinct (block, note) pairs, so a malformed document
 // with the same ID twice must also be detected inside the document tree.
@@ -609,7 +611,9 @@ impl Store {
             return Err(Error::Invalid("需先导入含已启用 v2 闪卡库的工作空间"));
         }
         let owner: Option<i64> =
-            tx.query_row(CARD_OWNER, params![note.book, block], |row| row.get(1))?;
+            tx.query_row(CARD_OWNER, params![note.book, block, false], |row| {
+                row.get(1)
+            })?;
         if owner != Some(id) {
             return Err(Error::Invalid("工作空间中块 ID 不唯一"));
         }
@@ -681,6 +685,18 @@ impl Store {
         only: Option<&str>,
         now: i64,
     ) -> Result<CardList> {
+        self.card_catalog(book, journal, now, None, |id| {
+            only.is_none_or(|selected| id == selected)
+        })
+    }
+    fn card_catalog(
+        &self,
+        book: i64,
+        journal: &Journal,
+        now: i64,
+        scope: Option<&BTreeSet<i64>>,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<CardList> {
         let day = session::Day::new(&self.0, now)?;
         let budget = journal.history.usage(day);
         let refs = faces::References::new(journal);
@@ -712,13 +728,14 @@ impl Store {
         }
         let mut query = self.0.prepare(CARD_OWNER)?;
         for (kind, id) in journal.entries.keys() {
-            if kind != "card" || only.is_some_and(|selected| id != selected) {
+            if kind != "card" || !include(id) {
                 continue;
             }
-            let Some(face) = refs.resolve(journal, id, &mut query, book)? else {
+            let Some(face) = refs.resolve(journal, id, &mut query, book, scope)? else {
                 result.skipped += 1;
                 continue;
             };
+            let book = face.book;
             let Some(state) = journal.get("reviewState", id) else {
                 result.skipped += 1;
                 continue;
@@ -743,7 +760,11 @@ impl Store {
             let eligible = enabled && due <= now;
             let early = enabled && due > now && due < day.end && journal.session(id, day).is_some();
             let ticket = canonical_digest(json!([
-                snapshot,
+                if scope.is_some() {
+                    journal.stamp(book)
+                } else {
+                    snapshot.clone()
+                },
                 book,
                 id,
                 face.versions,
@@ -760,6 +781,7 @@ impl Store {
                 (None, None)
             };
             result.cards.push(Card {
+                book,
                 held,
                 parts: face.parts,
                 qa_direction,

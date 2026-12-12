@@ -181,6 +181,25 @@ enum Action {
         keyword: String,
         workspace: bool,
     },
+    RoundPlan {
+        book: i64,
+        scope: obobsang::cards::RoundScope,
+    },
+    StartRound {
+        book: i64,
+        scope: obobsang::cards::RoundScope,
+        token: String,
+    },
+    StudyRound {
+        book: i64,
+        sid: String,
+    },
+    RoundAction {
+        book: i64,
+        sid: String,
+        token: String,
+        action: obobsang::cards::RoundAction,
+    },
     StudyCard {
         review: obobsang::cards::StudyRating,
     },
@@ -871,6 +890,20 @@ fn run(
             Value::Null
         }
         Action::AssetUsage { book } => json!(store.asset_usage(book)?),
+        Action::RoundPlan { book, scope } => json!(store.round_plan(book, &scope)?),
+        Action::StartRound { book, scope, token } => {
+            json!(store.start_round(book, &scope, &token)?)
+        }
+        Action::StudyRound { book, sid } => json!(store.study_round(book, &sid)?),
+        Action::RoundAction {
+            book,
+            sid,
+            token,
+            action,
+        } => {
+            store.round_action(book, &sid, &token, action)?;
+            Value::Null
+        }
         Action::StudyCard { review } => json!(store.study_card(review)?),
         Action::ReviewCard {
             book,
@@ -1749,6 +1782,15 @@ fn main() {
                         .unwrap();
                     window
                         .eval(include_str!("../tests/editor_plugin_desktop.js"))
+                        .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_CARD_ROUND") {
+                    window
+                        .eval(format!("window.cardRoundFixture={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/card_round_desktop.js"))
                         .unwrap();
                     return;
                 }

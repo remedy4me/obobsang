@@ -19,3 +19,20 @@
 #cardBrowser #qaSave{background:var(--accent);color:white}
 #cardBrowser #cardConfirmRemove{background:#ac3027;color:white}
 #cardBrowser .cardList b{white-space:pre-wrap;overflow-wrap:anywhere}
+#studyRound{width:min(520px,92vw);max-height:90vh;overflow:auto}
+#studyRound .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+#studyRound h3,#studyRound .row span{flex:1;min-width:0;margin:0}
+#studyRound h4{margin:15px 0 8px}
+#roundContent{max-height:62vh;overflow:auto;overflow-wrap:anywhere;padding:2px}
+#studyRound fieldset{min-width:0;border:1px solid var(--line);max-height:145px;overflow:auto;border-radius:8px;margin-bottom:12px}
+#studyRound fieldset label{display:block;padding:4px;white-space:normal}
+#studyRound progress{width:100%;accent-color:var(--accent)}
+#roundLimit{width:72px}
+#roundPrompt,#roundAnswer{white-space:pre-wrap}
+#roundAnswer{background:var(--side);border-radius:8px;padding:14px}
+#roundQuestion{margin:12px 0;padding:14px 0;border-block:1px solid var(--line)}
+#studyRound [data-rating]{flex:1}
+#studyRound [data-rating=good],#roundStart,#roundFinish,#roundReveal{background:var(--accent);color:white}
+#studyRound small{display:block;margin:10px 0;color:var(--muted)}
+#roundStatus{overflow-wrap:anywhere}
+#roundStatus:empty{display:none}

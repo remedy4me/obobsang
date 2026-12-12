@@ -7,6 +7,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Face {
+    pub book: i64,
     pub note: i64,
     pub title: String,
     pub parts: Vec<super::CardBlock>,
@@ -133,6 +134,7 @@ impl<'a> References<'a> {
         id: &str,
         query: &mut Statement<'_>,
         book: i64,
+        scope: Option<&BTreeSet<i64>>,
     ) -> Result<Option<Face>> {
         let Some(blocks) = self.blocks(j, id) else {
             return Ok(None);
@@ -143,6 +145,7 @@ impl<'a> References<'a> {
         let qa = direction != "legacy-quick";
         let mut face = Face {
             note: 0,
+            book: 0,
             title: String::new(),
             versions: Vec::new(),
             parts: Vec::new(),
@@ -153,14 +156,21 @@ impl<'a> References<'a> {
         };
         let mut cached = None;
         for (index, block) in blocks.into_iter().enumerate() {
-            let mut rows = query.query(params![book, block])?;
+            let mut rows = query.query(params![book, block, scope.is_some()])?;
             let Some(row) = rows.next()? else {
                 return Ok(None);
             };
             let Some(note) = row.get::<_, Option<i64>>(1)? else {
                 return Ok(None);
             };
+            let owner = row.get(5)?;
+            if scope.is_some_and(|books| !books.contains(&owner))
+                || (index > 0 && face.book != owner)
+            {
+                return Ok(None);
+            }
             if index == 0 {
+                face.book = owner;
                 face.note = note;
                 face.title = row.get(2)?;
             }

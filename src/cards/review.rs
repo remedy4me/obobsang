@@ -19,6 +19,7 @@ struct Usage {
     card: String,
     preset: String,
     new: bool,
+    session: Option<(String, String, u64)>,
 }
 #[derive(Default)]
 pub(super) struct History {
@@ -54,9 +55,39 @@ impl History {
                     card: card.into(),
                     preset: revision.into(),
                     new: state == "new",
+                    session: data["sessionID"]
+                        .as_str()
+                        .filter(|id| id.starts_with(super::round::PREFIX))
+                        .map(|id| {
+                            (
+                                id.into(),
+                                data["rating"].as_str().unwrap_or_default().into(),
+                                data["durationMS"].as_u64().unwrap_or_default(),
+                            )
+                        }),
                 },
             );
         }
+    }
+
+    pub(super) fn stats(&self, sid: &str) -> ([u64; 4], u64) {
+        let mut scores = [0; 4];
+        let mut duration = 0u64;
+        for ((_, event), usage) in &self.ratings {
+            let Some((session, rating, ms)) = &usage.session else {
+                continue;
+            };
+            if session == sid
+                && !self.undone.contains(event)
+                && let Some(i) = ["again", "hard", "good", "easy"]
+                    .iter()
+                    .position(|r| *r == rating)
+            {
+                scores[i] += 1;
+                duration = duration.saturating_add(*ms);
+            }
+        }
+        (scores, duration)
     }
 
     // Count each card's first non-undone normal review on the local calendar day.
@@ -304,6 +335,20 @@ impl Store {
         self.rate(review, true)
     }
     fn rate(&self, request: StudyRating, study: bool) -> Result<StudyResult> {
+        let tx = self.0.unchecked_transaction()?;
+        let journal = self.journal(request.book)?;
+        let result = self.rate_at(request, study, &journal, now(&tx)?, None)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    pub(super) fn rate_at(
+        &self,
+        request: StudyRating,
+        study: bool,
+        journal: &Journal,
+        at: i64,
+        round: Option<&str>,
+    ) -> Result<StudyResult> {
         let StudyRating {
             book,
             ref card,
@@ -317,12 +362,9 @@ impl Store {
         if duration_ms < 0 {
             return Err(Error::Invalid("复习时长不能为负数"));
         }
-        let tx = self.0.unchecked_transaction()?;
-        let journal = self.journal(book)?;
-        let at = now(&tx)?;
-        let day = Day::new(&tx, at)?;
+        let day = Day::new(&self.0, at)?;
         let current = self
-            .card_list(book, &journal, Some(card), at)?
+            .card_list(book, journal, Some(card), at)?
             .cards
             .into_iter()
             .find(|c| c.id == card)
@@ -341,7 +383,7 @@ impl Store {
             return Err(Error::Invalid("已达到当前预设的每日复习上限"));
         }
         if learn_ahead {
-            if !study || !current.early {
+            if !study || (!current.early && round.is_none()) {
                 return Err(Error::Invalid("该卡片当前无法提前学习，请刷新复习队列"));
             }
         } else if !current.eligible {
@@ -349,7 +391,7 @@ impl Store {
         }
 
         let preset = journal
-            .preset_for(&tx, current.note, card)?
+            .preset_for(&self.0, current.note, card)?
             .ok_or_else(invalid)?;
 
         let source = journal.get("card", card).ok_or_else(invalid)?["sourceID"]
@@ -410,7 +452,7 @@ impl Store {
             }
         }
         let review = Review {
-            journal: &journal,
+            journal,
             op: &op,
             card: &current,
             at,
@@ -418,7 +460,10 @@ impl Store {
         };
         let buried = review.bury(source, p, &mut changes)?;
         let mut ops = vec![(op.clone(), Value::Null)];
-        let session = if study {
+        let session = if let Some(sid) = round {
+            review.round_update(sid, &buried, &mut changes)?;
+            Some(sid.to_owned())
+        } else if study {
             review.session(&after, &mut changes, &mut ops)?
         } else {
             None
@@ -438,18 +483,23 @@ impl Store {
         if let Some(sid) = session {
             event["event"]["payload"]["sessionID"] = json!(sid);
         }
+        let undo = round
+            .map(|sid| Self::before_rating(journal, &event, &changes).map(|data| (sid, data)))
+            .transpose()?;
         changes.push(event);
         ops.iter_mut()
             .find(|(id, _)| id == &op)
             .ok_or_else(invalid)?
             .1 = Value::Array(changes);
         let (path, bytes) = seal(ops, at, journal.next_writer()?);
-        tx.execute(
+        if let Some((sid, data)) = undo {
+            self.remember_rating(journal, sid, book, &bytes, &data)?;
+        }
+        self.0.execute(
             "INSERT INTO resources(workspace,path,data,edited)
                     SELECT workspace,?,x'',? FROM books WHERE id=?",
             params![path, bytes, book],
         )?;
-        tx.commit()?;
         Ok(StudyResult { due, buried })
     }
 }
