@@ -60,3 +60,11 @@
 #pluginPanel .plugin-panel-grant ul {max-height:19vh;overflow-wrap:anywhere;overflow:auto;padding-inline-start:20px}
 #pluginPanel .plugin-panel-apply {background:var(--accent);color:white;margin-inline-start:8px}
 #pluginPanel button:disabled,#pluginEntries button:disabled {opacity:.55;cursor:default}
+#pluginsDialog form {flex-wrap:wrap}
+#pluginsDialog #pluginPath {min-width:min(100%,200px)}
+#pluginReview {padding:12px 16px;background:var(--side);border:1px solid var(--line);border-radius:10px;max-height:min(54vh,460px);overflow:auto}
+#pluginReview>strong {display:block;margin:6px 0;font-size:14px}
+#pluginReview bdi {overflow-wrap:anywhere;white-space:pre-wrap}
+#pluginReview p {font-size:13px}
+#pluginReview .row {justify-content:flex-end;flex-wrap:wrap}
+#pluginReviewApply {background:var(--accent);color:white}

@@ -338,6 +338,19 @@ enum Action {
         name: String,
     },
     Plugins,
+    InspectPluginPackage {
+        path: std::path::PathBuf,
+    },
+    ApplyPluginPackage {
+        path: std::path::PathBuf,
+        name: String,
+        digest: String,
+        token: Option<String>,
+    },
+    RollbackPlugin {
+        name: String,
+        token: String,
+    },
     InstallPlugin {
         path: std::path::PathBuf,
     },
@@ -836,6 +849,24 @@ fn run(
             app.state::<Sessions>().cancel(window, &receipt);
             return Ok(Value::Null);
         }
+        Action::InspectPluginPackage { path } => {
+            let package = obobsang::plugins::Package::open(&path)?;
+            return Ok(json!(lock()?.inspect_plugin_package(package)?));
+        }
+        Action::ApplyPluginPackage {
+            path,
+            name,
+            digest,
+            token,
+        } => {
+            let package = obobsang::plugins::Package::open(&path)?;
+            return Ok(json!(lock()?.apply_plugin_package(
+                package,
+                &name,
+                &digest,
+                token.as_deref()
+            )?));
+        }
         Action::PluginPanel { name, token, steps } => {
             let request = lock()?.prepare_plugin_panel(&name, &token, &steps)?;
             let output = request.run()?;
@@ -1168,6 +1199,7 @@ fn run(
             Value::Null
         }
         Action::Plugins => json!(store.plugins()?),
+        Action::RollbackPlugin { name, token } => json!(store.rollback_plugin_at(&name, &token)?),
         Action::InstallPlugin { path } => json!(store.install_plugin(&path)?),
         Action::ClearPluginData { name, token } => json!(store.clear_plugin_data(&name, &token)?),
         Action::RemovePlugin { name, token } => json!(store.remove_plugin_at(&name, &token)?),
@@ -1201,6 +1233,8 @@ fn run(
         | Action::PreviewEditorCommand { .. }
         | Action::ApplyEditorCommand { .. }
         | Action::CancelEditorCommand { .. }
+        | Action::InspectPluginPackage { .. }
+        | Action::ApplyPluginPackage { .. }
         | Action::PluginPanel { .. }
         | Action::ApplyPluginPanel { .. }
         | Action::CancelPluginPanel { .. }
@@ -1927,6 +1961,17 @@ fn main() {
                             .unwrap();
                         window
                             .eval(include_str!("../tests/package_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_PLUGIN_STORE") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.packageFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/plugin_store_desktop.js"))
                             .unwrap();
                     }
                     return;

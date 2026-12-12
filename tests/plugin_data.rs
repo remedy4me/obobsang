@@ -212,6 +212,55 @@ fn concurrent_windows() {
     assert_eq!(run(&db, "a", None).storage.keys, 0);
 }
 
+// Exercise the actual worker across a code replacement. A pending command
+// from version 1 must never write into the new generation, even if re-enabled.
+fn package_grants() {
+    use obobsang::plugins::Package;
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Store::open(":memory:").unwrap();
+    install(&db, tmp.path(), "sample");
+    let first = run(&db, "sample", Some("inc"));
+    let pending = db
+        .prepare_plugin("sample", Some("delete".into()))
+        .unwrap()
+        .run()
+        .unwrap();
+    fs::write(
+        tmp.path().join("plugin.json"),
+        r#"{"name":"sample","version":"2"}"#,
+    )
+    .unwrap();
+    fs::write(
+        tmp.path().join("index.js"),
+        r#"
+        const {Plugin,showMessage}=require("siyuan");
+        module.exports=class extends Plugin{
+            async onload(){
+                const value=await this.loadData("folder/config.json");
+                showMessage(String(value.n));
+            }
+        }"#,
+    )
+    .unwrap();
+    let load = || Package::open(tmp.path()).unwrap();
+    let digest = db.inspect_plugin_package(load()).unwrap().digest;
+    let next = db
+        .apply_plugin_package(load(), "sample", &digest, Some(&first.storage.token))
+        .unwrap();
+    assert!(db.prepare_plugin("sample", None).is_err());
+    db.set_plugin_at("sample", true, &next.storage.token)
+        .unwrap();
+    assert!(db.finish_plugin(pending).is_err());
+    let preview = run(&db, "sample", None);
+    assert_eq!(preview.messages, ["1"]);
+    let previous = db
+        .rollback_plugin_at("sample", &preview.storage.token)
+        .unwrap();
+    db.set_plugin_at("sample", true, &previous.storage.token)
+        .unwrap();
+    assert_eq!(run(&db, "sample", None).messages, ["sample:1", "本地"]);
+}
+
 #[path = "support/editor_commands.rs"]
 mod editor_commands;
 #[path = "support/plugin_panels.rs"]
@@ -228,6 +277,7 @@ fn main() {
     }
     storage();
     concurrent_windows();
+    package_grants();
     editor_commands::verify();
     plugin_settings::verify();
     plugin_panels::verify();

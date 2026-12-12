@@ -528,7 +528,7 @@ python3 tests/api_native.py --http "${CARGO_TARGET_DIR:-target}/debug/obobsang-c
 
 ### 本地命令插件
 
-从「插件」输入本机可信插件目录的绝对路径。可使用仓库自带的 examples/hello-plugin。安装只复制 plugin.json、index.js 和一种可选语言文件到本地数据库。按 i18n/zh-CN.json、i18n/zh_CN.json、i18n/en.json 顺序选择第一个可用文件。必须先启用，再点击「读取命令」。安装和启用都不会自动运行代码。卸载时会要求确认，移除本地数据库中的插件及其保存的数据。原始目录保持不变。
+从「插件」输入本机可信插件目录或 ZIP 文件的绝对路径，点「检查包」查看版本、作者、大小及摘要。更新时保留私有数据与上一版代码，更新和回退后需要重新启用。详见[本地插件安装、更新与回退](docs/plugin-store.md)。可使用仓库自带的 examples/hello-plugin。安装只复制 plugin.json、index.js 和一种可选语言文件到本地数据库。按 i18n/zh-CN.json、i18n/zh_CN.json、i18n/en.json、i18n/en_US.json 顺序选择第一个可用文件。必须先启用，再点击「读取命令」。安装和启用都不会自动运行代码。卸载时会要求确认，移除本地数据库中的插件及其保存的数据。原始目录保持不变。
 
 每次读取或执行命令会在新的短时子进程里运行 QuickJS，支持 CommonJS 的 require("siyuan")、Plugin、addCommand 的 callback、showMessage 及基础生命周期钩子。提供的接口不包括 DOM、网络、本机文件和笔记访问。单次运行的 JS 堆上限为 64 MiB，执行配有中断与子进程超时。此机制没有操作系统级沙箱，请只运行可信代码。依赖原版工作台、Node.js、样式注入或异步外部服务的插件无法直接使用。
 

@@ -1,3 +1,4 @@
+import {packageLabel,reviewPackage} from "./plugin-store.js";
 import {mountEntries, reconcileEntries, syncEntry} from "./plugin-panels.js";
 
 function element(tag, cls, text) {
@@ -28,18 +29,20 @@ export async function openPlugins(api) {
     const help = element("p", "plugin-help",
         "支持思源命令、基础设置和受限插件面板。插件不能使用 Node.js，不能访问文件或网络。编辑器命令仅能读取你单独授权的选区。每次运行都从头加载。每个安装副本最多保存 128 项私有 JSON 数据，单项限 64 KiB，总计限 256 KiB。");
     const warning = element("p", "plugin-warning",
-        "请仅安装可信脚本。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」及查看设置会执行初始化代码并丢弃数据变更。在此执行的普通命令成功后会保存插件数据。选区命令不保存插件数据。");
+        "请仅安装可信脚本。输入目录或 ZIP 路径，点「检查包」核对名称和版本。同名插件可确认替换。安装仅复制插件清单、入口脚本和可选中英文语言文件，默认禁用。启用后也不会自动运行，「读取命令」及查看设置会执行初始化代码并丢弃数据变更。在此执行的普通命令成功后会保存插件数据。选区命令不保存插件数据。");
     const form = element("form", "row");
     const path = element("input");
     path.id = "pluginPath";
     path.autocomplete = "off";
     path.spellcheck = false;
-    path.placeholder = "本地插件目录的绝对路径";
+    path.placeholder = "本地插件目录或 ZIP 文件的绝对路径";
     path.setAttribute("aria-label", path.placeholder);
     const install = button("", "安装副本");
     install.type = "submit";
     install.id = "pluginInstall";
-    form.append(path, install);
+    const inspect = button("", "检查包");
+    inspect.id = "pluginInspect";
+    form.append(path, inspect, install);
 
     const summary = element("div", "row");
     const status = element("p");
@@ -56,10 +59,12 @@ export async function openPlugins(api) {
     panel.append(header, help, warning, form, summary, error, list);
 
     let busy = false;
-    let confirmation;
+    let confirmation, review;
     function dismiss() {
         if (confirmation) confirmation.hidden = true;
         confirmation = null;
+        review?.remove();
+        review = null;
     }
     async function perform(message, task) {
         if (busy) return;
@@ -89,12 +94,12 @@ export async function openPlugins(api) {
         const box = element("article","plugin-card");
         box.dataset.name = name;
         const info = element("div","row");
-        const label = element("h4","",title || name);
+        const label = element("h4","",packageLabel(title || name));
         const toggle = button("plugin-toggle",enabled ? "停用" : "启用");
         toggle.setAttribute("aria-pressed",String(enabled));
         toggle.setAttribute("aria-label",(enabled ? "停用 " : "启用 ")+name);
         info.append(label,toggle);
-        const metadata = element("p","plugin-meta",[name,version,author].filter(Boolean).join(" · "));
+        const metadata = element("p","plugin-meta",[name,version,author].filter(Boolean).map(packageLabel).join(" · "));
         const desc = element("p","plugin-description",description);
         const controls = element("div","row");
         const load = button("plugin-load","读取命令");
@@ -106,7 +111,13 @@ export async function openPlugins(api) {
         settings.disabled = !enabled;
         const entries = button("plugin-panel-load","加载入口");
         entries.disabled = !enabled;
-        controls.append(state,load,settings,entries,clear,remove);
+        const rollback = button("plugin-rollback","回退代码");
+        controls.append(state,load,settings,entries);
+        if (plugin.previous) {
+            rollback.title = "切换到 " + packageLabel(plugin.previous.version);
+            controls.append(rollback);
+        }
+        controls.append(clear,remove);
         const usage = element("p","plugin-usage");
         function showUsage(storage) {
             plugin.storage = storage;
@@ -176,19 +187,27 @@ export async function openPlugins(api) {
             if (busy) return;
             dismiss();
             const clearing = action === clear;
+            const rolling = action===rollback;
             const loading = action===entries;
-            question.textContent = loading
+            question.textContent = rolling
+                ? "将「"+name+"」切换至上一份代码 " + packageLabel(plugin.previous.version) + "（署名 " + packageLabel(plugin.previous.author||"未填写") + "，副本摘要 " + plugin.previous.digest.slice(0,12) + "…）并停用？保留当前私有数据。再次运行旧代码可能不兼容新数据，当前代码会保留用于切回。"
+                : loading
                 ? "在当前窗口为「"+name+"」运行初始化并显示插件按钮？插件可读取自己的数据，不能访问笔记、文件或网络。点击入口将重新运行插件，修改私有数据需另行确认。"
                 : clearing
                 ? "清空「" + name + "」的全部本地数据？此操作无法撤销。"
-                : "移除已安装的「" + name + "」副本及其全部本地数据？原始目录会保留。";
-            accept.textContent = loading ? "授权加载" : clearing ? "确认清空" : "确认移除";
+                : "移除已安装的「" + name + "」副本、回退副本及全部私有数据？原始文件会保留。";
+            accept.textContent = rolling ? "确认回退并停用" : loading ? "授权加载" : clearing ? "确认清空" : "确认移除";
             cancel.onclick = () => {
                 dismiss();
                 action.focus();
             };
             accept.onclick = () => {
                 if (confirmation !== confirm) return;
+                if (rolling) return perform("正在恢复上一份代码…", async () => {
+                    await api("rollback_plugin",{name,token:plugin.storage.token});
+                    await reload();
+                    return "已回退代码并停用，当前私有数据已保留";
+                });
                 if (loading) return perform("正在读取插件入口…", async () => {
                     const response=await mountEntries(api,plugin);
                     messages.replaceChildren(...response.messages.map(text=>element("p","",text)));
@@ -204,6 +223,7 @@ export async function openPlugins(api) {
             confirm.hidden = false;
             cancel.focus();
         }
+        rollback.onclick = () => ask(rollback);
         entries.onclick = () => ask(entries);
         remove.onclick = () => ask(remove);
         clear.onclick = () => ask(clear);
@@ -217,22 +237,49 @@ export async function openPlugins(api) {
         if (!plugins.length) list.append(element("p","plugin-empty","尚未安装本地插件"));
         return "已安装 " + plugins.length + " 个插件";
     }
-    form.onsubmit = event => {
-        event.preventDefault();
+    path.oninput = () => {
+        if (review) status.textContent = "路径已改动，请重新检查";
+        dismiss();
+    };
+    function preview(force) {
         if (busy) return;
         const dir = path.value;
         if (!/^(?:\/|[A-Za-z]:[\\/])/.test(dir)) {
-            error.textContent = "请输入本地插件目录的绝对路径。";
+            error.textContent = "请输入本地插件目录或 ZIP 文件的绝对路径。";
             path.focus();
             return;
         }
-        return perform("正在安装本地副本…", async () => {
-            await api("install_plugin",{path:dir});
-            path.value = "";
-            await reload();
-            return "已安装，默认禁用";
+        return perform("正在检查本地插件…", async () => {
+            const result=await api("inspect_plugin_package",{path:dir});
+            const commit=async()=>{
+                if(path.value!==dir) throw Error("已更改路径，请重新检查");
+                await api("apply_plugin_package",{
+                    path:dir,name:result.package.name,digest:result.digest,token:result.current?.storage.token??null
+                });
+                path.value="";
+                await reload();
+                return result.current?"已替换并停用，私有数据已保留":"已安装，默认禁用";
+            };
+            // Keep one-click installation for new, unpacked directories.
+            if (!force && !result.archive && !result.current) return commit();
+            const cancel=()=>{
+                if (busy) return;
+                dismiss();
+                status.textContent="未更改已安装的插件";
+                path.focus();
+            };
+            const box=reviewPackage(result,cancel,()=>{
+                if (review!==box) return;
+                return perform("正在重新校验并写入副本…",commit);
+            });
+            review=box;
+            error.after(box);
+            box.scrollIntoView({block:"nearest"});
+            return result.same?"副本内容相同":"请核对下方安装信息";
         });
-    };
+    }
+    inspect.onclick=()=>preview(true);
+    form.onsubmit=event=>{event.preventDefault();return preview(false);};
     refresh.onclick = () => perform("正在读取插件列表…",reload);
     close.onclick = () => { if (!busy) panel.close(); };
     panel.oncancel = event => { if (busy) event.preventDefault(); };

@@ -1,5 +1,9 @@
 //! Local package copies. Never resolve package-provided paths, load dependencies,
 //! or evaluate scripts during installation or activation.
+mod archive;
+mod package;
+pub use package::{Inspection, Package, Previous};
+
 use crate::{
     Error, Result, Store,
     plugin_data::{self, STALE, Storage},
@@ -20,7 +24,7 @@ const SCRIPT_LIMIT: u64 = 16 * 1024 * 1024;
 const LOCALE_LIMIT: u64 = 1024 * 1024;
 // Modern Chinese, legacy Chinese and English. Never enumerate the package
 // or trust a locale path from its manifest.
-const LOCALES: [&str; 3] = ["zh-CN.json", "zh_CN.json", "en.json"];
+const LOCALES: [&str; 4] = ["zh-CN.json", "zh_CN.json", "en.json", "en_US.json"];
 
 pub(crate) fn init(db: &Connection) -> Result<()> {
     db.execute_batch(
@@ -30,6 +34,13 @@ pub(crate) fn init(db: &Connection) -> Result<()> {
             js TEXT NOT NULL,
             i18n TEXT NOT NULL,
             enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))
+        );
+        CREATE TABLE IF NOT EXISTS plugin_previous(
+            name TEXT PRIMARY KEY NOT NULL REFERENCES plugins(name) ON DELETE CASCADE,
+            manifest TEXT NOT NULL,
+            js TEXT NOT NULL,
+            i18n TEXT NOT NULL,
+            digest TEXT NOT NULL CHECK(length(digest)=64)
         );
         CREATE TRIGGER IF NOT EXISTS immutable_plugin_copy
         BEFORE UPDATE OF name, manifest, js, i18n ON plugins
@@ -47,6 +58,7 @@ pub struct PluginInfo {
     pub description: String,
     pub enabled: bool,
     pub storage: Storage,
+    pub previous: Option<Previous>,
 }
 
 pub(crate) struct PluginCode {
@@ -124,6 +136,7 @@ fn parse(raw: &str, enabled: bool, storage: Storage) -> Result<PluginInfo> {
         description,
         enabled,
         storage,
+        previous: None,
     })
 }
 
@@ -222,60 +235,24 @@ fn parse_locale(raw: &str) -> Result<Value> {
 
 impl Store {
     pub fn install_plugin(&self, path: &Path) -> Result<PluginInfo> {
-        if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-            return Err(Error::Invalid("请选择插件目录的绝对路径"));
-        }
-        let directory = Directory::open(path)?;
-        let manifest = read(directory.file("plugin.json")?, MANIFEST_LIMIT)?;
-        let mut info = parse(
-            &manifest,
-            false,
-            Storage {
-                token: String::new(),
-                keys: 0,
-                bytes: 0,
-            },
-        )?;
-        let js = read(directory.file("index.js")?, SCRIPT_LIMIT)?;
-        if js.trim_start_matches('\u{feff}').trim().is_empty() {
-            return Err(Error::Invalid("插件入口为空"));
-        }
-        let mut locale = "{}".to_owned();
-        for path in LOCALES {
-            match directory.file(path) {
-                Ok(file) => {
-                    locale = read(file, LOCALE_LIMIT)?;
-                    break;
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            }
-        }
-        parse_locale(&locale)?;
-        let tx = self.0.unchecked_transaction()?;
-        if tx.execute(
-            "INSERT INTO plugins(name,manifest,js,i18n) VALUES (?,?,?,?) ON CONFLICT(name) DO NOTHING",
-            params![info.name, manifest, js, locale],
-        )? != 1 {
-            return Err(Error::Invalid("已安装同名插件"));
-        }
-        info.storage = self.storage(&info.name)?;
-        tx.commit()?;
-        Ok(info)
+        self.install_plugin_package(Package::open(path)?)
     }
 
     pub fn plugins(&self) -> Result<Vec<PluginInfo>> {
         let mut query = self
             .0
-            .prepare("SELECT manifest,enabled,token,keys,bytes FROM plugins JOIN plugin_storage USING(name) ORDER BY name")?;
+            .prepare("SELECT p.manifest,p.enabled,s.token,s.keys,s.bytes,b.manifest,b.digest
+             FROM plugins p JOIN plugin_storage s USING(name) LEFT JOIN plugin_previous b USING(name) ORDER BY p.name")?;
         let mut rows = query.query([])?;
         let mut plugins = vec![];
         while let Some(row) = rows.next()? {
-            plugins.push(parse(
+            let mut info = parse(
                 &row.get::<_, String>(0)?,
                 row.get(1)?,
                 plugin_data::read(row)?,
-            )?);
+            )?;
+            info.previous = Previous::from_row(row, &info.name, 5)?;
+            plugins.push(info);
         }
         Ok(plugins)
     }
