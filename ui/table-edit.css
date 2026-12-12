@@ -1,0 +1,13 @@
+#tableReadonly{color:var(--muted);line-height:1.7}
+#tableEdit>.row{position:sticky;left:0;color:var(--muted);font-size:13px;padding-bottom:6px;flex-wrap:wrap}
+#tableEdit table{border-spacing:0;width:100%;border-top:1px solid var(--line);border-left:1px solid var(--line)}
+#tableEdit th,#tableEdit td{padding:2px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+#tableEdit thead{position:sticky;top:0;background:var(--side);z-index:2}
+#tableEdit th[scope=row]{position:sticky;left:0;background:var(--side);white-space:nowrap;color:var(--muted);font-size:12px;padding-left:6px}
+#tableEdit th button{padding:6px}
+#tableEdit [data-delete-row]:hover,#tableEdit [data-delete-column]:enabled:hover{color:#bd583d}
+#tableEdit .columnControls{display:flex;align-items:center;font-size:12px;color:var(--muted)}
+#tableEdit input{display:block;min-width:144px;width:100%;text-align:inherit;scroll-margin:80px 0 0 94px}
+#tableEdit input:focus{background:var(--paper)}
+#tableEdit select{min-width:86px;font-size:12px;font-weight:400;color:var(--muted)}
+#tableAppendRow,#tableAppendColumn{background:var(--active);color:var(--ink)}

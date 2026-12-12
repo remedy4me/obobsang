@@ -1,0 +1,12 @@
+#richTitle{font:700 32px/1.5 system-ui,sans-serif;max-height:23vh;overflow:auto;overflow-wrap:anywhere;white-space:pre-wrap}
+#richTitle .reference{font:inherit;color:var(--link,var(--ink));text-decoration:underline;text-underline-offset:.14em;padding:0}
+#richTitle .internal-link{text-decoration-style:dotted}
+#richTitle :is(code,kbd,.rich-title-alt){background:var(--side);border-radius:5px;padding:0 .15em;font-size:.9em}
+#richTitle .rich-title-alt{color:var(--muted);font-size:.8em}
+#reader .rich-cell{vertical-align:top}
+#reader .rich-projection{white-space:pre-wrap;min-width:5em}
+#reader .rich-source-open{display:block;font-size:12px;background:var(--side);color:var(--link,var(--ink));padding:3px 7px;margin:6px 0 0 auto}
+#reader .rich-source-open::after{content:"查看源文"}
+#reader .rich-source-open:hover{background:var(--active)}
+#richSourceDialog{width:min(94vw,760px);max-height:92vh}
+#richSourceText{margin:0;padding:14px;background:var(--side);border-radius:8px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto;max-height:64vh;user-select:text}

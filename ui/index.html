@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
-<link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><script type="module" src="app.js"></script></head>
+<link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><link rel="stylesheet" href="rich.css"><link rel="stylesheet" href="title-edit.css"><link rel="stylesheet" href="table-edit.css"><script type="module" src="app.js"></script></head>
 <body>
 <aside>
 <header><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#205b50"/><path fill="#fff" d="M6 6h16v16H6z"/><path stroke="#205b50" d="M10 6v16"/><path fill="#e89b5b" d="M16 6h4v10l-2-2-2 2z"/></svg>obobsang<button id="appearance" title="外观设置">外观</button><button id="plugins">插件</button></header>
@@ -24,8 +24,9 @@
 </div></div>
 <div id="empty"><div class="folio">¶</div><h1>从一条笔记开始</h1><p>新建笔记，或导入 .sy、Markdown 或文本文件。</p><button id="begin">新建笔记</button></div>
 <section hidden id="editor">
+<div id="richTitle" hidden></div>
 <input id="title" aria-label="笔记标题" placeholder="无标题" maxlength="1000">
-<div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="attach">附件</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
+<div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="attach">附件</button><button id="editTitle" hidden>标题格式</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
 <div id="reader" hidden></div>
 <textarea id="body" aria-label="笔记正文" placeholder="从这里开始写…" spellcheck="false"></textarea>
 <div class="row foot"><span id="count"></span><span>Ctrl / ⌘ + S　保存</span></div>

@@ -300,13 +300,26 @@ impl Builder<'_> {
                         }
                         Tag::Item => self.item(body)?,
                         Tag::Table(alignments) => {
+                            // Lute reads the table vector and the attributes
+                            // on individual cells in different renderers.
+                            let aligns: Vec<u8> =
+                                alignments.into_iter().map(|align| align as u8).collect();
+                            for row in &mut body {
+                                let row = if row["Type"] == "NodeTableHead" {
+                                    &mut row["Children"][0]
+                                } else {
+                                    row
+                                };
+                                if let Some(cells) = row["Children"].as_array_mut() {
+                                    for (cell, &align) in cells.iter_mut().zip(&aligns) {
+                                        if align != 0 {
+                                            cell["TableCellAlign"] = json!(align);
+                                        }
+                                    }
+                                }
+                            }
                             let mut table = self.block("NodeTable", body)?;
-                            table["TableAligns"] = json!(
-                                alignments
-                                    .into_iter()
-                                    .map(|align| align as u8)
-                                    .collect::<Vec<_>>()
-                            );
+                            table["TableAligns"] = json!(aligns);
                             table
                         }
                         Tag::TableHead => {

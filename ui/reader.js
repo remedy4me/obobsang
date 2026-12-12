@@ -1,3 +1,4 @@
+import {renderTitle, richCell} from "./rich.js";
 const tags = new Map(Object.entries({
     NodeDocument:"article", NodeParagraph:"p", NodeBlockquote:"blockquote",
     NodeCodeBlock:"pre", NodeCodeBlockCode:"code", NodeCodeSpanContent:"code",
@@ -87,11 +88,14 @@ function language(node) {
 }
 
 export function reader(container, outline, jump, view, download) {
+    const title = document.getElementById("richTitle");
     const urls = new Set();
     let observer;
     let generation = 0;
     function reset() {
         generation++;
+        title?.replaceChildren();
+        document.getElementById("richSourceDialog")?.close();
         observer?.disconnect();
         urls.forEach(url => URL.revokeObjectURL(url));
         urls.clear();
@@ -100,8 +104,9 @@ export function reader(container, outline, jump, view, download) {
         outline.hidden = true;
         container.hidden = true;
     }
-    function render(doc, resources, toggle) {
+    function render(doc, resources, toggle, titleNodes) {
         reset();
+        renderTitle(title,titleNodes,node => mark(node,jump));
         const session = generation;
         const assets = new Map();
         for (const item of resources) if (!assets.has(item.path)) assets.set(item.path, item);
@@ -181,6 +186,11 @@ export function reader(container, outline, jump, view, download) {
             if (!tag && !node.Children?.length) return document.createTextNode(node.Data || "");
             const el = document.createElement(tag || "div");
             if (node.ID) el.dataset.block = node.ID;
+            if (kind === "NodeTableCell") {
+                const align = ["","left","center","right"][node.TableCellAlign];
+                if (align) el.style.textAlign = align;
+                if (richCell(el,node,build)) return el;
+            }
             if (tag === "ol") el.start = orderedStart(node);
             if (kind === "NodeListItem") taskMarker(el,node,toggle);
             if (kind === "NodeCodeBlock") {
@@ -198,7 +208,7 @@ export function reader(container, outline, jump, view, download) {
             }
             if (node.Children?.length) {
                 for (const child of node.Children) el.append(build(child));
-            } else if (node.Data && kind !== "NodeTableCell") el.textContent = node.Data;
+            } else if (node.Data && !["td","th","br","hr"].includes(tag)) el.textContent = node.Data;
             if (kind === "NodeHeading") headings.push(el);
             return el;
         }

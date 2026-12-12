@@ -115,6 +115,12 @@ fn gfm_table_cells_are_native() {
     let table = &root["Children"][0];
     assert_eq!(table["Type"], "NodeTable");
     assert_eq!(table["TableAligns"], serde_json::json!([1, 2, 3]));
+    for row in [&table["Children"][0]["Children"][0], &table["Children"][1]] {
+        for (col, align) in [1, 2, 3].into_iter().enumerate() {
+            assert_eq!(row["Children"][col]["TableCellAlign"], align);
+        }
+    }
+    assert!(!db.get(id).unwrap().body.contains("thead"));
     assert_eq!(
         table["Children"][0]["Children"][0]["Children"][0]["Data"],
         "th"

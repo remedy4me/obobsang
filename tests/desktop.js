@@ -9,7 +9,7 @@
             if (condition()) return;
             await new Promise(resolve => setTimeout(resolve, 50));
         }
-        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + (el("pluginError")?.innerText || ""));
+        throw Error(label + " / " + el("status").innerText + " / " + el("message").innerText + " / " + [el("pluginError"),el("blockError"),el("titleError")].map(e=>e?.innerText || "").join(" "));
     }
     const finish = error => window.__TAURI__.core.invoke("finish", {error});
     try {
@@ -315,6 +315,87 @@
             const linkedNote = await invoke({op:"open_link",link:"siyuan://blocks/20260901123000-taskabc"});
             const saved = await invoke({op:"get",id:linkedNote.id});
             if (!saved.structured || !saved.body.includes("42;\r\nlet j")) throw Error("body line endings lost");
+            const importFile = (name, text) => {
+                const payload = new DataTransfer();
+                payload.items.add(new File([text],name));
+                el("files").files = payload.files;
+                el("files").dispatchEvent(new Event("change"));
+            };
+            importFile("收支.md","| 类别 | 金额 |\n| --- | ---: |\n| 办公 | 15 |");
+            const firstCell = () => el("reader").querySelector("table td");
+            await wait("table alignment", () => !el("editor").inert && firstCell()?.nextElementSibling?.style.textAlign === "right");
+            el("blocks").click();
+            const cell = (row,col) => document.querySelector('#tableEdit input[data-row="' + row + '"][data-column="' + col + '"]');
+            const tableReady = () => el("blockEditor").open && !el("blockEditor").inert;
+            await wait("table loaded", () => tableReady() && cell(1,0)?.value === "办公");
+            cell(1,0).value = "办公设备";
+            cell(1,0).dispatchEvent(new Event("input"));
+            const align = document.querySelector('#tableEdit select[data-column="0"]');
+            align.value = "2";
+            align.dispatchEvent(new Event("change"));
+            el("tableAppendRow").click();
+            await wait("table row and cell", () => tableReady() && cell(2,0) && firstCell()?.textContent === "办公设备" && firstCell().style.textAlign === "center");
+            el("blockUndo").click();
+            await wait("undo table batch", () => tableReady() && cell(1,0)?.value === "办公" && !cell(2,0));
+            el("blockRedo").click();
+            await wait("redo table batch", () => tableReady() && cell(1,0)?.value === "办公设备" && cell(2,0));
+            el("tableAppendColumn").click();
+            await wait("append column", () => tableReady() && cell(2,2));
+            const confirmBefore = window.confirm;
+            try {
+                window.confirm = () => true;
+                document.querySelector('#tableEdit [data-delete-column="2"]').click();
+                await wait("remove column", () => tableReady() && cell(2,1) && !cell(2,2));
+                document.querySelector('#tableEdit [data-delete-row="2"]').click();
+                await wait("remove row", () => tableReady() && cell(1,1) && !cell(2,1));
+            } finally { window.confirm = confirmBefore; }
+            el("insertTable").click();
+            await wait("create table", () => tableReady() && cell(2,2) && el("reader").querySelectorAll("table").length === 2);
+            el("blockSave").click();
+            await wait("close table", () => !el("blockEditor").open);
+            // Convert a structured plain title into native inline marks.
+            el("editTitle").click();
+            await wait("open title", () => el("titleEditor")?.open && el("titlePartText").value === "收支");
+            el("titleFormats").querySelector('[data-style="strong"]').click();
+            el("titleAdd").click();
+            input("titlePartText"," / 预算 & <明细>");
+            el("titleSave").click();
+            await wait("style plain title", () => !el("titleEditor").open && el("richTitle").querySelector("strong")?.textContent === "收支" &&
+                el("richTitle").textContent === "收支 / 预算 & <明细>" && el("title").hidden);
+            const headingSource = [
+                {Type:"NodeText",Data:"本周 "},
+                {Type:"NodeTextMark",TextMarkType:"strong",TextMarkTextContent:"任务"},
+                {Type:"NodeTextMark",TextMarkType:"block-ref",TextMarkBlockRefID:linked,TextMarkBlockRefSubtype:"d",TextMarkTextContent:"旧锚"}
+            ];
+            const sourceText = "- 预算\n- **项目**";
+            const richDoc = {
+                ID:"20261025000000-richdoc", Type:"NodeDocument", Spec:"7", Properties:{title:"缓存"},
+                DocumentTitle:{spec:1,format:"inline-ast",content:JSON.stringify(headingSource)},
+                Children:[{Type:"NodeTable",ID:"20261025000000-richtbl",Properties:{"custom-sy-table-rich":"1"},
+                    Children:[{Type:"NodeTableRow",Children:[
+                        {Type:"NodeTableCell",Data:"td",TableCellRich:{spec:1,format:"kramdown",content:sourceText},
+                            Children:[{Type:"NodeText",Data:"预算 项目"}]}
+                    ]}]
+                }]
+            };
+            importFile(richDoc.ID+".sy",JSON.stringify(richDoc));
+            const titleLink = () => el("richTitle").querySelector("button.reference[data-target]");
+            await wait("rich title and dynamic anchor", () => !el("editor").inert && titleLink()?.textContent === "更新后的标题" &&
+                el("flatten").hidden && el("reader").querySelector(".rich-cell .rich-projection")?.textContent === "预算 项目");
+            el("reader").querySelector(".rich-source-open").click();
+            await wait("rich cell source", () => el("richSourceDialog")?.open && el("richSourceText").textContent === sourceText);
+            el("richSourceClose").click();
+            el("blocks").click();
+            await wait("rich cell guarded", () => tableReady() && el("tableReadonly") && !el("tableEdit") && el("deleteBlock").disabled);
+            el("blockSave").click();
+            await wait("close rich blocks", () => !el("blockEditor").open);
+            el("editTitle").click();
+            await wait("open rich title", () => el("titleEditor").open && el("titlePartText").value === "本周 ");
+            input("titlePartText","下周 ");
+            el("titleSave").click();
+            await wait("keep rich reference", () => !el("titleEditor").open && el("richTitle").textContent === "下周 任务更新后的标题");
+            titleLink().click();
+            await wait("title reference navigation", () => !el("editor").inert && el("richTitle").hidden && !el("title").hidden && el("title").value === "更新后的标题");
             if (window.testTemplates) {
                 el("workspace").click();
                 input("name", window.testTemplates);

@@ -1,3 +1,5 @@
+import { tableEditor } from "./table-edit.js";
+
 const $ = id => document.getElementById(id);
 const types = {
     NodeParagraph: "段落", NodeHeading: "标题", NodeList: "列表",
@@ -5,7 +7,8 @@ const types = {
     NodeCallout: "提示", NodeMathBlock: "公式", NodeAttributeView: "数据库",
 };
 
-function leaves(node, path, result) {
+function leaves(node, path, result, skipTable) {
+    if (skipTable && node.Type === "NodeTable") return skipTable();
     const children = node.Children || [];
     let value;
     if (["NodeText", "NodeCodeBlockCode", "NodeCodeSpanContent", "NodeMathBlockContent"].includes(node.Type)) {
@@ -18,13 +21,13 @@ function leaves(node, path, result) {
     if (typeof value === "string") {
         result.push({path, value, label: node.TextMarkType || types[node.Type] || "文本"});
     }
-    children.forEach((child, i) => leaves(child, [...path, i], result));
+    children.forEach((child, i) => leaves(child, [...path, i], result, skipTable));
 }
 
 export function blockEditor(api, onSaved) {
     const panel = $("blockEditor");
     let key, doc, index, pending = false;
-    let activeField;
+    let activeField, table;
     const fields = new Map();
     const undo = [], redo = [];
     const controls = document.createElement("div");
@@ -58,6 +61,8 @@ export function blockEditor(api, onSaved) {
     }
 
     function select(position) {
+        const row = position === index ? table?.row : undefined;
+        table = null;
         index = position;
         const block = doc.Children[position];
         const editable = ["NodeParagraph", "NodeHeading"].includes(block?.Type);
@@ -81,8 +86,19 @@ export function blockEditor(api, onSaved) {
         pane.replaceChildren();
         fields.clear();
         activeField = null;
+        $("formats").hidden = $("tag").hidden = block?.Type === "NodeTable";
+        if (block?.Type === "NodeTable") {
+            table = tableEditor(pane, block, index, edit => apply([edit], index), row);
+            $("deleteBlock").disabled = !table;
+            return;
+        }
         const fragments = [];
-        if (block) leaves(block, [index], fragments);
+        let nested = false;
+        if (block) leaves(block, [index], fragments, () => { nested = true; });
+        if (nested) {
+            $("deleteBlock").disabled = true;
+            pane.append("嵌套表格只读。仅支持编辑顶层普通表格。");
+        }
         for (const leaf of fragments) {
             const label = document.createElement("label");
             label.textContent = leaf.label;
@@ -94,11 +110,11 @@ export function blockEditor(api, onSaved) {
             fields.set(area, leaf);
             pane.append(label);
         }
-        if (!fragments.length) pane.textContent = "此块没有可编辑的文本。未识别的字段会保留在文档中。";
+        if (!nested && !fragments.length) pane.textContent = "此块没有可编辑的文本。未识别的字段会保留在文档中。";
     }
 
     function changes() {
-        const edits = [];
+        const edits = table?.changes() ?? [];
         for (const [area, leaf] of fields) {
             if (area.value !== leaf.value) edits.push({kind: "text", path: leaf.path, text: area.value});
         }
@@ -206,6 +222,15 @@ export function blockEditor(api, onSaved) {
         const at = Math.min(index + 1, doc.Children.length);
         apply([{kind: "insert", index: at, text: "", level: 0}], at);
     };
+    const insertTable = document.createElement("button");
+    insertTable.id = "insertTable";
+    insertTable.textContent = "＋ 插入表格";
+    insertTable.title = "在下方插入含表头、2 行数据和 3 列的普通表格";
+    insertTable.onclick = () => {
+        const at = Math.min(index + 1, doc.Children.length);
+        apply([{kind:"table", edit:{kind:"create", index:at, rows:2, columns:3}}], at);
+    };
+    $("insert").after(insertTable);
     $("deleteBlock").onclick = () => {
         if (confirm("删除所选块及其全部子块？可以从历史版本恢复。")) apply([{kind: "delete", index}], index);
     };
@@ -241,6 +266,7 @@ export function blockEditor(api, onSaved) {
         if (key?.id !== identity.id || key.revision !== identity.revision) {
             undo.length = redo.length = 0;
         }
+        table = null;
         key = {...identity};
         $("blockError").textContent = "";
         pending = panel.inert = true;

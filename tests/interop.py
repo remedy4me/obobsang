@@ -1,6 +1,7 @@
 """用独立的临时工作空间验证原版思源内核对导出文件的读取。"""
 import argparse
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -24,6 +25,10 @@ def post(endpoint, **values):
         payload = json.load(response)
     assert payload["code"] == 0, payload
     return payload["data"]
+
+def table_rows(table):
+    return [[cell.strip() for cell in line.strip()[1:-1].split("|")]
+            for line in table.splitlines() if line.strip().startswith("|") and line.strip().endswith("|")]
 
 def check(folder, guide):
     home, workspace = folder / "home", folder / "workspace"
@@ -76,6 +81,16 @@ def check(folder, guide):
             for expected in ("## native-heading", "**native-bold**", "[ ] native-task", "[X] native-open",
                              f'(({ids["target"]} "anchor"))', "[site](https://example.org/)", "```rust", "let x = 42;", "native-cell"):
                 assert expected in md, (expected, md)
+            # Query the original block ID to verify the kernel still indexes the edited table.
+            table = post("block/getBlockKramdown", id=ids["table"])["kramdown"]
+            rows = table_rows(table)
+            assert len(rows) == 4 and rows[0] == ["名称", "right"], table
+            assert len(rows[1]) == 2 and re.fullmatch(r":-+:", rows[1][0]) and re.fullmatch(r"-+:", rows[1][1]), table
+            assert rows[2:] == [["新条目", "42"], ["native-cell", "456"]], table
+            assert "obsolete" not in md and "新条目" in md, md
+            created = post("block/getBlockKramdown", id=ids["created_table"])["kramdown"]
+            rows = table_rows(created)
+            assert len(rows) == 3 and rows[0] == ["列 1", "列 3"] and rows[2] == ["", "新增列"], created
             diary = post("block/getBlockKramdown", id=ids["daily"])["kramdown"]
             assert "#obobsang-tag#" in diary and "**bold**" in diary, diary
             if guide:
@@ -90,7 +105,7 @@ def check(folder, guide):
                         assert "obobsang-renamed-view" in json.dumps(av)
             text = log.read_text(errors="replace")
             assert "parse attribute view" not in text
-            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark, tag, attributes, Markdown, task edits and slash titles passed")
+            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark, tag, attributes, Markdown, task edits, table edits and slash titles passed")
         finally:
             process.terminate()
             process.wait(timeout=20)

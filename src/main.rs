@@ -110,6 +110,15 @@ enum Action {
         tag: String,
         cursor: Option<obobsang::search::Cursor>,
     },
+    TitleParts {
+        id: i64,
+        revision: i64,
+    },
+    EditTitle {
+        id: i64,
+        revision: i64,
+        edits: Vec<obobsang::title_edit::TitleEdit>,
+    },
     Attributes {
         id: i64,
         revision: i64,
@@ -360,6 +369,12 @@ fn run(
             tag,
             cursor,
         } => json!(store.search(book, &query, &kind, &tag, cursor)?),
+        Action::TitleParts { id, revision } => json!(store.title_parts(id, revision)?),
+        Action::EditTitle {
+            id,
+            revision,
+            edits,
+        } => json!(store.edit_title(id, revision, edits)?),
         Action::Attributes { id, revision } => json!(store.attributes(id, revision)?),
         Action::SaveAttributes {
             id,

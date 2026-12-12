@@ -1,0 +1,124 @@
+{
+  "Children": [
+    {
+      "Children": [
+        {
+          "Data": "可编辑的正文",
+          "Type": "NodeText"
+        }
+      ],
+      "ID": "20261025000001-table02",
+      "Properties": {
+        "id": "20261025000001-table02",
+        "updated": "20261025000001"
+      },
+      "Type": "NodeParagraph"
+    },
+    {
+      "Children": [
+        {
+          "Children": [
+            {
+              "Children": [
+                {
+                  "Children": [
+                    {
+                      "Data": "项目",
+                      "Type": "NodeText"
+                    }
+                  ],
+                  "Type": "NodeTableCell"
+                }
+              ],
+              "Type": "NodeTableRow"
+            }
+          ],
+          "Type": "NodeTableHead"
+        },
+        {
+          "Children": [
+            {
+              "Children": [
+                {
+                  "Data": "- ",
+                  "Type": "NodeText"
+                },
+                {
+                  "TextMarkTextContent": "第一项",
+                  "TextMarkType": "strong",
+                  "Type": "NodeTextMark"
+                },
+                {
+                  "Data": "<br />",
+                  "Type": "NodeBr"
+                },
+                {
+                  "Data": "- ",
+                  "Type": "NodeText"
+                },
+                {
+                  "Data": "第二项",
+                  "Type": "NodeText"
+                },
+                {
+                  "Data": "<br />",
+                  "Type": "NodeBr"
+                },
+                {
+                  "Data": "引用",
+                  "Type": "NodeText"
+                },
+                {
+                  "Data": "<br />",
+                  "Type": "NodeBr"
+                },
+                {
+                  "TextMarkTextContent": "a | b\nc",
+                  "TextMarkType": "code",
+                  "Type": "NodeTextMark"
+                },
+                {
+                  "Data": "<br />",
+                  "Type": "NodeBr"
+                },
+                {
+                  "TextMarkInlineMathContent": "x^2",
+                  "TextMarkType": "inline-math",
+                  "Type": "NodeTextMark"
+                }
+              ],
+              "TableCellRich": {
+                "content": "- **第一项**\n- 第二项\n\n> 引用\n\n```go\na | b\nc\n```\n\n$$\nx^2\n$$",
+                "format": "kramdown",
+                "spec": 1
+              },
+              "Type": "NodeTableCell"
+            }
+          ],
+          "TableAligns": [
+            0
+          ],
+          "Type": "NodeTableRow"
+        }
+      ],
+      "ID": "20261025000002-table03",
+      "Properties": {
+        "custom-sy-table-rich": "1",
+        "id": "20261025000002-table03",
+        "updated": "20261025000002"
+      },
+      "TableAligns": [
+        0
+      ],
+      "Type": "NodeTable"
+    }
+  ],
+  "ID": "20261025000000-table01",
+  "Properties": {
+    "id": "20261025000000-table01",
+    "title": "示例",
+    "updated": "20261025000000"
+  },
+  "Spec": "4",
+  "Type": "NodeDocument"
+}

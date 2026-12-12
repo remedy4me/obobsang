@@ -321,6 +321,14 @@ impl Scan {
             if let Some(raw) = raw {
                 if let Ok(tree) = serde_json::from_str(raw.trim_start_matches('\u{feff}')) {
                     self.node(&tree, &scope, false);
+                    // The title stores its own serialized inline tree. Only
+                    // enter this separate JSON layer once at the root.
+                    if tree.get("DocumentTitle").is_some() {
+                        match crate::rich_title::read(&tree) {
+                            Ok(Some(title)) => self.node(&Value::Array(title.nodes), &scope, false),
+                            _ => self.incomplete = Some("存在无法读取的富标题"),
+                        }
+                    }
                 } else {
                     self.incomplete = Some("存在无法读取的笔记");
                 }

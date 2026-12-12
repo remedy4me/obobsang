@@ -1,4 +1,4 @@
-use obobsang::{Draft, Store, blocks::Edit};
+use obobsang::{Draft, Store, blocks::Edit, table_edit::TableEdit};
 use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -109,7 +109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     let markdown = db.import_text(book,vec![obobsang::md_import::TextFile{
         name:"obobsang-import.md".into(),
-        content:format!("## native-heading\n\n> **native-bold**\n\n- [x] native-task\n- [ ] native-open\n\n[anchor](siyuan://blocks/{target}) [site](https://example.org/)\n\n```rust\nlet x = 42;\n```\n\n| left | right |\n| :--- | ---: |\n| native-cell | 123 |\n"),
+        content:format!("## native-heading\n\n> **native-bold**\n\n- [x] native-task\n- [ ] native-open\n\n[anchor](siyuan://blocks/{target}) [site](https://example.org/)\n\n```rust\nlet x = 42;\n```\n\n| left | right |\n| :--- | ---: |\n| native-cell | 123 |\n| obsolete | 999 |\n"),
     }])?[0];
     let md_revision = db.get(markdown)?.revision;
     let doc = db.document(markdown, md_revision)?;
@@ -124,7 +124,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         block: tasks["Children"][index]["ID"].as_str().unwrap().to_string(),
         checked,
     };
-    db.edit(markdown, md_revision, vec![task(0, false), task(1, true)])?;
+    let index = doc["Children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|block| block["Type"] == "NodeTable")
+        .unwrap();
+    let table_id = &doc["Children"][index]["ID"];
+    let cell = |row, column, text: &str| TableEdit::Cell {
+        index,
+        row,
+        column,
+        text: text.into(),
+    };
+    let mut edits = vec![task(0, false), task(1, true)];
+    edits.extend(
+        [
+            cell(0, 0, "名称"),
+            cell(1, 1, "456"),
+            TableEdit::Align {
+                index,
+                column: 0,
+                align: 2,
+            },
+            TableEdit::InsertRow { index, row: 1 },
+            cell(1, 0, "新条目"),
+            cell(1, 1, "42"),
+            TableEdit::DeleteRow { index, row: 3 },
+            TableEdit::Create {
+                index,
+                rows: 1,
+                columns: 2,
+            },
+            TableEdit::InsertColumn { index, column: 2 },
+            cell(1, 2, "新增列"),
+            TableEdit::DeleteColumn { index, column: 1 },
+        ]
+        .into_iter()
+        .map(|edit| Edit::Table { edit }),
+    );
+    let edited = db.edit(markdown, md_revision, edits)?;
+    let created_id = db.document(markdown, edited)?["Children"][index]["ID"].clone();
     let titled = db.create(
         book,
         Draft {
@@ -137,7 +177,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     db.export_current(book, &root)?;
     println!(
         "{}",
-        serde_json::json!({"titled":titled_id,"markdown":markdown_id,"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
+        serde_json::json!({"titled":titled_id,"markdown":markdown_id,"table":table_id,"created_table":created_id,"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
     );
     Ok(())
 }

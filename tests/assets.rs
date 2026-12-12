@@ -252,3 +252,28 @@ fn imported_guide_inventory() {
         );
     }
 }
+
+#[test]
+fn assets_embedded_in_the_inline_title_are_linked_not_merely_possible() {
+    let root = tempdir().unwrap();
+    let dir = root.path().join("data");
+    let heading = json!([
+        {"Type":"NodeImage","Children":[
+            {"Type":"NodeBang"},{"Type":"NodeOpenBracket"},
+            {"Type":"NodeLinkText","Data":"标题图片"},{"Type":"NodeCloseBracket"},
+            {"Type":"NodeOpenParen"},{"Type":"NodeLinkDest","Data":"assets/cover.png"},
+            {"Type":"NodeCloseParen"}]},
+        {"Type":"NodeTextMark","TextMarkType":"a","TextMarkAHref":"assets/x.pdf","TextMarkTextContent":"资料"}
+    ]);
+    doc(&dir, "demo", "article", json!([]));
+    let document = json!({"Spec":"7","Type":"NodeDocument","ID":"article","Children":[],
+        "DocumentTitle":{"format":"inline-ast","spec":1,"content":heading.to_string()}});
+    write(&dir, "demo/article.sy", document.to_string().as_bytes());
+    write(&dir, "assets/cover.png", b"png");
+    write(&dir, "assets/x.pdf", b"pdf");
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(root.path()).unwrap().books[0];
+    let rows = audit(&db, book);
+    assert_eq!(rows["assets/cover.png"].status, "referenced");
+    assert_eq!(rows["assets/x.pdf"].status, "referenced");
+}

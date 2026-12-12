@@ -1,4 +1,4 @@
-use crate::{Result, Store};
+use crate::{Result, Store, rich_table, rich_title, siyuan::decode_entities};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
 
@@ -7,12 +7,28 @@ impl Store {
     /// materializing a block tree for notes that still contain Markdown source.
     pub fn markdown(&self, id: i64) -> Result<String> {
         let note = self.get(id)?;
+        let mut title = escape(&note.title);
         let body = if note.structured {
-            render(&self.document(id, note.revision)?)
+            let root = self.document(id, note.revision)?;
+            if root.get("DocumentTitle").is_some()
+                && let Some(source) = rich_title::read(&root)?
+            {
+                title = source.nodes.iter().map(rich_inline).collect();
+                title.retain(|ch| ch != '\u{200b}');
+            }
+            render(&root)
         } else {
             note.body
         };
-        Ok(format!("# {}\n\n{body}", note.title))
+        // An ATX heading must stay on one line. Trailing space-separated
+        // hashes otherwise disappear as Markdown closing delimiters.
+        let mut title = title.replace("\r\n", " ").replace(['\r', '\n'], " ");
+        let end = title.trim_end();
+        let hashes = end.trim_end_matches('#');
+        if hashes != end && (hashes.is_empty() || hashes.ends_with(char::is_whitespace)) {
+            title.insert(hashes.len(), '\\');
+        }
+        Ok(format!("# {title}\n\n{body}"))
     }
 }
 
@@ -57,7 +73,8 @@ fn escape(text: &str) -> String {
 
 fn link(label: &str, url: &str, title: &str, image: bool) -> String {
     let url = url.trim();
-    let prefix = url.split(['/', '?', '#']).next().unwrap_or_default();
+    let decoded = decode_entities(url);
+    let prefix = decoded.split(['/', '?', '#']).next().unwrap_or_default();
     if url.is_empty()
         || url.chars().any(char::is_control)
         || prefix.split_once(':').is_some_and(|(scheme, _)| {
@@ -70,6 +87,7 @@ fn link(label: &str, url: &str, title: &str, image: bool) -> String {
         return label.to_owned();
     }
     let dest = url
+        .replace('&', "&amp;")
         .replace(' ', "%20")
         .replace('(', "%28")
         .replace(')', "%29")
@@ -82,6 +100,8 @@ fn link(label: &str, url: &str, title: &str, image: bool) -> String {
         format!(
             " \"{}\"",
             title
+                .replace('&', "&amp;")
+                .replace('<', "&lt;")
                 .replace('\\', "\\\\")
                 .replace('"', "\\\"")
                 .replace(['\r', '\n'], " ")
@@ -102,37 +122,75 @@ fn ticks(text: &str, minimum: usize) -> String {
     "`".repeat(minimum.max(longest + 1))
 }
 
-fn mark(node: &Value) -> String {
-    let text = node["TextMarkTextContent"].as_str().unwrap_or_default();
+fn code_span(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let delim = ticks(text, 1);
+    let pad = if text.starts_with('`')
+        || text.ends_with('`')
+        || (text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty())
+    {
+        " "
+    } else {
+        ""
+    };
+    format!("{delim}{pad}{text}{pad}{delim}")
+}
+
+fn mark(node: &Value, rich: bool) -> String {
     let types = node["TextMarkType"].as_str().unwrap_or_default();
     let has = |name: &str| types.split_whitespace().any(|t| t == name);
-    let mut value = if has("code") {
-        let delim = ticks(text, 1);
-        let pad = if text.starts_with('`')
-            || text.ends_with('`')
-            || (text.starts_with(' ') && text.ends_with(' ') && !text.trim().is_empty())
-        {
-            " "
-        } else {
-            ""
-        };
-        format!("{delim}{pad}{text}{pad}{delim}")
-    } else if has("inline-math") {
-        format!(
-            "${}$",
-            node["TextMarkInlineMathContent"].as_str().unwrap_or(text)
-        )
+    let field = if has("inline-math") {
+        "TextMarkInlineMathContent"
+    } else {
+        "TextMarkTextContent"
+    };
+    let raw = node[field].as_str().unwrap_or_default();
+    // Lute HTML-escapes the visible fields of projected marks. NodeText
+    // and local editor marks store literal text and must not be decoded.
+    let decoded;
+    let text = if rich {
+        decoded = decode_entities(raw)
+            .replace("\r\n", "\n")
+            .replace('\r', "\n");
+        decoded.as_str()
+    } else {
+        raw
+    };
+    let mut value = if has("inline-math") {
+        text.split('\n')
+            .map(|line| {
+                let safe = line
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('$', "\\$");
+                format!("${safe}$")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else if has("code") {
+        // Close the span before a table line break so <br> is not
+        // displayed as part of the code itself.
+        text.split('\n')
+            .map(code_span)
+            .collect::<Vec<_>>()
+            .join("\n")
     } else if has("tag") {
         format!("#{}#", escape(text))
     } else {
         escape(text)
     };
-    if let Some(id) = node["TextMarkBlockRefID"].as_str() {
+    if has("block-ref")
+        && let Some(id) = node["TextMarkBlockRefID"].as_str()
+    {
         if value.is_empty() {
             value = escape(id)
         }
         value = link(&value, &format!("siyuan://blocks/{id}"), "", false);
-    } else if let Some(dest) = node["TextMarkAHref"].as_str() {
+    } else if has("a")
+        && let Some(dest) = node["TextMarkAHref"].as_str()
+    {
         value = link(
             &value,
             dest,
@@ -232,6 +290,39 @@ fn list(node: &Value) -> String {
     lines.join("\n")
 }
 
+// Only visible inline data belongs in titles and table projections.
+// Never copy arbitrary HTML, style declarations, memo contents or IAL.
+fn rich_inline(node: &Value) -> String {
+    match kind(node) {
+        "NodeBr" | "NodeHardBreak" | "NodeSoftBreak" => "\n".into(),
+        "NodeTextMark" => mark(node, true),
+        "NodeHTMLEntity" => escape(&decode_entities(data(node))),
+        "NodeEmojiUnicode" => escape(data(node)),
+        "NodeEmojiImg" => escape(child_text(node, "NodeEmojiAlias")),
+        "NodeImage" | "NodeLink" => render(node),
+        "NodeKramdownSpanIAL" | "NodeKramdownBlockIAL" => String::new(),
+        k if k.ends_with("Marker") => String::new(),
+        _ if !children(node).is_empty() => children(node).iter().map(rich_inline).collect(),
+        _ => escape(data(node)),
+    }
+}
+
+fn cell_markdown(cell: &Value) -> String {
+    let body = if let Some(source) = rich_table::source(cell) {
+        let projection: String = children(cell).iter().map(rich_inline).collect();
+        if projection.is_empty() {
+            escape(source)
+        } else {
+            projection
+        }
+    } else {
+        join(cell, "")
+    };
+    body.replace("\r\n", "\n")
+        .replace(['\r', '\n'], "<br>")
+        .replace('|', "\\|")
+}
+
 fn table(node: &Value) -> String {
     let mut rows = Vec::new();
     let mut width = 0;
@@ -242,10 +333,7 @@ fn table(node: &Value) -> String {
             std::slice::from_ref(child)
         };
         for row in group {
-            let cells: Vec<_> = children(row)
-                .iter()
-                .map(|cell| join(cell, "").replace('|', "\\|").replace('\n', "<br>"))
-                .collect();
+            let cells: Vec<_> = children(row).iter().map(cell_markdown).collect();
             width = width.max(cells.len());
             rows.push(format!("| {} |", cells.join(" | ")));
         }
@@ -286,7 +374,7 @@ pub(crate) fn render(node: &Value) -> String {
             "#".repeat(node["HeadingLevel"].as_u64().unwrap_or(1).clamp(1, 6) as usize),
             join(node, "")
         ),
-        "NodeTextMark" => mark(node),
+        "NodeTextMark" => mark(node, false),
         "NodeImage" | "NodeLink" => link(
             &escape(child_text(node, "NodeLinkText")),
             child_text(node, "NodeLinkDest"),

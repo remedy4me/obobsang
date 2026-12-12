@@ -21,6 +21,7 @@ pub struct Anchors {
 
 #[derive(Debug, Serialize)]
 pub struct Anchor {
+    pub title: bool,
     pub path: Vec<usize>,
     pub target: String,
     pub text: String,
@@ -41,6 +42,7 @@ fn children(node: &Value) -> &[Value] {
 }
 
 struct Request {
+    title: bool,
     source: String,
     path: Vec<usize>,
     target: String,
@@ -52,6 +54,7 @@ fn collect(
     path: &mut Vec<usize>,
     out: &mut Vec<Request>,
     truncated: &mut bool,
+    title: bool,
 ) {
     let source = node["ID"].as_str().unwrap_or(parent);
     if let Some(target) = reference(node) {
@@ -60,6 +63,7 @@ fn collect(
             return;
         }
         out.push(Request {
+            title,
             source: source.into(),
             path: path.clone(),
             target: target.into(),
@@ -70,7 +74,7 @@ fn collect(
             break;
         }
         path.push(i);
-        collect(child, source, path, out, truncated);
+        collect(child, source, path, out, truncated, title);
         path.pop();
     }
 }
@@ -359,6 +363,7 @@ impl Resolver {
         let mut items = vec![];
         let mut size = 64;
         for Request {
+            title,
             source,
             path,
             target,
@@ -381,7 +386,12 @@ impl Resolver {
                 Some(i) => values[i].clone(),
                 None => target.clone(),
             };
-            let item = Anchor { path, target, text };
+            let item = Anchor {
+                title,
+                path,
+                target,
+                text,
+            };
             size += serde_json::to_vec(&item)
                 .map_err(|_| Error::Invalid("锚文本编码失败"))?
                 .len()
@@ -418,14 +428,31 @@ impl Store {
         };
         let mut requests = vec![];
         let mut resolver = Resolver::default();
+        let root = parse(&raw)?;
+        drop(raw);
+        if root.get("DocumentTitle").is_some()
+            && let Some(heading) = crate::rich_title::read(&root)?
+        {
+            for (i, node) in heading.nodes.iter().enumerate() {
+                collect(
+                    node,
+                    root["ID"].as_str().unwrap_or_default(),
+                    &mut vec![i],
+                    &mut requests,
+                    &mut resolver.truncated,
+                    true,
+                );
+            }
+        }
         collect(
-            &parse(&raw)?,
+            &root,
             "",
             &mut vec![],
             &mut requests,
             &mut resolver.truncated,
+            false,
         );
-        drop(raw);
+        drop(root);
         for request in &requests {
             resolver.request(self, id, &request.target)?;
         }

@@ -186,3 +186,74 @@ fn limits_work_for_multibyte_and_many_occurrences_on_read_only_connection() {
     assert!(large.items.len() < 256);
     assert!(serde_json::to_vec(&large).unwrap().len() <= 65536);
 }
+
+#[test]
+fn embedded_title_references_share_search_graph_and_dynamic_updates() {
+    let mut db = Store::open(":memory:").unwrap();
+    let target_id = "20261025000000-target1";
+    let source_id = "20261025000000-source1";
+    let mut heading = json!([text("新版项目 & "), link(target_id)]);
+    let mut root = json!({
+        "ID":source_id,"Spec":"7","Type":"NodeDocument","Properties":{"title":"stale"},
+        "DocumentTitle":{"spec":1,"format":"inline-ast","content":heading.to_string()},
+        "Children":[p("p",vec![text("普通正文")])]
+    });
+    let raw = root.to_string();
+    let ids = db
+        .import(
+            1,
+            vec![
+                raw.clone(),
+                doc(target_id, vec![p("b", vec![text("目标")])]),
+            ],
+        )
+        .unwrap();
+    let (from, to) = (ids[0], ids[1]);
+    let links = db.links(to).unwrap();
+    assert_eq!(links.len(), 1);
+    assert!(links[0].incoming);
+    assert_eq!(links[0].id, from);
+    assert_eq!(db.graph(from).unwrap().neighbors[0].id, to);
+    assert_eq!(db.list(None, false, "新版项目", 0).unwrap()[0].id, from);
+    assert!(db.list(None, false, "stale", 0).unwrap().is_empty());
+    let api = db.api("/api/attr/getBlockAttrs", &json!({"id":source_id}));
+    assert_eq!(api["data"]["title"], "新版项目 & 旧锚文本");
+    let resolved = db.dynamic_anchors(from, 1).unwrap();
+    assert!(resolved.items[0].title);
+    assert_eq!(resolved.items[0].path, [1]);
+    db.save(
+        to,
+        1,
+        Draft {
+            title: "目标 &amp; <A>".into(),
+            body: "目标".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(labels(&db, from), ["目标 &amp; <A>"]);
+    db.edit(
+        from,
+        1,
+        vec![Edit::Text {
+            path: vec![0, 0],
+            text: "正文变更".into(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        db.dynamic_anchors(from, 2).unwrap().items[0].text,
+        "目标 &amp; <A>"
+    );
+    db.restore(from, 2, 1).unwrap();
+    assert_eq!(db.links(to).unwrap().len(), 1);
+    assert_eq!(db.original(from).unwrap(), raw);
+    heading[1]["TextMarkBlockRefSubtype"] = json!("s");
+    root["DocumentTitle"]["content"] = json!(heading.to_string());
+    root["ID"] = json!("20261025000000-source2");
+    root["Children"] = json!([p("p2", vec![link(target_id)])]);
+    let other = db.import(1, vec![root.to_string()]).unwrap()[0];
+    let anchors = db.dynamic_anchors(other, 1).unwrap();
+    assert_eq!(anchors.items.len(), 1);
+    assert!(!anchors.items[0].title);
+    assert_eq!(anchors.items[0].path, [0, 0]);
+}

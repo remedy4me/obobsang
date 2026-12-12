@@ -48,7 +48,10 @@ fn entity(input: &str) -> Option<(char, usize)> {
 
 pub(crate) fn decode_title(raw: &str) -> String {
     let unescaped = raw.replace("_esc_newline_", "\n");
-    let mut input = unescaped.as_str();
+    decode_entities(&unescaped)
+}
+
+pub(crate) fn decode_entities(mut input: &str) -> String {
     let mut text = String::with_capacity(input.len());
     while let Some((prefix, rest)) = input.split_once('&') {
         text.push_str(prefix);
@@ -77,30 +80,57 @@ fn encode_title(title: &str) -> String {
         .replace('\n', "_esc_newline_")
 }
 
-fn validate(node: &Value) -> Result<()> {
-    // Go's JSON decoder matches struct fields case-insensitively.
-    if node.as_object().is_some_and(|fields| {
-        fields.keys().any(|key| {
-            key.eq_ignore_ascii_case("DocumentTitle")
-                || key.eq_ignore_ascii_case("TableCellRich")
-                || (key != "Spec" && key.eq_ignore_ascii_case("Spec"))
-        })
-    }) || node["Properties"]["custom-sy-table-rich"] == "1"
+pub(crate) fn has_rich_table(node: &Value) -> bool {
+    node.get("TableCellRich").is_some()
+        || node["Properties"]["custom-sy-table-rich"] == "1"
+        || node["Children"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(has_rich_table))
+}
+
+// Go decodes field names case-insensitively. Reject ambiguous aliases so a
+// value hidden to this reader cannot replace an authoritative source later.
+fn validate(node: &Value, root: bool) -> Result<()> {
+    let fields = node.as_object().ok_or(Error::Invalid("文档节点结构无效"))?;
+    if fields.keys().any(|key| {
+        [
+            "DocumentTitle",
+            "TableCellRich",
+            "Spec",
+            "Children",
+            "Type",
+            "Properties",
+            "ID",
+        ]
+        .iter()
+        .any(|field| key != field && key.eq_ignore_ascii_case(field))
+    }) || (!root && fields.contains_key("DocumentTitle"))
+        || (fields.contains_key("TableCellRich") && node["Type"] != "NodeTableCell")
+        || (node["Properties"]["custom-sy-table-rich"] == "1" && node["Type"] != "NodeTable")
     {
-        return Err(Error::Invalid(
-            "暂不支持富标题、富表格或版本字段有歧义的文档，已保留原文件",
-        ));
+        return Err(Error::Invalid("文档节点字段有歧义或位置无效"));
     }
     if let Some(children) = node["Children"].as_array() {
         for child in children {
-            validate(child)?;
+            validate(child, false)?;
         }
     }
     Ok(())
 }
 
 pub(crate) fn write_title(root: &mut Value, title: &str) -> Result<()> {
-    validate(root)?;
+    validate(root, true)?;
+    if has_rich_table(root) {
+        crate::rich_table::validate_tree(root)?;
+    }
+    let rich = if root.get("DocumentTitle").is_some() {
+        crate::rich_title::read(root)?
+    } else {
+        None
+    };
+    if rich.as_ref().is_some_and(|source| source.text != title) {
+        return Err(Error::Invalid("请使用富标题编辑器修改标题，已保留原始格式"));
+    }
     if !root["Properties"].is_null() && !root["Properties"].is_object() {
         return Err(Error::Invalid("文档属性无效"));
     }
@@ -117,6 +147,13 @@ pub(crate) fn write_title(root: &mut Value, title: &str) -> Result<()> {
             root["Properties"]["custom-sy-title-empty"] = json!("true");
         } else if let Some(properties) = root["Properties"].as_object_mut() {
             properties.remove("custom-sy-title-empty");
+        }
+    }
+    if let Some(rich) = rich {
+        if rich.nodes.is_empty() {
+            root["Properties"]["custom-sy-title-empty"] = json!("true");
+        } else if let Some(props) = root["Properties"].as_object_mut() {
+            props.remove("custom-sy-title-empty");
         }
     }
     // Older documents containing a slash remain readable; only the current
@@ -206,18 +243,28 @@ pub fn parse(raw: &str) -> Result<(String, Draft)> {
         )
         || !root["Children"].is_array()
     {
-        return Err(Error::Invalid("仅支持未加密的思源 Spec 2 至 7 普通文档"));
+        return Err(Error::Invalid("仅支持未加密的思源 Spec 2 至 7 文档"));
     }
-    validate(&root)?;
+    validate(&root, true)?;
+    let rich = if root.get("DocumentTitle").is_some() {
+        crate::rich_title::parse_source(raw)?
+    } else {
+        None
+    };
+    if has_rich_table(&root) || raw.contains("TableCellRich") || raw.contains("\\u") {
+        crate::rich_table::validate(raw, &root)?;
+    }
     let mut body = String::new();
     render(&root, &mut body);
     Ok((
         id.into(),
         Draft {
-            title: root["Properties"]["title"]
-                .as_str()
-                .map(decode_title)
-                .unwrap_or_else(|| id.into()),
+            title: rich.map(|t| t.text).unwrap_or_else(|| {
+                root["Properties"]["title"]
+                    .as_str()
+                    .map(decode_title)
+                    .unwrap_or_else(|| id.into())
+            }),
             body: body.trim_end().into(),
         },
     ))
@@ -232,6 +279,8 @@ fn render(node: &Value, out: &mut String) {
             out.push(' ');
         }
         "NodeListItem" => out.push_str("- "),
+        // Lute uses Data for structural tag names, not text.
+        "NodeTable" | "NodeTableHead" | "NodeTableRow" | "NodeTableCell" => {}
         "NodeBlockquote" => out.push_str("> "),
         "NodeCodeBlock" => out.push_str("\n```\n"),
         "NodeSoftBreak" | "NodeHardBreak" => out.push('\n'),

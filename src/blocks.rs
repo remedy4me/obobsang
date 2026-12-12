@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    Table {
+        edit: crate::table_edit::TableEdit,
+    },
     ToggleTask {
         block: String,
         checked: bool,
@@ -251,11 +254,23 @@ impl Store {
         if edits.is_empty() || edits.len() > 4096 {
             return Err(invalid());
         }
-        // A task ID can only come from an existing block tree. Reject a
-        // stale or invalid request before document() materializes plain text.
+        // Cap all preallocated cells, even when a batch requests thousands
+        // of small tables. Reject before document() materializes plain text.
+        let mut remaining = 50_000usize;
+        for edit in &edits {
+            if let Edit::Table {
+                edit: crate::table_edit::TableEdit::Create { rows, columns, .. },
+            } = edit
+            {
+                let amount = rows.saturating_add(1).saturating_mul(*columns);
+                remaining = remaining
+                    .checked_sub(amount)
+                    .ok_or(Error::Invalid("每批最多新建 5 万个表格单元格"))?;
+            }
+        }
         if edits
             .iter()
-            .any(|edit| matches!(edit, Edit::ToggleTask { .. }))
+            .any(|edit| matches!(edit, Edit::ToggleTask { .. } | Edit::Table { .. }))
         {
             let (current, trash, structured): (i64, bool, bool) = self.0.query_row(
                 "SELECT revision,trash,structure IS NOT NULL FROM notes WHERE id=?",
@@ -270,11 +285,23 @@ impl Store {
             }
         }
         let mut root = self.document(id, revision)?;
+        let protected = siyuan::has_rich_table(&root).then(|| root.clone());
         let now = stamp(&self.0)?;
         touch(&mut root, &now)?;
+        let mut table_cache = None;
         for edit in edits {
+            if !matches!(edit, Edit::Table { .. }) {
+                table_cache = None;
+            }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::Table { edit } => crate::table_edit::apply_cached(
+                    &self.0,
+                    &mut root,
+                    edit,
+                    &now,
+                    &mut table_cache,
+                )?,
                 Edit::ToggleTask { block, checked } => {
                     if block.trim().is_empty() || !toggle_task(&mut root, &block, checked, &now)? {
                         return Err(invalid());
@@ -383,6 +410,9 @@ impl Store {
       }));
                 }
             }
+        }
+        if let Some(before) = protected {
+            crate::rich_table::check_edit(&before, &root)?;
         }
         let raw = serde_json::to_string(&root).map_err(|_| invalid())?;
         let (_, draft) = siyuan::parse(&raw)?;

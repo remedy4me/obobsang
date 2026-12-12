@@ -20,9 +20,13 @@ pub mod plugin_runtime;
 pub mod plugins;
 pub mod preview;
 pub mod repository;
+pub mod rich_table;
+pub mod rich_title;
 pub mod search;
 mod siyuan;
+pub mod table_edit;
 pub mod templates;
+pub mod title_edit;
 pub mod workspace;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -158,6 +162,14 @@ impl Store {
              DROP INDEX IF EXISTS by_book;",
         )?;
         siyuan::migrate_titles(&tx)?;
+        if tx.execute(
+            "INSERT OR IGNORE INTO migrations(name) VALUES('inline-title-index-v1')",
+            [],
+        )? != 0
+        {
+            // Previous builds refused rich title sources during import.
+            tx.execute_batch(include_str!("title_refs.sql"))?;
+        }
         local_sync::init(&tx)?;
         plugins::init(&tx)?;
         tx.commit()?;
@@ -320,6 +332,11 @@ impl Store {
             let now = blocks::stamp(&self.0)?;
             blocks::touch(&mut root, &now)?;
             if !same {
+                if siyuan::has_rich_table(&root) {
+                    return Err(Error::Invalid(
+                        "含富文本表格的文档不能整体转换为纯文本，请使用块编辑",
+                    ));
+                }
                 let mut paragraphs = vec![];
                 for part in d.body.split("\n\n") {
                     if paragraphs.len() >= 50000 {

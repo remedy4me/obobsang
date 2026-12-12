@@ -6,6 +6,7 @@ import {openAppearance} from "./appearance.js";
 import {openLocalSync} from "./local_sync.js";
 import {openCards} from "./cards.js";
 import {openSearch} from "./search.js";
+import {titleEditor} from "./title-edit.js";
 import {attributeEditor} from "./attributes.js";
 import {openRepository} from "./repository.js";
 import {openGraph} from "./graph.js";
@@ -15,7 +16,7 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["import_text","save_attributes","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["import_text","save_attributes","edit_title","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
@@ -142,14 +143,19 @@ function hasDynamicAnchor(node) {
     return node.TextMarkBlockRefSubtype === "d" || !!node.Children?.some(hasDynamicAnchor);
 }
 
-async function resolveAnchors(doc) {
-    if (!hasDynamicAnchor(doc)) return;
+function hasRichTable(node) {
+    return !!node.TableCellRich || node.Properties?.["custom-sy-table-rich"] === "1" || !!node.Children?.some(hasRichTable);
+}
+
+async function resolveAnchors(doc, titleNodes) {
+    const heading = {Children:titleNodes};
+    if (!hasDynamicAnchor(doc) && !hasDynamicAnchor(heading)) return;
     try {
         const result = await api("dynamic_anchors",identity());
         for (const entry of result.items) {
-            const mark = entry.path.reduce((node,index) => node?.Children?.[index], doc);
+            const mark = entry.path.reduce((node,index) => node?.Children?.[index], entry.title ? heading : doc);
             if (mark?.TextMarkBlockRefSubtype === "d" && mark.TextMarkBlockRefID === entry.target) {
-                mark.TextMarkTextContent = entry.text;
+                mark.TextMarkTextContent = entry.title ? entry.text.replaceAll("&","&amp;") : entry.text;
             }
         }
         if (result.truncated) notify("动态引用过多，部分仍显示保存时的文字");
@@ -191,20 +197,30 @@ async function show(id) {
     $("body").value = note.body;
     displayed = formValues();
     $("body").scrollTop = 0;
+    let richTitle = false, richTable = false, failed = false;
+    $("richTitle").hidden = true;
+    $("title").hidden = false;
     if (note.structured) {
         try {
             const [doc, assets] = await Promise.all([api("document", identity()), api("assets", {id})]);
-            if (!note.trash) await resolveAnchors(doc);
-            pages.render(doc, assets, note.trash ? null : toggleTask);
+            const titleNodes = doc.DocumentTitle ? JSON.parse(doc.DocumentTitle.content) : null;
+            richTitle = Array.isArray(titleNodes);
+            richTable = hasRichTable(doc);
+            if (!note.trash) await resolveAnchors(doc,titleNodes);
+            pages.render(doc, assets, note.trash ? null : toggleTask, titleNodes);
+            $("richTitle").hidden = !richTitle;
+            $("title").hidden = richTitle;
             $("body").hidden = true;
         } catch (error) {
+            failed = true;
             pages.reset();
             notify("无法显示块结构，已显示纯文本 · " + String(error));
         }
     }
-    $("title").readOnly = note.trash;
+    $("title").readOnly = note.trash || richTitle || failed;
     $("body").readOnly = note.trash || note.structured;
-    $("flatten").hidden = note.trash || !note.structured;
+    $("editTitle").hidden = note.trash || !note.structured || failed;
+    $("flatten").hidden = note.trash || !note.structured || failed || richTable || richTitle;
     $("original").hidden = !note.imported;
     $("attributes").hidden = $("blocks").hidden = $("attach").hidden = note.trash;
     $("graph").hidden = $("history").hidden = note.trash;
@@ -454,6 +470,10 @@ queue(async () => {
     await win.onCloseRequested(event => {
         event.preventDefault();
         if (document.querySelector('dialog[aria-busy="true"]')) return;
+        if ($("titleEditor")?.open) {
+            $("titleError").textContent = "请先保存或关闭标题编辑器";
+            return;
+        }
         if ($("attributeEditor")?.open) {
             $("attrError").textContent = "请先保存或关闭属性编辑器";
             return;
@@ -666,7 +686,7 @@ $("flatten").onclick = () => {
     pages.reset();
     $("body").hidden = false;
     $("body").readOnly = false;
-    $("flatten").hidden = true;
+    $("editTitle").hidden = $("flatten").hidden = true;
     preview.sync();
     $("body").focus();
 };
@@ -762,6 +782,8 @@ $("backup").onclick = () => transition(async () => {
     notify("已备份全部已保存数据（未加密）到 " + path);
 });
 
+const openTitle = titleEditor(api, async id => { await show(id); await refresh(); });
+$("editTitle").onclick = () => transition(() => openTitle(identity()));
 const openAttributes = attributeEditor(api, async id => { await show(id); await refresh(); });
 $("attributes").onclick = () => transition(() => openAttributes(identity()));
 function jumpToBlock(id, block) {

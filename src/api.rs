@@ -225,7 +225,7 @@ fn load(db: &Connection, id: &str) -> Result<Option<Document>> {
     let raw: String = row.get(0)?;
     let root: Value = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
         .map_err(|_| Error::Invalid("文档结构无效"))?;
-    let doc = Document {
+    let mut doc = Document {
         root,
         title: row.get(1)?,
         book: row.get(2)?,
@@ -234,6 +234,9 @@ fn load(db: &Connection, id: &str) -> Result<Option<Document>> {
     };
     if rows.next()?.is_some() {
         return Err(Error::Invalid("存在重复块 ID"));
+    }
+    if doc.root.get("DocumentTitle").is_some() {
+        crate::siyuan::write_title(&mut doc.root, &doc.title)?;
     }
     Ok(Some(doc))
 }
