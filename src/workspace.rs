@@ -419,7 +419,7 @@ impl Store {
     WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
     AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json'
-              OR path GLOB '*/.siyuan/conf.json' OR path GLOB '*/.siyuan/boxDoc.json') AND length(data)=0 AND edited IS NOT NULL)"
+              OR path='storage/av/relations.msgpack' OR path GLOB '*/.siyuan/conf.json' OR path GLOB '*/.siyuan/boxDoc.json') AND length(data)=0 AND edited IS NOT NULL)"
         ))?;
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {

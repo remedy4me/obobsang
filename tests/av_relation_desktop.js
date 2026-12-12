@@ -177,6 +177,7 @@ window.runRelationSmoke = async (el,input,wait) => {
     counts(titles,single,"");
     await changeRollup("","Count all");
     counts(2,1,0);
+    await window.runFieldSmoke(el,input,wait,{open,authors,first,second,writer});
     await close(true);
     el("cancel").click();
     await wait("close relation resources", () => !el("dialog").open && !el("editor").inert);

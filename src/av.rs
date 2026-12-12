@@ -21,10 +21,13 @@ pub use date::DateCell;
 #[path = "av_filter.rs"]
 mod filter;
 use filter::has_filters;
+#[path = "av_fields.rs"]
+mod fields;
 #[path = "av_filter_write.rs"]
 mod filter_write;
 #[path = "av_group_write.rs"]
 mod group_write;
+pub use fields::{Destination, FieldEdit, FieldSettings, Placement, TargetColumn};
 #[path = "av_rollup.rs"]
 mod rollup;
 pub use rollup::RollupSettings;
@@ -99,6 +102,7 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub fields: Vec<FieldSettings>,
     pub option_fields: Vec<OptionField>,
     pub total_rows: usize,
     pub filter_error: Option<String>,
@@ -151,6 +155,7 @@ fn is_editable(cell: &Value) -> bool {
     match kind {
         "block" => cell["isDetached"] == true && cell["block"]["content"].is_string(),
         "number" => cell["number"].is_object(),
+        "checkbox" => fields::checkbox_editable(cell),
         "text" | "url" | "email" | "phone" => cell[text(&cell["type"])]["content"].is_string(),
         _ => false,
     }
@@ -667,6 +672,7 @@ impl Store {
             .iter()
             .find(|f| f["key"]["type"] == "block")
             .map(|f| text(&f["key"]["id"]));
+        let sparse = fields::sparse_fields(&doc);
         let catalogs: Vec<_> = ordered
             .iter()
             .map(|field| choices::catalog(&field["key"]))
@@ -700,7 +706,14 @@ impl Store {
                             editable: !gallery
                                 && ((cell["type"] == key["type"] && is_editable(cell))
                                     || primary.is_some_and(|key| cells.contains_key(&(key, row)))
-                                        && (date.is_some()
+                                        && (cell.is_null()
+                                            && sparse.contains(text(&key["id"]))
+                                            && primary
+                                                .and_then(|p| cells.get(&(p, row)))
+                                                .is_some_and(|v| {
+                                                    v["type"] == "block" && v["block"].is_object()
+                                                })
+                                            || date.is_some()
                                             || links.editable.contains(text(&key["id"]))
                                             || choices::editable(key, cell, catalogs[i].as_ref()))),
                             date,
@@ -750,6 +763,9 @@ impl Store {
             vec![]
         };
         Ok(Table {
+            fields: selected
+                .and_then(|v| fields::settings(&doc, v).ok())
+                .unwrap_or_default(),
             option_fields: options::fields(&doc),
             total_rows,
             filters,
@@ -841,6 +857,7 @@ impl Store {
             |r| r.get(0),
         )?;
         let changed: HashSet<_> = edits.iter().map(|edit| edit.column.clone()).collect();
+        fields::insert_missing(&self.0, &mut doc, &edits, now)?;
         for edit in edits {
             if edit.text.contains('\0') || edit.text.len() > 1024 * 1024 {
                 return Err(invalid());
@@ -866,8 +883,18 @@ impl Store {
             if !is_editable(cell) || cell["type"] != kind {
                 return Err(invalid());
             }
-            cell["updatedAt"] = json!(now);
-            if kind == "number" {
+            cell["updatedAt"] = json!(if cell["createdAt"] == now {
+                now + 1000
+            } else {
+                now
+            });
+            if kind == "checkbox" {
+                cell["checkbox"]["checked"] = json!(match edit.text.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    _ => return Err(invalid()),
+                });
+            } else if kind == "number" {
                 let raw = edit.text.trim();
                 let number = if raw.is_empty() {
                     0.0

@@ -114,6 +114,17 @@ enum Action {
         keyword: String,
         page: usize,
     },
+    FieldTargets {
+        id: i64,
+        revision: i64,
+        relation: Option<String>,
+    },
+    EditTableFields {
+        id: i64,
+        revision: i64,
+        view: String,
+        edit: obobsang::av::FieldEdit,
+    },
     SetTableRollup {
         id: i64,
         revision: i64,
@@ -585,6 +596,17 @@ fn run(
         } => {
             json!(store.relation_candidates(id, revision, &field, &row, &keyword, page)?)
         }
+        Action::FieldTargets {
+            id,
+            revision,
+            relation,
+        } => json!(store.field_targets(id, revision, relation.as_deref())?),
+        Action::EditTableFields {
+            id,
+            revision,
+            view,
+            edit,
+        } => json!(store.edit_table_fields(id, revision, &view, edit)?),
         Action::SetTableRollup {
             id,
             revision,
@@ -1261,6 +1283,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_option_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_fields_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_relation_desktop.js"))

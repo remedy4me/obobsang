@@ -13,6 +13,8 @@ const names = new Map([
     ["Percent checked","已勾选占比"], ["Percent unchecked","未勾选占比"]
 ]);
 
+export function operatorOption(op) { return new Option(names.get(op) ?? op, op); }
+
 export function rollupControls(table, ready, save) {
     const open = document.getElementById("tableRollupOpen");
     const fields = table.columns.filter(column => column.rollup);
@@ -43,7 +45,7 @@ function edit(fields, save) {
         const config = current();
         $("Target").textContent = (config.target_name || "未命名数据库") + " › " +
             (config.target_field || "未命名字段") + (config.filtered ? " · 已筛选" : "");
-        operator.replaceChildren(...config.operators.map(op => new Option(names.get(op) ?? op, op)));
+        operator.replaceChildren(...config.operators.map(operatorOption));
         operator.value = config.operator;
         apply.disabled = true;
         error.textContent = "";

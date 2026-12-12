@@ -1,0 +1,21 @@
+#tableFieldsOpen {border:1px solid var(--line);white-space:nowrap}
+#avFieldsDialog {width:min(94vw,580px);max-height:90vh;overflow:auto}
+#avFieldsDialog header {justify-content:space-between;font:inherit;letter-spacing:normal;padding:6px 0}
+#avFieldsDialog section {margin:0;padding:0;width:100%}
+#avFieldsDialog footer {justify-content:flex-end;margin-top:12px}
+#avFieldsDialog h3 {margin:0}
+#avFieldsDialog p,#avFieldsDialog small {font-size:13px;color:var(--muted);line-height:1.6;overflow-wrap:anywhere}
+#avFieldsRows {max-height:53vh;overflow:auto;border-block:1px solid var(--line)}
+.av-field-row {display:grid;grid-template-columns:auto 1fr 64px auto auto;align-items:center;gap:6px;padding:7px 2px}
+.av-field-row+.av-field-row {border-top:1px solid var(--line)}
+.av-field-row label,#avFieldsDialog .av-field-back {display:flex;align-items:center;gap:4px}
+#avFieldsDialog input:not([type=checkbox]),#avFieldsDialog select {width:100%;min-width:0;background:var(--side);text-overflow:ellipsis}
+#avFieldsDialog input[type=checkbox],#database #tableRows input[type=checkbox] {width:16px;height:16px;accent-color:var(--accent)}
+#avFieldsDialog button {white-space:nowrap}
+#avFieldsCreate label:not([hidden]) {display:flex;gap:8px;align-items:center;margin:10px 0;font-size:14px;white-space:nowrap}
+#avFieldsError {color:#bc5541;overflow-wrap:anywhere;margin-top:8px}
+#avFieldsSave {background:var(--active);font-weight:600}
+@media(max-width:500px) {
+    .av-field-row {grid-template-columns:auto 1fr auto auto}
+    .av-field-row small {display:none}
+}

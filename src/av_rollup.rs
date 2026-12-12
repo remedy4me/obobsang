@@ -35,7 +35,7 @@ const CHECKS: &[&str] = &[
     "Percent unchecked",
 ];
 
-fn operators(kind: &str) -> Vec<&'static str> {
+pub(super) fn operators(kind: &str) -> Vec<&'static str> {
     match kind {
         "number" => [GENERIC, NUMERIC].concat(),
         "date" => [GENERIC, DATES].concat(),

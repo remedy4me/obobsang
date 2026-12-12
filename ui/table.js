@@ -4,6 +4,7 @@ import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
 import {filterControls} from "./av-filters.js";
 import {optionControls} from "./av-options.js";
+import {fieldControls} from "./av-fields.js";
 import {rollupControls} from "./av-rollups.js";
 import {relationButton} from "./av-relations.js";
 const $ = id => document.getElementById(id);
@@ -165,11 +166,16 @@ function renderTable(api, file, table, state = {}) {
             }
             const input = document.createElement("input");
             input.setAttribute("aria-label", column.name);
-            input.value = cell.text;
+            if (column.kind === "checkbox") {
+                input.type = "checkbox";
+                input.checked = cell.text === "☑";
+            } else input.value = cell.text;
             input.oninput = () => {
-                values[index] = input.value;
-                if (input.value === cell.text) changes.delete(input);
-                else changes.set(input, {row: row.id, column: column.id, text: input.value});
+                const checkbox = column.kind === "checkbox";
+                values[index] = checkbox ? (input.checked ? "☑" : "☐") : input.value;
+                if (values[index] === cell.text) changes.delete(input);
+                else changes.set(input, {row:row.id, column:column.id,
+                    text:checkbox ? String(input.checked) : input.value});
                 input.classList.toggle("modified", changes.has(input));
                 $("tableSave").disabled = !changes.size;
             };
@@ -318,6 +324,7 @@ function renderTable(api, file, table, state = {}) {
                 $("tableFilterOpen").disabled = true;
                 $("tableOptionsOpen").disabled = true;
                 $("tableRollupOpen").disabled = true;
+                $("tableFieldsOpen").disabled = true;
                 error.textContent = label + "已保存，请重新打开视图。" + String(reason);
             }
         } finally {
@@ -325,6 +332,8 @@ function renderTable(api, file, table, state = {}) {
         }
     }
     filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"));
+    fieldControls(table, ready, relation => api("field_targets",{...identity, relation}),
+        edit => saveSettings("edit_table_fields", {view:active, edit}, "字段"));
     rollupControls(table, ready, payload => saveSettings("set_table_rollup", payload, "汇总方式"));
     optionControls(table, ready, (field,edit) => saveSettings("edit_table_option", {field,edit}, "选项"));
     function updateGroup(operation, args) {

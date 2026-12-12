@@ -438,13 +438,14 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
                 .get_ref(1)?
                 .as_blob()
                 .map_err(|_| Error::Invalid("资源数据无效"))?;
-            // Local-only notebook metadata still affects the token above.
+            // Local-only notebook metadata and AV indexes still affect the token above.
             // Leave any incoming file of the same name in the additions list.
             if local
                 && bytes.is_empty()
-                && name.split_once('/').is_some_and(|(_, rest)| {
-                    matches!(rest, ".siyuan/conf.json" | ".siyuan/boxDoc.json")
-                })
+                && (name == "storage/av/relations.msgpack"
+                    || name.split_once('/').is_some_and(|(_, rest)| {
+                        matches!(rest, ".siyuan/conf.json" | ".siyuan/boxDoc.json")
+                    }))
             {
                 continue;
             }
