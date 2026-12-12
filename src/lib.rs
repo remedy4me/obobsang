@@ -7,6 +7,8 @@ pub mod backup;
 pub mod blocks;
 pub mod cards;
 mod chunker;
+#[cfg(target_os = "linux")]
+pub mod encrypted_notebook;
 mod export;
 mod format;
 pub mod graph;

@@ -277,6 +277,21 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 
 「属性」可设置文档和子块的命名、别名、备注与部分 custom- 属性。Ctrl / ⌘ + Shift + F 打开「块搜索」，按笔记本、常见块类型及标签筛选。搜索结果保留前后文，点击可打开匹配文本所在的块，纯文本只能跳到文档。
 
+### 原版加密笔记本转换（Linux）
+
+只处理停止写入后的可信静态副本。建议额外保存一份完整备份。请将目标指定为源目录外、父目录已存在的新目录。口令从受保护的标准输入首行读取，避免使用命令行参数。支持原版带认证信息的版本 1 密钥备份与匹配的两份 `boxCrypt`、Spec 2 至 7 文档、SYAE v2 附件和支持的数据库文件。需要 Linux 的 `/proc/self/fd`，拒绝硬链接、符号链接和特殊文件。
+
+```sh
+cargo build --locked --no-default-features --bin obobsang-cli
+bin="${CARGO_TARGET_DIR:-target}/debug/obobsang-cli"
+"$bin" notebook-decrypt /path/to/data/NOTEBOOK_ID /path/to/new-clear-data /path/to/exported-backup.json < /protected/current-password
+"$bin" notebook-encrypt /path/to/new-clear-data /path/to/new-encrypted-data < /protected/new-password
+```
+
+解密时填写单个笔记本目录。可省略最后的备份文件参数，默认读取同一 data 目录内的 `.siyuan/data-crypto-backup.json`。解密结果是明文，导入本地库后 SQLite 也是明文。加密时提供只含一本的独立 data 目录和新口令，会创建全新的密钥和备份。请另存密钥备份并保留源文件。两项操作都不会合并到现有目录。转换前后请核对文档、资源和配置。
+
+原版格式公开本名、路径及部分排序信息。单个对象会进行认证，无法证明转换前没有删除、移动或回退文件。旧版模板路径和无法认证的扩展设置会恢复默认值。附件保留被文档引用的磁盘文件名。仅支持静态目录转换，归档恢复仍使用原版功能。使用合成样本验证可运行 `python3 -B tests/encrypted_notebook_compat.py "$bin" --report /tmp/encrypted-notebook.json`。
+
 ### 本地加密快照
 
 选定笔记本后打开「加密仓库」。创建时将当前版本导出为临时明文数据，再按思源 DejaVu 格式写入新的本地仓库。正常退出操作后清理临时目录。独立笔记本只导出该本，导入的工作空间导出同批全部笔记本及支持的资源。回收站、编辑历史和未保存的草稿不在其中。当前 SQLite 库仍是明文。

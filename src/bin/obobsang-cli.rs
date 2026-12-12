@@ -64,6 +64,23 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Store::read_only(db)?.api(endpoint.to_str().ok_or("无效接口")?, &body),
             );
         }
+        #[cfg(target_os = "linux")]
+        [cmd, source, target, extra @ ..] if cmd == "notebook-decrypt" && extra.len() <= 1 => {
+            return print_json(obobsang::encrypted_notebook::decrypt(
+                Path::new(source),
+                Path::new(target),
+                &secret()?,
+                extra.first().map(Path::new),
+            )?);
+        }
+        #[cfg(target_os = "linux")]
+        [cmd, source, target] if cmd == "notebook-encrypt" => {
+            return print_json(obobsang::encrypted_notebook::encrypt(
+                Path::new(source),
+                Path::new(target),
+                &secret()?,
+            )?);
+        }
         [cmd, repo] if cmd == "repo-list" => {
             return print_json(repository::list(Path::new(repo), &secret()?)?);
         }
@@ -97,7 +114,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | repo-create 数据目录 新仓库 [旧仓库] | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
+                "用法 obobsang-cli check 数据库 | backup 数据库 新文件 | restore 备份 新数据库 | notebook-decrypt 笔记本目录 新数据目录 [密钥备份]（Linux） | notebook-encrypt 单本数据目录 新数据目录（Linux） | repo-create 数据目录 新仓库 [旧仓库] | repo-list 仓库 | repo-restore 仓库 新数据目录 [快照ID] | mcp 数据库 | query 数据库 接口 | serve 数据库 端口（需 server 功能）"
                     .into(),
             );
         }
