@@ -66,4 +66,4 @@ cargo test --offline --locked --no-default-features --features server --test api
 PYTHONDONTWRITEBYTECODE=1 python3 tests/api_doc_native.py
 ```
 
-SiYuan 3.9.0-beta.11、Rust CLI 和启用令牌的回环 HTTP 共对照 16 条路径、186 次请求。仅对新增标题块和待建父文档校验并归一化临时 ID，对 HTML 按标签、属性和文本逐项比对。测试矩阵导出为 `api_doc_native.CASES`。[全量清单核对命令](api-av.md#复现和清单核对)合并了通用、数据库、文档和资源四套脚本，共 115 条只读路径、802 次请求。数字仅表示相应样本覆盖。
+SiYuan 3.9.0-beta.11、Rust CLI 和启用令牌的回环 HTTP 共对照 16 条路径、186 次请求。仅对新增标题块和待建父文档校验并归一化临时 ID，对 HTML 按标签、属性和文本逐项比对。测试矩阵导出为 `api_doc_native.CASES`。[全量清单核对命令](api-av.md#复现和清单核对)合并了通用、数据库、文档、资源和 SQL 五套脚本，共 118 条只读路径、1020 次请求。数字仅表示相应样本覆盖。

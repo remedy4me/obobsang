@@ -29,6 +29,8 @@ mod paths;
 mod recent;
 pub mod refs;
 mod search_docs;
+mod sql;
+pub use sql::SqlPage;
 mod tags;
 mod target;
 mod tree;
@@ -52,6 +54,9 @@ const NOT_FOUND: Error = Error::Invalid("block not found");
 
 impl Store {
     pub fn api(&self, path: &str, body: &Value) -> Value {
+        if path == "/api/query/sql" {
+            return sql::response(self, body);
+        }
         // The desktop process may be saving or moving notes while the CLI
         // traverses their ancestors. Pin the whole request to one snapshot.
         let result = self
@@ -252,6 +257,9 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
         | "/api/search/searchAsset"
         | "/api/search/searchTemplate"
         | "/api/template/getDocSaveAsTemplateInfo" => return files::query(db, path, body),
+        "/api/search/getEmbedBlock" | "/api/search/searchEmbedBlock" => {
+            return sql::embed::query(db, path, body);
+        }
         BOOKS => return notebooks(db, body),
         "/api/filetree/getDocCreateTarget"
         | "/api/filetree/getDocCreateSavePath"

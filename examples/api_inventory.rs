@@ -139,6 +139,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let body = match *path {
+            "/api/search/getEmbedBlock" => json!({"embedBlockID":heading,"includeIDs":[block]}),
+            "/api/search/searchEmbedBlock" => {
+                json!({"embedBlockID":heading,"stmt":"SELECT * FROM blocks WHERE type='p' ORDER BY id LIMIT 1","excludeIDs":[]})
+            }
+            "/api/query/sql" => {
+                json!({"mode":"readonly","stmt":"SELECT id,content FROM blocks WHERE type='d' ORDER BY id LIMIT 2"})
+            }
             "/api/asset/getDocAssets"
             | "/api/asset/getDocImageAssets"
             | "/api/asset/getDocPreviewImages"

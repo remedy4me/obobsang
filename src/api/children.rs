@@ -169,8 +169,8 @@ pub(super) fn subtype(n: &Value) -> String {
     }
 }
 
-fn child(n: &Value) -> Value {
-    let ty = match kind(n) {
+pub(super) fn abbreviation(n: &Value) -> &'static str {
+    match kind(n) {
         "NodeHeading" => "h",
         "NodeList" => "l",
         "NodeListItem" => "i",
@@ -197,7 +197,11 @@ fn child(n: &Value) -> Value {
         "NodeMindmapItem" => "mindmap_item",
         "NodeDocument" => "d",
         _ => "",
-    };
+    }
+}
+
+fn child(n: &Value) -> Value {
+    let ty = abbreviation(n);
     let subtype = subtype(n);
     let mut content = String::new();
     static_content(n, &mut content);
@@ -302,7 +306,7 @@ pub(super) fn filtered_content(
 
 // The block API returns standard Markdown (without Kramdown IAL). Its raw
 // text, references and isolated list items differ from portable .md export.
-fn standard_md(n: &Value) -> String {
+pub(super) fn standard_md(n: &Value) -> String {
     let join = |sep: &str| {
         children(n)
             .iter()

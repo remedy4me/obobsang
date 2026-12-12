@@ -37,7 +37,7 @@ CLI 的 `query` 和回环 HTTP 的 POST 分派共用以下 13 个路径。表内
 
 ## 验证
 
-见[四套对照与清单核对](api-av.md#复现和清单核对)。单独验证可从仓库根运行以下命令，原版程序放在同级 `.siyuan-dev/SiYuan-Kernel`，应用目录为同级 `siyuanVIP/app`。
+见[五套对照与清单核对](api-av.md#复现和清单核对)。单独验证可从仓库根运行以下命令，原版程序放在同级 `.siyuan-dev/SiYuan-Kernel`，应用目录为同级 `siyuanVIP/app`。
 
 ```sh
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"

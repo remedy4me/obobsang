@@ -266,7 +266,7 @@ fn refs(db: &Connection, note: i64, node: &Value, owner: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn sort(kind: &str) -> i64 {
+pub(in crate::api) fn sort(kind: &str) -> i64 {
     match kind {
         "NodeDocument" => 0,
         "NodeHeading" => 5,
@@ -302,16 +302,16 @@ fn tags(n: &Value, out: &mut Vec<String>) {
     }
 }
 
-struct Block<'a> {
+pub(in crate::api) struct Block<'a> {
     node: &'a Value,
     parent: &'a str,
-    content: String,
-    first: String,
-    tag: String,
+    pub(in crate::api) content: String,
+    pub(in crate::api) first: String,
+    pub(in crate::api) tag: String,
 }
 
 impl<'a> Block<'a> {
-    fn new(node: &'a Value, parent: &'a str, title: &str) -> Self {
+    pub(in crate::api) fn new(node: &'a Value, parent: &'a str, title: &str) -> Self {
         let mut content = String::new();
         let mut first = String::new();
         if kind(node) == "NodeDocument" {

@@ -216,7 +216,7 @@ fn skip_parent(n: &Value) -> bool {
     )
 }
 
-fn label(n: &Value, excluded: &[&str], prefer_name: bool) -> Result<String> {
+pub(super) fn label(n: &Value, excluded: &[&str], prefer_name: bool) -> Result<String> {
     if kind(n) == "NodeAttributeView" {
         return Err(Error::Invalid("暂不支持数据库块面包屑"));
     }

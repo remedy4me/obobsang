@@ -2,7 +2,7 @@
 //! available and requires no block index. This index lives only in the Store.
 mod backlinks;
 mod graph;
-mod index;
+pub(super) mod index;
 mod output;
 mod ref_search;
 mod sessions;
