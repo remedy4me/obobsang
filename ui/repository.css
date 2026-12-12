@@ -1,0 +1,17 @@
+#repoDialog{width:min(93vw,600px);max-height:90vh;overflow:auto}
+#repoDialog h3{margin:10px 0}
+#repoModes{display:flex;background:var(--side);border-radius:9px;padding:4px;margin:8px 0}
+#repoModes button{flex:1}
+#repoModes [aria-pressed=true]{background:var(--active);font-weight:bold}
+#repoDialog p{line-height:1.6;overflow-wrap:anywhere;margin:10px 0}
+#repoDialog p:empty{display:none}
+#repoScope,#repoWarning,#repoHint{font-size:13px;color:var(--muted)}
+#repoWarning{padding-left:10px;border-left:3px solid #bc783e}
+#repoDialog label{display:block;font-weight:500;margin:12px 0}
+#repoDialog input{display:block;width:100%;margin-top:6px;border:1px solid var(--line);background:var(--paper)}
+#repoSubmit{width:100%;background:var(--accent);color:white;padding:10px}
+#repoError{color:#b04530}
+#repoResult{padding:0 14px 4px;border-radius:9px;background:var(--side);display:flow-root}
+#repoCopy{background:var(--active)}
+#repoDialog[aria-busy=true]{cursor:progress}
+@media(prefers-color-scheme:dark){#repoError{color:#f8a193}}

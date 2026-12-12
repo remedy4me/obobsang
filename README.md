@@ -7,7 +7,7 @@
 - 新建笔记本或直接在「我的笔记」里写作。「全部笔记」下新建和导入默认使用第一个笔记本。
 - 使用 Ctrl / ⌘ + N 新建，Ctrl / ⌘ + K 搜索，Ctrl / ⌘ + S 立即保存。默认在停止输入 650 毫秒后保存。标题和正文以纯文本编辑，可写 Markdown。
 - 搜索按字面内容匹配，三字符及以上使用 SQLite FTS5 trigram，短词使用子串扫描。回收站可恢复笔记。「历史」可恢复最近 30 个保存版本之一。多窗口修改冲突时可另存副本。
-- 「导入 .sy」读取选中的未加密 Spec 2、3、5 文件，每批最多 500 份、32 MiB，单篇转换后正文最多 8 MiB。遇到重复文档 ID 或解析错误会回滚整批。原始 UTF-8 文档保存在数据库中，同时创建可编辑文本副本。
+- 「导入文件」读取选中的未加密 Spec 2、3、5 文件，每批最多 500 份、32 MiB，单篇转换后正文最多 8 MiB。遇到重复文档 ID 或解析错误会回滚整批。原始 UTF-8 文档保存在数据库中，同时创建可编辑文本副本。
 - 「块编辑」修改嵌套文本、插入段落、调整顶层块顺序和标题级别、追加引用。切换块或操作结构时保存，未识别的字段保留。「引用」按当前结构中的 TextMarkBlockRefID 和块 ID 建立双向导航。改为纯文本后，修改正文会移除当前版本的块结构；此前的结构可从历史恢复。
 - 「导出当前 .sy」保存编辑后的结构化文档。「导出 MD」输出标题和当前正文。「导出原文」仅输出导入时的 .sy。这些操作都在系统下载目录的 obobsang 子目录新建文件。
 - 数据库位于 Tauri 的应用本地数据目录。Linux 默认路径为 ~/.local/share/io.github.remedy4me.obobsang/notes.sqlite。数据库未加密，请勿导入敏感资料。可在侧栏创建完整的本地数据库备份。
@@ -107,3 +107,34 @@ OBOBSANG_PROFILE="$PWD/restored" cargo run --locked
 - 结构化文档导出 Markdown 时转换常用格式、引用、标签、列表、表格和代码围栏。媒体只写入路径，不复制附件。嵌入查询和数据库视图不能完整转换。
 
 桌面测试可另设 OBOBSANG_TEST_TEMPLATES 指向一个独立的思源测试工作空间，包含 data/templates/会议.md 和至少一个笔记本。模板正文应含「讨论事项」。
+
+### 文件导入、属性和块搜索
+
+「导入文件」可单独导入一批 UTF-8 的 .md、.markdown 或 .txt。文件名成为标题，Markdown 解析为原生块，支持列表、任务、代码围栏和表格。图片保留路径，需另外处理文件。原文保存在首版历史里，按最近 30 版的策略淘汰。不要将此功能当成永久存档。
+
+「属性」可设置文档和子块的命名、别名、备注与部分 custom- 属性。Ctrl / ⌘ + Shift + F 打开「块搜索」，按笔记本、常见块类型及标签筛选。搜索结果保留前后文，点击可打开匹配文本所在的块，纯文本只能跳到文档。
+
+### 本地加密快照
+
+选定笔记本后打开「加密仓库」。创建时将当前版本导出为临时明文数据，再按思源 DejaVu 格式写入新的本地仓库。正常退出操作后清理临时目录。独立笔记本只导出该本，导入的工作空间导出同批全部笔记本及支持的资源。回收站、编辑历史和未保存的草稿不在其中。当前 SQLite 库仍是明文。
+
+仅从可信仓库恢复。填写仓库目录及口令，或填写原版导出的 Base64 仓库密钥。使用 AES-256-GCM 保护对象，按原版规则压缩并分块。索引元数据公开且没有整体认证，无法防止回滚。当前仅恢复 refs/latest，生成独立的明文目录，不覆盖已有文件。可使用「工作空间」导入副本，与已导入文档 ID 冲突时请使用独立配置目录。
+
+命令行工具从标准输入首行读取口令，不接受在终端直接回显输入。仅在可信设备上操作，用受保护的输入源传入。repo-create 递归读取指定目录的普通文件，空目录不会保留。它不会自动应用原版忽略规则。创建前请停止对源目录的写入。
+
+```sh
+cargo build --locked --no-default-features --bin obobsang-cli
+target/debug/obobsang-cli repo-create /path/to/data /path/to/new-repo < /protected/key
+target/debug/obobsang-cli repo-restore /path/to/new-repo /path/to/new-data < /protected/key
+python3 tests/dejavu.py target/debug/obobsang-cli
+```
+
+最后一条命令用已缓存的原版 Go 模块在临时目录做双向兼容测试。需要相邻的 siyuanVIP/kernel 目录，可通过 --kernel 和 --toolchain 指定路径。
+
+### 闪卡
+
+选择导入的笔记本后，点「闪卡」浏览 V2 内置块卡、到期状态和手动复习集。已启用且能完整解析 V2 日志时可制卡。翻面自测不会写入评分或调整到期时间。尚不支持旧版卡库迁移、全部快照压缩布局及动态复习集。使用下列命令运行原版创建、Rust 制卡、原版评分和 Rust 回读的兼容性测试。
+
+```sh
+OBOBSANG_CARD_KERNEL=../.siyuan-dev/SiYuan-Kernel OBOBSANG_CARD_APP=../siyuanVIP/app cargo test --locked --no-default-features --test cards -- --include-ignored
+```

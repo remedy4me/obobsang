@@ -62,6 +62,11 @@ def check(folder, guide):
             attrs = post("attr/getBlockAttrs", id=ids["daily"])
             assert attrs["custom-dailynote-20240229"] == "20240229", attrs
             assert attrs["bookmark"] == "obobsang-mark", attrs
+            assert attrs["alias"] == "first,second" and attrs["custom-state"] == "ready", attrs
+            md = post("block/getBlockKramdown", id=ids["markdown"])["kramdown"]
+            for expected in ("## native-heading", "**native-bold**", "[X] native-task", "[ ] native-open",
+                             f'(({ids["target"]} "anchor"))', "[site](https://example.org/)", "```rust", "let x = 42;", "native-cell"):
+                assert expected in md, (expected, md)
             diary = post("block/getBlockKramdown", id=ids["daily"])["kramdown"]
             assert "#obobsang-tag#" in diary and "**bold**" in diary, diary
             if guide:
@@ -75,7 +80,7 @@ def check(folder, guide):
                         assert "obobsang-new-author" in json.dumps(av)
             text = log.read_text(errors="replace")
             assert "parse attribute view" not in text
-            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark and tag passed")
+            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading, reference, diary, bookmark, tag, attributes and Markdown passed")
         finally:
             process.terminate()
             process.wait(timeout=20)

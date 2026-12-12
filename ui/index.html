@@ -1,30 +1,31 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="graph.css"><script type="module" src="app.js"></script></head>
+<title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
+<link rel="stylesheet" href="cards.css"><script type="module" src="app.js"></script></head>
 <body>
 <aside>
 <header><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#205b50"/><path fill="#fff" d="M6 6h16v16H6z"/><path stroke="#205b50" d="M10 6v16"/><path fill="#e89b5b" d="M16 6h4v10l-2-2-2 2z"/></svg>obobsang</header>
 <button id="new">＋　新建笔记</button>
 <div class="row"><input type="date" id="day" aria-label="日记日期"><button id="daily">日记</button></div>
-<div class="row"><button id="bookmarks">书签</button><button id="tags">标签</button><button id="backup" title="备份所有已保存的数据到本机（未加密）">备份</button></div>
-<input id="search" type="search" placeholder="搜索标题或正文" aria-label="搜索">
+<div class="row"><button id="bookmarks">书签</button><button id="tags">标签</button><button id="repository">加密仓库</button></div>
+<div class="row" id="dataTools"><button id="backup" title="备份所有已保存的数据到本机（未加密）">本地备份</button><button id="cards" hidden>闪卡</button><button id="templates" hidden>从模板新建</button></div>
+<div class="row"><input id="search" type="search" placeholder="搜索标题或正文" aria-label="搜索"><button id="deepSearch" title="搜索文档与块 Ctrl / ⌘ + Shift + F">块搜索</button></div>
 <div class="row"><select id="book" aria-label="笔记本"></select><button id="add" title="新建笔记本" aria-label="新建笔记本">＋</button></div>
 <div class="row" id="tools" hidden><button id="outline">目录</button><button id="move">移动</button><button id="resources">资源</button></div>
-<button id="templates" hidden>从模板新建</button>
 <nav id="items" aria-label="笔记列表"></nav>
-<footer><button id="workspace">工作空间</button><button id="import">导入 .sy</button><button id="trash">回收站</button></footer>
-<input id="files" type="file" accept=".sy" multiple hidden>
+<footer><button id="workspace">工作空间</button><button id="import">导入文件</button><button id="trash">回收站</button></footer>
+<input id="files" type="file" accept=".sy,.md,.markdown,.txt" multiple hidden>
 </aside>
 <main>
 <div class="bar"><span id="status" role="status">正在读取…</span>
 <div id="actions" hidden>
 <button id="pop" title="在新窗口打开 Ctrl / ⌘ + Shift + N">新窗口</button><button id="copy" hidden>另存副本</button><button id="history">历史</button><button id="export">导出 MD</button><button id="links">引用</button><button id="graph">关系图</button><button id="original">导出原文</button><button id="remove">移到回收站</button>
 </div></div>
-<div id="empty"><div class="folio">¶</div><h1>从一条笔记开始</h1><p>新建笔记，或从思源导入 .sy 文档。</p><button id="begin">新建笔记</button></div>
+<div id="empty"><div class="folio">¶</div><h1>从一条笔记开始</h1><p>新建笔记，或导入 .sy、Markdown 或文本文件。</p><button id="begin">新建笔记</button></div>
 <section hidden id="editor">
 <input id="title" aria-label="笔记标题" placeholder="无标题" maxlength="1000">
-<div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="attach">附件</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
+<div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="attach">附件</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
 <div id="reader" hidden></div>
 <textarea id="body" aria-label="笔记正文" placeholder="从这里开始写…" spellcheck="false"></textarea>
 <div class="row foot"><span id="count"></span><span>Ctrl / ⌘ + S　保存</span></div>

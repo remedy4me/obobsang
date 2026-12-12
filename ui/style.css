@@ -92,3 +92,7 @@ button:disabled{opacity:.45;cursor:default}
 #bookmarks,#tags{flex:1;background:var(--active)}
 #moveBook{width:100%;background:var(--side)}
 .template-preview{white-space:pre-wrap;overflow-wrap:anywhere}
+#deepSearch{white-space:nowrap;flex-shrink:0;font-size:13px}
+#dataTools button,#repository{font-size:13px;padding:6px;flex:1;white-space:nowrap}
+#dataTools{border-bottom:1px solid var(--line);padding-bottom:4px}
+@media(max-height:640px){aside{gap:4px;padding:8px}header{padding:0}#new,#search{padding:7px}section{padding-top:6px}#meta{margin:2px 0}.split{height:55vh}.inspector{overflow:auto}#fields{min-height:90px}}

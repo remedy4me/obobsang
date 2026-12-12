@@ -1,12 +1,18 @@
 pub mod assets;
+pub mod attributes;
 pub mod av;
 pub mod backup;
 pub mod blocks;
+pub mod cards;
+mod chunker;
 mod export;
 mod format;
 pub mod graph;
 pub mod markdown;
+pub mod md_import;
 pub mod organize;
+pub mod repository;
+pub mod search;
 mod siyuan;
 pub mod templates;
 pub mod workspace;

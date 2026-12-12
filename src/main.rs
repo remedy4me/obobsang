@@ -9,6 +9,42 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Cards {
+        book: i64,
+    },
+    CreateCard {
+        id: i64,
+        revision: i64,
+        block: String,
+    },
+    RepoCreate {
+        book: i64,
+        secret: String,
+    },
+    RepoRestore {
+        path: std::path::PathBuf,
+        secret: String,
+    },
+    ImportText {
+        book: i64,
+        files: Vec<obobsang::md_import::TextFile>,
+    },
+    Search {
+        book: Option<i64>,
+        query: String,
+        kind: String,
+        tag: String,
+        cursor: Option<obobsang::search::Cursor>,
+    },
+    Attributes {
+        id: i64,
+        revision: i64,
+    },
+    SaveAttributes {
+        id: i64,
+        revision: i64,
+        changes: Vec<obobsang::attributes::AttributePatch>,
+    },
     Backup,
     Templates {
         book: i64,
@@ -131,11 +167,67 @@ enum Action {
 }
 
 fn run(
-    store: &mut Store,
+    state: &Mutex<Store>,
     action: Action,
     app: &tauri::AppHandle,
 ) -> Result<Value, Box<dyn std::error::Error>> {
+    // Only exporting the SQLite snapshot needs exclusive access. Compression
+    // and key derivation should not block edits in other windows.
+    let lock = || {
+        state
+            .lock()
+            .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
+    };
+    let action = match action {
+        Action::RepoCreate { book, secret } => {
+            let secret = zeroize::Zeroizing::new(secret);
+            let dir = profile(app)?.join("repositories");
+            fs::create_dir_all(&dir)?;
+            let output = dir.join(uuid::Uuid::new_v4().to_string());
+            let staging = obobsang::repository::private_dir(&dir)?;
+            let data = staging.path().join("data");
+            lock()?.export_current(book, &data)?;
+            return Ok(json!(obobsang::repository::create(
+                &data, &output, &secret
+            )?));
+        }
+        Action::RepoRestore { path, secret } => {
+            let secret = zeroize::Zeroizing::new(secret);
+            if !path.is_absolute() {
+                return Err("需要可信仓库的绝对路径".into());
+            }
+            let dir = profile(app)?.join("restored");
+            fs::create_dir_all(&dir)?;
+            let output = dir.join(uuid::Uuid::new_v4().to_string());
+            return Ok(json!(obobsang::repository::restore(
+                &path, &output, &secret
+            )?));
+        }
+        other => other,
+    };
+    let mut store = lock()?;
     Ok(match action {
+        Action::RepoCreate { .. } | Action::RepoRestore { .. } => unreachable!(),
+        Action::ImportText { book, files } => json!(store.import_text(book, files)?),
+        Action::Search {
+            book,
+            query,
+            kind,
+            tag,
+            cursor,
+        } => json!(store.search(book, &query, &kind, &tag, cursor)?),
+        Action::Attributes { id, revision } => json!(store.attributes(id, revision)?),
+        Action::SaveAttributes {
+            id,
+            revision,
+            changes,
+        } => json!(store.save_attributes(id, revision, changes)?),
+        Action::Cards { book } => json!(store.cards(book)?),
+        Action::CreateCard {
+            id,
+            revision,
+            block,
+        } => json!(store.create_card(id, revision, &block)?),
         Action::Templates { book } => json!(store.templates(book)?),
         Action::RenderTemplate { book, resource } => json!(store.render_template(book, resource)?),
         Action::Graph { id } => json!(store.graph(id)?),
@@ -358,8 +450,7 @@ async fn asset(app: tauri::AppHandle, id: i64) -> Result<tauri::ipc::Response, S
 async fn dispatch(app: tauri::AppHandle, action: Action) -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state: State<'_, Mutex<Store>> = app.state();
-        let mut db = state.lock().map_err(|_| "数据库已锁定")?;
-        run(&mut db, action, &app).map_err(|e| e.to_string())
+        run(&state, action, &app).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

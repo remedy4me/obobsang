@@ -1,0 +1,9 @@
+#attributeEditor{width:min(600px,92vw);max-height:88vh;overflow:auto}
+#attributeEditor label{display:block;font-size:13px;font-weight:600;margin-top:12px}
+#attributeEditor :is(input,select,textarea){display:block;width:100%;background:var(--side);font-weight:400;font-size:14px;margin:5px 0}
+#attributeEditor textarea{resize:vertical;min-height:38px}
+#attrCustom .row{gap:5px;color:var(--muted)}
+#attrCustom .attrKey{flex:1}
+#attrCustom .attrValue{flex:2}
+#attrSave{background:var(--accent);color:white;white-space:nowrap}
+#attrError{color:#b04530;overflow-wrap:anywhere}

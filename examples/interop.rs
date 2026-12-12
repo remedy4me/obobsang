@@ -91,11 +91,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             },
         ],
     )?;
+    let attrs = db.attributes(daily, revision)?;
+    let revision = db.save_attributes(
+        daily,
+        revision,
+        vec![obobsang::attributes::AttributePatch {
+            block: attrs[0].block.clone(),
+            values: [
+                ("alias".into(), Some("first,second".into())),
+                ("custom-state".into(), Some("ready".into())),
+            ]
+            .into(),
+        }],
+    )?;
+    let markdown = db.import_text(book,vec![obobsang::md_import::TextFile{
+        name:"obobsang-import.md".into(),
+        content:format!("## native-heading\n\n> **native-bold**\n\n- [x] native-task\n- [ ] native-open\n\n[anchor](siyuan://blocks/{target}) [site](https://example.org/)\n\n```rust\nlet x = 42;\n```\n\n| left | right |\n| :--- | ---: |\n| native-cell | 123 |\n"),
+    }])?[0];
+    let markdown_id = db.document(markdown, db.get(markdown)?.revision)?["ID"].clone();
     let daily_id = db.document(daily, revision)?["ID"].clone();
     db.export_current(book, &root)?;
     println!(
         "{}",
-        serde_json::json!({"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
+        serde_json::json!({"markdown":markdown_id,"daily":daily_id,"parent":db.document(parent,2)?["ID"],"child":db.document(child,3)?["ID"],"target":target})
     );
     Ok(())
 }

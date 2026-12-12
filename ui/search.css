@@ -1,0 +1,11 @@
+#searchDialog{width:min(820px,93vw);padding:12px 20px 20px}
+#searchDialog form{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+#searchDialog input,#searchDialog select{border:1px solid var(--line);width:100%}
+#searchText{grid-column:span 2}
+#searchSubmit{background:var(--accent);color:white}
+#searchStatus{font-size:13px;color:var(--muted)}
+#searchResults{overflow:auto;max-height:min(55vh,calc(90vh - 230px))}
+#searchResults .search-hit{display:block;width:100%;text-align:left;border-bottom:1px solid var(--line);padding:12px}
+#searchResults span{display:block;margin-top:6px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6}
+#searchResults mark{background:#f7d598;color:#38280f}
+#searchMore{margin-top:8px;width:100%;background:var(--active)}

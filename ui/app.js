@@ -1,3 +1,7 @@
+import {openCards} from "./cards.js";
+import {openSearch} from "./search.js";
+import {attributeEditor} from "./attributes.js";
+import {openRepository} from "./repository.js";
 import {openGraph} from "./graph.js";
 import {reader} from "./reader.js";
 import {openTable} from "./table.js";
@@ -5,7 +9,7 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const mutations = new Set(["import_text","save_attributes","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
     if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
@@ -145,7 +149,7 @@ async function show(id) {
     $("body").readOnly = note.trash || note.structured;
     $("flatten").hidden = note.trash || !note.structured;
     $("original").hidden = !note.imported;
-    $("blocks").hidden = $("attach").hidden = note.trash;
+    $("attributes").hidden = $("blocks").hidden = $("attach").hidden = note.trash;
     $("graph").hidden = $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
     $("meta").textContent = books.find(b => b.id === note.book)?.name +
@@ -156,7 +160,7 @@ async function show(id) {
 async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
     const selected = books.find(book => book.id === params.book);
-    $("templates").hidden = !selected?.workspace || trash;
+    $("cards").hidden = $("templates").hidden = !selected?.workspace || trash;
     $("tools").hidden = !selected || trash;
     $("resources").textContent = selected?.workspace ? "资源与导出" : "导出";
     $("move").disabled = !note || note.book !== params.book;
@@ -341,11 +345,16 @@ $("files").onchange = () => {
     transition(async () => {
         const input = await Promise.all(files.map(async file =>
             new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(await file.arrayBuffer())));
-        const ids = await api("import", {book: target(), files: input});
+        const native = files.every(file => /\.sy$/i.test(file.name));
+        if (!native && files.some(file => /\.sy$/i.test(file.name))) {
+            return notify("请将 .sy 和 Markdown 或文本文件分批导入");
+        }
+        const ids = native ? await api("import", {book: target(), files: input}) :
+            await api("import_text", {book:target(),files:files.map((file,i) => ({name:file.name,content:input[i]}))});
         resetView();
         await show(ids.at(-1));
         await refresh();
-        notify("已导入 " + ids.length + " 份文本副本，原文可单独导出");
+        notify("已导入 " + ids.length + (native ? " 份思源文档，原文可单独导出" : " 份文档，原文保留在首版历史中"));
     });
 };
 for (const key of ["original", "export"]) {
@@ -356,6 +365,10 @@ for (const key of ["original", "export"]) {
 document.addEventListener("keydown", event => {
     if ((!event.ctrlKey && !event.metaKey) || document.querySelector("dialog[open]")) return;
     const key = event.key.toLowerCase();
+    if (key === "f" && event.shiftKey) {
+        event.preventDefault();
+        return $("deepSearch").click();
+    }
     if (!["n","s","k"].includes(key)) return;
     event.preventDefault();
     if (key === "n" && event.shiftKey && note) $("pop").click();
@@ -367,6 +380,11 @@ queue(async () => {
 
     await win.onCloseRequested(event => {
         event.preventDefault();
+        if (document.querySelector('#repoDialog[aria-busy="true"]')) return;
+        if ($("attributeEditor")?.open) {
+            $("attrError").textContent = "请先保存或关闭属性编辑器";
+            return;
+        }
         if ($("database").open) {
             $("tableError").textContent = "请先关闭数据库编辑器。";
             return;
@@ -582,7 +600,7 @@ changes.onmessage = event => queue(async () => {
     if (note && (note.id === event.data.id || event.data.subtree)) {
         const current = await api("get", {id:note.id});
         if (current.revision !== note.revision) {
-            if (dirty || $("blockEditor").open || $("dialog").open || $("database").open) {
+            if (dirty || document.querySelector("dialog[open]")) {
                 notify("其他窗口已更新当前笔记。未保存的编辑已保留。");
             } else {
                 $("editor").inert = true;
@@ -638,3 +656,23 @@ $("backup").onclick = () => transition(async () => {
     const path = await api("backup");
     notify("已备份全部已保存数据（未加密）到 " + path);
 });
+
+const openAttributes = attributeEditor(api, async id => { await show(id); await refresh(); });
+$("attributes").onclick = () => transition(() => openAttributes(identity()));
+function jumpToBlock(id, block) {
+    return transition(async () => {
+        resetView();
+        await show(id);
+        if (selectedBook() && selectedBook() !== note.book) $("book").value = "";
+        await refresh();
+        if (block) focusBlock(block);
+    });
+}
+$("deepSearch").onclick = () => transition(() =>
+    openSearch(api, selectedBook(), $("search").value, jumpToBlock));
+$("repository").onclick = () => transition(() => {
+    const book = books.find(b => b.id === selectedBook());
+    openRepository(api,book?.id ?? null,book?.name);
+});
+
+$("cards").onclick = () => transition(() => openCards(api,selectedBook(),note,jumpToBlock));

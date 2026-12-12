@@ -11,12 +11,21 @@ default = ["desktop"]
 desktop = ["dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
+regex = "1"
+sha2 = "0.11"
+uuid = {version="1",features=["v4","v5"]}
+aes-gcm = "0.10"
+scrypt = {version="0.11", default-features=false}
+sha1 = "0.11"
+zstd = {version="0.13", default-features=false}
+zeroize = "1"
+pulldown-cmark = { version = "0.13", default-features = false }
 base64 = "0.23"
 tempfile = "3"
 tauri = { version = "2", optional = true, default-features = false, features = ["wry", "x11"] }
 rusqlite = { version = "0.37", features = ["bundled","backup"] }
 serde = {version = "1", features = ["derive"]}
-serde_json = "1"
+serde_json = {version="1", features=["raw_value"]}
 thiserror = "2"
 
 [build-dependencies]
@@ -25,3 +34,12 @@ tauri-build = {version = "2", optional = true}
 [[bin]]
 name = "obobsang"
 required-features = ["desktop"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = {version = "1", features = ["fs"]}
+
+[profile.dev.package.scrypt]
+opt-level = 3
+
+[profile.dev.package.salsa20]
+opt-level = 3

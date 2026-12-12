@@ -42,7 +42,7 @@ fn name(path: &Path) -> Result<&str> {
     Ok(n)
 }
 
-fn children(path: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn children(path: &Path) -> Result<Vec<PathBuf>> {
     let mut entries = Vec::new();
     for item in fs::read_dir(path)? {
         let item = item?;
@@ -59,7 +59,7 @@ fn children(path: &Path) -> Result<Vec<PathBuf>> {
     Ok(entries)
 }
 
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let info = fs::symlink_metadata(path)?;
     if !info.is_file() || info.len() > limit {
         return Err(Error::File(format!(
@@ -300,6 +300,10 @@ impl Store {
                 return Err(Error::Invalid("没有发现思源笔记本"));
             }
             loader.extras(&root)?;
+            let riff = root.join("storage/riff");
+            if directory(&riff)? {
+                loader.resources(&riff, 0)?;
+            }
             let templates = root.join("templates");
             if directory(&templates)? {
                 loader.resources(&templates, 0)?;
@@ -361,7 +365,8 @@ impl Store {
         let mut q = self.0.prepare(
             "SELECT source_path,CAST(source AS BLOB) FROM notes
     WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL
-    UNION ALL SELECT path,data FROM resources WHERE workspace=?1",
+    UNION ALL SELECT path,data FROM resources WHERE workspace=?1
+    AND NOT (path GLOB 'storage/riff/v2/writers/*/segments/*.json' AND length(data)=0 AND edited IS NOT NULL)",
         )?;
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {

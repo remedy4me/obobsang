@@ -1,0 +1,11 @@
+#cardBrowser{width:min(560px,92vw);max-height:90vh}
+#cardBrowser .row{margin:6px 0}
+#cardBrowser label{white-space:nowrap}
+#cardBrowser select{background:var(--side)}
+#cardBrowser .cardList{max-height:46vh;overflow:auto;margin-top:12px}
+#cardBrowser .cardEntry{display:block;width:100%;text-align:left;padding:12px;border-bottom:1px solid var(--line)}
+#cardBrowser .cardEntry span{display:block;margin-top:5px;overflow-wrap:anywhere}
+#cardBrowser .cardAnswer{white-space:pre-wrap;background:var(--side);border-radius:8px;padding:14px}
+#cardBrowser p,#cardBrowser h3{overflow-wrap:anywhere}
+#cardBrowser [role=status]{font-size:13px;color:var(--muted);margin-bottom:0}
+#cardBrowser #cardAdd{background:var(--accent);color:white}
