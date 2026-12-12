@@ -13,19 +13,13 @@ use tauri::{AppHandle, Manager, WebviewWindowBuilder};
 
 pub struct Primary {
     pub ready: Sender<AppHandle>,
-    pub directory: std::path::PathBuf,
     pub listener: ListenerGuard,
 }
 
-pub fn claim(identifier: &str, args: &[OsString]) -> Result<Option<Primary>, String> {
-    // Same default as PathResolver::app_local_data_dir. Check it at setup
-    // so a future appDirectoriesOverride cannot silently split the profile.
-    let base = dirs::data_local_dir().ok_or("无法找到本地数据目录")?;
-    let directory = super::profile_path(base.join(identifier));
-    std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
+pub fn claim(directory: &std::path::Path, args: &[OsString]) -> Result<Option<Primary>, String> {
     let (ready, receiver) = mpsc::channel();
     let owner = OnceCell::new();
-    let claim = instance::claim(&directory, args, move |args| {
+    let claim = instance::claim(directory, args, move |args| {
         // A second process may arrive between bind and Store::open. Accept
         // only once setup has successfully opened this profile's database.
         let app = match owner.get() {
@@ -41,11 +35,7 @@ pub fn claim(identifier: &str, args: &[OsString]) -> Result<Option<Primary>, Str
     })?;
     match claim {
         Claim::Forwarded => Ok(None),
-        Claim::Primary(listener) => Ok(Some(Primary {
-            ready,
-            directory,
-            listener,
-        })),
+        Claim::Primary(listener) => Ok(Some(Primary { ready, listener })),
     }
 }
 

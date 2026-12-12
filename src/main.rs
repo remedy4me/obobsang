@@ -2,6 +2,7 @@
 use obobsang::{
     Draft, Store,
     launch::{Inbox, Launch},
+    spaces::{self, Space},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,10 +11,18 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 #[cfg(target_os = "linux")]
 mod desktop;
+mod desktop_spaces;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
+    SpaceContext,
+    SpaceList,
+    OpenSpace {
+        id: Option<String>,
+        name: Option<String>,
+        path: Option<String>,
+    },
     Books,
     OcrGet {
         id: i64,
@@ -429,6 +438,11 @@ fn run(
             .map_err(|_| obobsang::Error::Invalid("数据库已锁定"))
     };
     let action = match action {
+        Action::SpaceList => return Ok(json!(app.state::<Space>().catalog()?)),
+        Action::OpenSpace { id, name, path } => {
+            desktop_spaces::launch(&app.state::<Space>(), id, name, path)?;
+            return Ok(Value::Null);
+        }
         Action::RenderMath { items } => return Ok(json!(obobsang::math::render(items)?)),
         Action::OcrLanguages => return Ok(json!(obobsang::ocr_engine::languages()?)),
         Action::OcrRecognize {
@@ -464,7 +478,7 @@ fn run(
             previous,
         } => {
             let secret = zeroize::Zeroizing::new(secret);
-            let dir = profile(app)?.join("repositories");
+            let dir = profile(app).join("repositories");
             fs::create_dir_all(&dir)?;
             let output = dir.join(uuid::Uuid::new_v4().to_string());
             let staging = obobsang::repository::private_dir(&dir)?;
@@ -485,7 +499,7 @@ fn run(
             if !path.is_absolute() {
                 return Err("需要可信仓库的绝对路径".into());
             }
-            let dir = profile(app)?.join("restored");
+            let dir = profile(app).join("restored");
             fs::create_dir_all(&dir)?;
             let output = dir.join(uuid::Uuid::new_v4().to_string());
             let snap = if let Some(id) = id {
@@ -499,6 +513,8 @@ fn run(
     };
     let mut store = lock()?;
     Ok(match action {
+        Action::SpaceContext => json!(app.state::<Space>().context(&store)?),
+        Action::OpenSpace { .. } | Action::SpaceList => unreachable!(),
         Action::PreviewLocalSync { book, path } => json!(store.preview_local_sync(book, &path)?),
         Action::LocalSyncCompare {
             book,
@@ -717,7 +733,7 @@ fn run(
             title,
         } => json!(store.add_table_row(id, revision, &title)?),
         Action::Backup => {
-            let dir = profile(app)?.join("backups");
+            let dir = profile(app).join("backups");
             fs::create_dir_all(&dir)?;
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
@@ -992,6 +1008,10 @@ async fn dispatch(
 #[tauri::command]
 fn finish(app: tauri::AppHandle, error: String) {
     if error.is_empty() {
+        if std::env::var("OBOBSANG_TEST_SPACES").as_deref() == Ok("concurrent") {
+            // A launched child's stdout is reserved for the readiness handshake.
+            eprintln!("SPACE_OK {}", app.state::<Space>().current.id);
+        }
         println!("desktop smoke passed");
         app.exit(0);
     } else {
@@ -1000,8 +1020,8 @@ fn finish(app: tauri::AppHandle, error: String) {
     }
 }
 
-fn profile(app: &tauri::AppHandle) -> tauri::Result<std::path::PathBuf> {
-    Ok(profile_path(app.path().app_local_data_dir()?))
+fn profile(app: &tauri::AppHandle) -> std::path::PathBuf {
+    app.state::<Space>().directory()
 }
 
 fn profile_path(default: std::path::PathBuf) -> std::path::PathBuf {
@@ -1028,7 +1048,9 @@ fn change_sync_fixture(source: State<'_, tempfile::TempDir>) -> Result<(), Strin
 #[cfg(feature = "smoke")]
 #[tauri::command]
 async fn instance_step(step: String) -> Result<(), String> {
-    if std::env::var("OBOBSANG_TEST_INSTANCE").as_deref() != Ok("1") {
+    if std::env::var("OBOBSANG_TEST_INSTANCE").as_deref() != Ok("1")
+        && std::env::var("OBOBSANG_TEST_SPACES").as_deref() != Ok("concurrent")
+    {
         return Err("instance testing disabled".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -1065,19 +1087,34 @@ fn main() {
             1
         });
     }
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (target, args) = spaces::parse(std::env::args_os().skip(1)).unwrap_or_else(|error| {
+        eprintln!("obobsang: {error}");
+        std::process::exit(2);
+    });
     let context = tauri::generate_context!();
     #[cfg(target_os = "linux")]
-    let desktop::Primary {
-        ready,
-        directory,
-        listener: _instance,
-    } = match desktop::claim(&context.config().identifier, &args) {
-        Ok(Some(primary)) => primary,
-        Ok(None) => return,
-        Err(error) => {
-            eprintln!("obobsang: {error}");
+    let (space, ready, _instance) = {
+        // Resolve the space before GTK starts. Only requests for this
+        // specific database may be forwarded to its existing listener.
+        let base = dirs::data_local_dir().unwrap_or_else(|| {
+            eprintln!("obobsang: 无法找到本地数据目录");
             std::process::exit(1);
+        });
+        let base = profile_path(base.join(&context.config().identifier));
+        let space = Space::select(&base, target).unwrap_or_else(|error| {
+            eprintln!("obobsang: {error}");
+            std::process::exit(2);
+        });
+        match desktop::claim(&space.directory(), &args) {
+            Ok(Some(primary)) => (space, primary.ready, primary.listener),
+            Ok(None) => {
+                desktop_spaces::announce();
+                return;
+            }
+            Err(error) => {
+                eprintln!("obobsang: {error}");
+                std::process::exit(1);
+            }
         }
     };
     let startup = Launch::from_args(args).map_err(|e| e.to_string());
@@ -1096,6 +1133,15 @@ fn main() {
         })
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Ok(scenario) = std::env::var("OBOBSANG_TEST_SPACES") {
+                    window
+                        .eval(format!("window.spaceScenario={};", json!(scenario)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/spaces_desktop.js"))
+                        .unwrap();
+                    return;
+                }
                 if std::env::var("OBOBSANG_TEST_INSTANCE").as_deref() == Ok("1") {
                     if window.label() == "main" {
                         window
@@ -1200,15 +1246,19 @@ fn main() {
         builder.invoke_handler(tauri::generate_handler![open_note, dispatch, attach, asset]);
     builder
         .setup(move |app| {
-            let dir = profile(app.handle())?;
+            let base = profile_path(app.path().app_local_data_dir()?);
             #[cfg(target_os = "linux")]
-            if dir != directory {
+            if base.canonicalize()? != space.base() {
                 return Err("配置目录与启动项不一致".into());
             }
-            fs::create_dir_all(&dir)?;
+            #[cfg(not(target_os = "linux"))]
+            let space = Space::select(&base, target)?;
+            let dir = space.directory();
+            app.manage(space);
             app.manage(Mutex::new(Store::open(dir.join("notes.sqlite"))?));
             #[cfg(target_os = "linux")]
             ready.send(app.handle().clone())?;
+            desktop_spaces::announce();
             Ok(())
         })
         .run(context)

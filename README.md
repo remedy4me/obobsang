@@ -422,6 +422,20 @@ python3 tests/api_native.py --http "${CARGO_TARGET_DIR:-target}/debug/obobsang-c
 
 search 的 query 取 1 到 1024 个 UTF-8 字节，notebook 和 type 可用英文逗号分隔。仅接受值为 0 的 method、orderBy 和 groupBy。当前不提供任意 SQL、正则、语义或附件正文搜索。
 
+## 打开和切换多个工作空间
+
+点左上角应用名或当前工作空间名。可新建本地空白库、打开已有独立库，或指定可信的思源工作空间目录。切换前会先保存当前笔记，再打开另一个窗口。同名库可以通过显示的编号区分。每个库使用独立 SQLite，笔记、插件数据、备份和本地仓库各自保存。左下角「工作空间」依旧用于把副本导入当前库。
+
+```sh
+obobsang --workspace="/绝对路径/思源资料"
+obobsang --workspace "/绝对路径/思源资料/data" --open "/绝对路径/笔记.md"
+obobsang --space-id default
+```
+
+- 首次按目录启动会提示导入。确认才读取文档与附件并保存副本，取消后保留空库。工作空间根目录和它已有的 data 目录使用同一本机库。再次打开已导入的库时，不会自动合并外部变化。要继续同步，请使用「更新」。
+- 目录需已存在。应用会拒绝与自身数据目录重叠的路径。每个独立库位于本机配置目录的 `spaces/<ID>` 下，工作空间记录只保留显示名称、类型和编号。源路径按规范化后的路径计算编号，列表可在源目录移走或离线后使用。也可通过 `--space-id` 加完整编号打开。
+- 未指定参数时仍打开默认库。Linux 上同一库复用已有进程，可同时打开不同的库。文件和块链接只送到指定的库。每个打开的库运行独立桌面进程，实际总内存会随同时打开的库增加。尚未实现默认自动恢复上次使用的库及远端工作空间。
+
 ## 从文件管理器打开文档
 
 在 Debian 桌面上，安装包为 `.sy`、Markdown 和 `siyuan://` 链接提供可选的「打开方式」。只支持定位已导入的思源块链接。可以在终端执行 `obobsang --open "/绝对路径/笔记.md"`，每次传一个绝对路径或本机 `file://` 地址。命令行还支持 `.txt`，安装包不会将应用注册为通用纯文本处理程序。
@@ -429,15 +443,16 @@ search 的 query 取 1 到 1024 个 UTF-8 字节，notebook 和 type 可用英�
 - 启动时预览标题、路径和正文开头，正文最多显示 4 KiB。选择目标笔记本并点「导入副本」才会保存。Markdown 和纯文本上限为 8 MiB，思源文档上限为 32 MiB，解析后的正文上限为 8 MiB。仅接受 UTF-8 普通文件。文件在预览后改变时需重新打开。
 - 本地有同 ID 的思源文档时可以打开本地版本。若在回收站，须先恢复。文档 ID 不明确时会拒绝重复导入。打开单个文件不包含其关联资源，整本迁移请用「工作空间」。
 - Linux 下，同一用户和同一配置目录复用桌面进程。空启动只唤起主窗口。若只剩独立笔记窗口，再次启动会重建主窗口。连续打开的文件和块链接按顺序处理，已有对话框关闭后才继续。切换文档前会先保存草稿，保存失败时可先处理冲突或另存副本。
-- 配置目录默认为 `$XDG_DATA_HOME/io.github.remedy4me.obobsang`，未设置 XDG_DATA_HOME 时位于 `~/.local/share` 下。可用 `OBOBSANG_PROFILE` 指定其他目录。一个配置目录下的工作空间副本共用 SQLite 数据库，块链接只在该库查找。尚未支持原版 `--workspace` 切换内核。
+- 配置目录默认为 `$XDG_DATA_HOME/io.github.remedy4me.obobsang`，未设置 XDG_DATA_HOME 时位于 `~/.local/share` 下。可用 `OBOBSANG_PROFILE` 指定其他目录。通过左下角导入到同一库的副本共用 SQLite。使用 `--workspace` 或左上角的切换菜单可改用独立库。
 - 转发使用 Linux 抽象 Unix 套接字，双方校验有效用户 ID，按配置目录的设备号和 inode 区分，仅覆盖同一网络命名空间。最多暂存 32 个请求，转发消息上限为 32 KiB。后启动的进程成功退出表示请求已接收，导入仍需手动确认。退出整个应用会清空未处理的请求。
 
 Linux 图形会话中，运行 `cargo build --locked --features smoke` 后执行 `python3 tests/launch_desktop.py "${CARGO_TARGET_DIR:-target}/debug/obobsang"`。脚本隔离测试库并依次核对取消、思源文件导入、Markdown 导入、同 ID 文档及块链接跳转。运行以下测试可验证启动竞争、队列、文件确认、草稿及主窗口重建。
 
 ```sh
-cargo test --locked --no-default-features --test instance
+cargo test --locked --no-default-features --test instance --test desktop_spaces
 node --test tests/launch_queue.mjs
 python3 tests/instance_desktop.py "${CARGO_TARGET_DIR:-target}/debug/obobsang"
+python3 tests/spaces_desktop.py "${CARGO_TARGET_DIR:-target}/debug/obobsang"
 ```
 
 ## Linux 本地开发包

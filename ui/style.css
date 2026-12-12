@@ -111,3 +111,19 @@ button:disabled{opacity:.45;cursor:default}
 header{gap:5px}
 header #plugins,header #appearance{font-size:12px;font-weight:500;letter-spacing:0;white-space:nowrap;padding:5px}
 @media(max-width:990px){header{font-size:19px}}
+header #switchSpace{display:flex;align-items:center;gap:4px;flex:1;min-width:0;padding:4px 1px;letter-spacing:inherit;text-align:left}
+#switchSpace span:first-child{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#switchSpace span:last-child{font:14px system-ui;color:var(--muted)}
+header #switchSpace.namedSpace{font:600 16px system-ui;letter-spacing:0}
+#spaceDialog{width:min(460px,92vw);max-height:90vh;overflow:auto}
+#spaceDialog p{color:var(--muted);font-size:13px;line-height:1.65;margin:0 0 12px}
+#spaceEntries{display:grid;gap:6px;max-height:32vh;overflow:auto;margin-bottom:16px}
+#spaceEntries button{text-align:left;padding:10px 12px}
+#spaceEntries [aria-current]{background:var(--active);color:var(--accent);opacity:1}
+#spaceEntries small{margin-top:4px;color:var(--muted)}
+#spaceForm{border-top:1px solid var(--line);padding-top:14px;display:flex;flex-direction:column;gap:8px}
+#spaceForm label{font-weight:600}
+#spaceForm input,#spaceForm select{background:var(--side);border:1px solid var(--line);padding:10px}
+#spaceForm p{margin:0}
+#spaceError,#spaceDialog #spaceWarning{color:var(--error,#bb544a);overflow-wrap:anywhere}
+#spaceOpen{color:white;background:var(--accent);padding:10px 16px;font-weight:600}

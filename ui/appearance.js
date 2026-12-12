@@ -1,4 +1,5 @@
-const key = "obobsang.appearance.v1";
+import {space} from "./spaces.js";
+const key = "obobsang.appearance.v1" + (space.current.id === "default" ? "" : "." + space.current.id);
 const defaults = {mode:"system", palette:"jade", size:17, line:1.9, width:800};
 const modes = {system:"跟随系统", light:"浅色", dark:"深色"};
 const palettes = {jade:"松绿", ocean:"海蓝", plum:"梅紫", amber:"琥珀", custom:"导入的配色"};
@@ -9,7 +10,7 @@ const sliders = [
 ];
 const root = document.documentElement;
 const system = matchMedia("(prefers-color-scheme: dark)");
-const channel = new BroadcastChannel("obobsang-appearance");
+const channel = new BroadcastChannel("obobsang-appearance-" + space.channel);
 let preview = null;
 let storageError = false;
 

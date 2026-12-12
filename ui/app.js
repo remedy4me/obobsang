@@ -1,3 +1,4 @@
+import {space, spaceTitle, switchSpace} from "./spaces.js";
 import {openTagManager} from "./tag-manager.js";
 import {documentFind} from "./find.js";
 import {installPreview} from "./preview.js";
@@ -20,7 +21,14 @@ import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
-const changes = new BroadcastChannel("obobsang-local");
+const changes = new BroadcastChannel("obobsang-local-" + space.channel);
+$("switchSpace").title = "切换工作空间 · " + space.current.name;
+$("switchSpace").setAttribute("aria-label",$("switchSpace").title);
+if (space.current.id !== "default") {
+    $("switchSpace").firstElementChild.textContent = space.current.name;
+    $("switchSpace").classList.add("namedSpace");
+}
+$("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
 const bookChanges = new Set(["workspace","add_book","add_workspace_book","rename_book"]);
 const mutations = new Set([...bookChanges,"ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
@@ -40,7 +48,7 @@ async function api(op, args = {}) {
     return result;
 }
 function updateWindowTitle() {
-    win.setTitle(note ? (note.title || "无标题").slice(0,90) + " · obobsang" : "obobsang").catch(console.error);
+    win.setTitle(note ? (note.title || "无标题").slice(0,90) + " · " + spaceTitle : spaceTitle).catch(console.error);
 }
 const date = time => new Date(time * 1000).toLocaleString("zh-CN");
 // Native controls normalize line endings, and a one-line input removes
@@ -482,7 +490,7 @@ function bookDialog(mode) {
     panel.querySelector("form").onsubmit = event => {
         event.preventDefault();
         if (!panel.open || panel.inert) return;
-        const value = input.value.trim();
+        const value = importing ? input.value : input.value.trim();
         const sameWorkspace = scope?.value === "workspace";
         const label = confirm.textContent;
         panel.inert = confirm.disabled = true;
@@ -639,7 +647,15 @@ queue(async () => {
         trash = note.trash;
     }
     await refresh(!opened);
+    updateWindowTitle();
     if (win.label === "main") {
+        if (space.offer) {
+            // The queue waits for this dialog to close, so a block link
+            // supplied on first launch can resolve after import.
+            bookDialog("workspace");
+            $("name").value = space.offer;
+            $("heading").textContent = "导入到「" + space.current.name + "」";
+        }
         resumeLaunch = installLaunchQueue({
             api, transition, notify, review:reviewLaunchFile,
             navigate:({id,block}) => navigateToBlock(id, block)

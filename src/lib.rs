@@ -39,6 +39,7 @@ pub mod rich_table;
 pub mod rich_title;
 pub mod search;
 mod siyuan;
+pub mod spaces;
 pub mod table_edit;
 pub mod tags;
 pub mod templates;
