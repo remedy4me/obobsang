@@ -51,7 +51,9 @@ export function openLocalSync(api, book, onApplied) {
                 <button id="localSyncPreview" type="submit">预览变化</button>
             </form>
             <p id="localSyncStatus" role="status"></p>
+            <p id="localSyncNotice" role="status"></p>
             <p id="localSyncError" role="alert"></p>
+            <button id="localSyncRetryRefresh" hidden>仅重试刷新</button>
             <div id="localSyncChanges"></div>
             <p id="localSyncSummary" role="status"></p>
             <button id="localSyncApply" disabled>应用更新</button>
@@ -77,13 +79,15 @@ export function openLocalSync(api, book, onApplied) {
     const path = $("Path"), scan = $("Preview"), close = $("Close"), apply = $("Apply");
     const list = $("Changes"), status = $("Status"), error = $("Error"), summary = $("Summary");
     const compare = $("Compare"), decision = $("Decision"), acknowledge = $("Acknowledge");
-    const confirm = $("Confirm");
-    let result, pending, opener, busy = false;
+    const confirm = $("Confirm"), retry = $("RetryRefresh"), notice = $("Notice");
+    let result, pending, opener, draft, committed, busy = false;
 
     function lock(value) {
         busy = value;
         panel.setAttribute("aria-busy", String(value));
-        close.disabled = path.disabled = scan.disabled = list.inert = value;
+        close.disabled = list.inert = retry.disabled = value;
+        retry.hidden = !committed;
+        path.disabled = scan.disabled = value || !!committed;
         $("Back").disabled = acknowledge.disabled = value;
         confirm.disabled = value || !pending || !acknowledge.checked;
         if (value) apply.disabled = true;
@@ -111,13 +115,25 @@ export function openLocalSync(api, book, onApplied) {
     function reset() {
         result = null;
         view(null);
-        status.textContent = error.textContent = summary.textContent = "";
+        status.textContent = error.textContent = summary.textContent = notice.textContent = "";
         list.replaceChildren();
         apply.textContent = "应用更新";
         apply.disabled = true;
     }
-    function failed(reason) {
+    function invalidate() {
+        // Retain only choices, never an old submission or its acknowledgement.
+        if (result) {
+            const chosen = rows => new Set(rows.filter(row => row.control.checked).map(row => row.path));
+            draft = {
+                source:result.source, token:result.token,
+                updates:chosen(result.updates), additions:chosen(result.additions),
+                conflicts:new Map(result.conflicts.map(row => [row.path, row.control.value]))
+            };
+        }
         reset();
+    }
+    function failed(reason) {
+        invalidate();
         const message = String(reason);
         error.textContent = message.includes("重新预览") ? message : message + "。请核对目录并重新预览。";
     }
@@ -234,12 +250,27 @@ export function openLocalSync(api, book, onApplied) {
             for (const row of items) group.append(changeEntry(row));
             list.append(group);
         }
+        if (draft?.source === source) {
+            // A changed preview must not silently opt in new or excluded
+            // paths, or resolve a conflict against new data.
+            for (const row of updates) row.control.checked = draft.updates.has(row.path);
+            for (const row of additions) {
+                row.control.checked = draft.additions.has(row.path) &&
+                    (row.parent == null || result.candidates.get(row.parent).control.checked);
+            }
+            if (draft.token === data.token) {
+                for (const row of conflicts) row.control.value = draft.conflicts.get(row.path) ?? "skip";
+            } else {
+                notice.textContent = "源目录或本地数据已变化，请重新核对。仅保留仍可应用的更新和新增选择，冲突已重置为跳过。";
+            }
+        }
+        draft = null;
     }
 
     panel.querySelector("form").onsubmit = async event => {
         event.preventDefault();
-        if (busy || $("Review").hidden) return;
-        reset();
+        if (busy || committed || $("Review").hidden) return;
+        invalidate();
         lock(true);
         status.textContent = "正在核对文档与资源…";
         const source = path.value;
@@ -271,6 +302,27 @@ export function openLocalSync(api, book, onApplied) {
             lock(false);
         }
     }
+    // Once the transaction commits, a failing view refresh must never resend
+    // the write or lose the IDs needed to reload the active note.
+    async function refreshCommitted() {
+        try {
+            await onApplied(committed);
+            committed = null;
+            error.textContent = "";
+        } catch (e) {
+            error.textContent = "变化已保存，但界面刷新失败。重试只刷新笔记和列表，不会再次应用变化。" + String(e);
+        }
+    }
+    retry.onclick = async () => {
+        if (busy || !committed) return;
+        lock(true);
+        try {
+            await refreshCommitted();
+            if (!committed) status.textContent += "界面已刷新。";
+        } finally {
+            lock(false);
+        }
+    };
     async function submit(choices) {
         if (!current() || (!result.binding && !choices.length)) return;
         const {binding, source, token} = result;
@@ -279,12 +331,17 @@ export function openLocalSync(api, book, onApplied) {
         if (!decision.hidden) $("DecisionSummary").textContent = status.textContent;
         try {
             const ids = await api("apply_sync_selection", {book, path:source, token, choices});
+            // On a subsequent scan in this dialog, do not preselect previously
+            // excluded documents or reuse actions that already committed.
+            draft = {source, token, updates:new Set(), additions:new Set(), conflicts:new Map()};
             reset();
             status.textContent = binding ? "已绑定源目录。" : "已应用 " + choices.length + " 项变化。";
-            if (ids.length) await onApplied(ids);
+            if (ids.length) {
+                committed = ids;
+                await refreshCommitted();
+            }
         } catch (e) {
-            if (result) failed(e);
-            else error.textContent = "变化已应用，刷新失败。请重新预览。" + String(e);
+            failed(e);
         } finally {
             lock(false);
         }
@@ -312,7 +369,7 @@ export function openLocalSync(api, book, onApplied) {
         if (pending && acknowledge.checked && !decision.hidden) submit(pending);
     };
     $("Back").onclick = $("CompareClose").onclick = () => { if (!busy) view(null); };
-    path.oninput = reset;
+    path.oninput = () => { if (!busy && !committed) invalidate(); };
     close.onclick = () => { if (!busy) panel.close(); };
     panel.oncancel = event => {
         if (busy || $("Review").hidden) event.preventDefault();

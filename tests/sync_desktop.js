@@ -51,10 +51,10 @@ window.runSyncSmoke = async (el, input, wait) => {
     const update = row("update", "sync002")?.querySelector("input");
     const parent = row("added", "sync003")?.querySelector("input");
     const child = row("added", "sync004")?.querySelector("input");
-    const conflict = row("conflict", "sync001");
-    const choice = conflict?.querySelector("select");
+    const conflict = () => row("conflict", "sync001");
+    const choice = () => conflict()?.querySelector("select");
     check(update?.checked && parent && child && !parent.checked && !child.checked &&
-        choice?.value === "skip", "incorrect defaults");
+        choice()?.value === "skip", "incorrect defaults");
     update.click();
     check(el("localSyncApply").disabled, "empty selection enabled");
     update.click();
@@ -64,14 +64,23 @@ window.runSyncSmoke = async (el, input, wait) => {
     check(!child.checked, "child still selected without parent");
     child.click();
 
-    conflict.querySelector(".sync-compare").click();
+    update.click();
+    choice().value = "keep_local";
+    choice().dispatchEvent(new Event("change"));
+    el("localSyncPreview").click();
+    await wait("repeat identical sync preview", idle);
+    const rescanned = row("update", "sync002")?.querySelector("input");
+    check(rescanned && rescanned !== update && !rescanned.checked && el("localSyncAllAdded").checked &&
+        choice()?.value === "keep_local", "rescan lost exclusions or choices");
+    rescanned.click();
+    conflict().querySelector(".sync-compare").click();
     await wait("sync conflict details", idle);
     check(!el("localSyncCompare").hidden &&
         el("localSyncLocalBody").textContent.includes("冲突本地正文") &&
         el("localSyncSourceBody").textContent.includes("冲突源端正文"), "conflict bodies");
     el("localSyncCompareClose").click();
-    choice.value = "use_source";
-    choice.dispatchEvent(new Event("change"));
+    choice().value = "use_source";
+    choice().dispatchEvent(new Event("change"));
     el("localSyncApply").click();
     check(!el("localSyncDecision").hidden && el("localSyncConfirm").disabled &&
         el("localSyncReplacements").children.length === 1 &&
@@ -98,5 +107,66 @@ window.runSyncSmoke = async (el, input, wait) => {
     await preview();
     check(el("localSyncStatus").textContent.startsWith("4 篇未变化") &&
         !el("localSyncChanges").childElementCount && el("localSyncApply").disabled, "repeated preview");
+    await close();
+
+    // Exercise errors without corrupting the real fixture or dispatching extra
+    // mutations. Reuse the actual dialog, injecting only its two dependencies.
+    const {openLocalSync} = await import(new URL("local_sync.js", document.baseURI).href);
+    let token = "first", writes = 0, refreshes = 0;
+    openLocalSync(async (op, args) => {
+        if (op === "preview_local_sync") return {
+            token, binding:false, unchanged:0, ready:1, changes:[
+                {kind:"update", path:"a.sy", selectable:true},
+                {kind:"conflict", path:"b.sy", selectable:true}
+            ]
+        };
+        if (op === "apply_sync_selection" && args.token === "first") {
+            throw Error("预览已过期，请重新预览");
+        }
+        if (op === "apply_sync_selection" && args.token === "second" && args.choices.length === 1 &&
+            args.choices[0].path === "b.sy" && args.choices[0].action === "use_source") {
+            writes++;
+            return [42];
+        }
+        throw Error("unexpected sync request");
+    }, 1, async ids => {
+        if (ids.length !== 1 || ids[0] !== 42) throw Error("lost committed IDs");
+        if (++refreshes === 1) throw Error("transient refresh failure");
+    });
+    input("localSyncPath", window.testLocalSync);
+    el("localSyncPreview").click();
+    await wait("sync retry fixture", idle);
+    row("update", "a").querySelector("input").click();
+    const replace = () => {
+        const select = row("conflict", "b").querySelector("select");
+        select.value = "use_source";
+        select.dispatchEvent(new Event("change"));
+        el("localSyncApply").click();
+        check(!el("localSyncDecision").hidden && el("localSyncConfirm").disabled &&
+            !el("localSyncAcknowledge").checked, "reused source acknowledgement");
+        el("localSyncAcknowledge").click();
+    };
+    replace();
+    el("localSyncConfirm").click();
+    await wait("reject stale sync", idle);
+    check(writes === 0 && refreshes === 0 && el("localSyncApply").disabled &&
+        el("localSyncRetryRefresh").hidden && el("localSyncError").textContent.includes("预览已过期") &&
+        el("localSyncPath").value === window.testLocalSync, "stale write confused with refresh failure");
+    token = "second";
+    el("localSyncPreview").click();
+    await wait("changed sync preview", idle);
+    check(el("localSyncNotice").textContent.includes("重新核对") &&
+        !row("update", "a").querySelector("input").checked &&
+        row("conflict", "b").querySelector("select").value === "skip", "stale choices carried over");
+    replace();
+    el("localSyncConfirm").click();
+    await wait("sync failed refresh", idle);
+    check(writes === 1 && refreshes === 1 && el("localSyncApply").disabled &&
+        el("localSyncPreview").disabled && !el("localSyncRetryRefresh").hidden &&
+        el("localSyncError").textContent.includes("已保存"), "missing refresh recovery");
+    el("localSyncRetryRefresh").click();
+    await wait("sync refresh retry", idle);
+    check(writes === 1 && refreshes === 2 && !el("localSyncError").textContent &&
+        el("localSyncRetryRefresh").hidden && !el("localSyncPreview").disabled, "refresh repeated write");
     await close();
 };

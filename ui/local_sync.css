@@ -12,6 +12,8 @@
 #localSyncApply{width:100%;margin-top:12px}
 #localSyncApply:disabled,#localSyncConfirm:disabled{background:var(--side);color:var(--muted);cursor:default}
 #localSyncStatus{font-weight:500}
+#localSyncNotice{background:var(--side);border-left:3px solid #b37945;padding:8px 12px}
+#localSyncRetryRefresh{background:var(--active);padding:9px 12px}
 #localSyncError{color:#b04530}
 #localSyncChanges{max-height:36vh;overflow:auto;overscroll-behavior:contain}
 #localSyncChanges details{margin:6px 0;background:var(--side);border-radius:8px;padding:8px 12px}
