@@ -1,7 +1,10 @@
 //! Reader-only block search. The original document/OCR search remains
 //! available and requires no block index. This index lives only in the Store.
+mod backlinks;
+mod graph;
 mod index;
 mod output;
+mod ref_search;
 mod sessions;
 mod syntax;
 pub use sessions::Sessions;
@@ -172,6 +175,7 @@ struct Query {
     hpath: bool,
     group: bool,
     order: i64,
+    snippet: usize,
     size: usize,
     offset: usize,
     tag: String,
@@ -301,6 +305,7 @@ impl Query {
             size,
             offset,
             order: number("orderBy", 0)?,
+            snippet: 512,
             hpath: method == 0 && documents && hpath,
             group: number("groupBy", 0)? == 1,
         })

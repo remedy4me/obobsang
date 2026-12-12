@@ -135,6 +135,18 @@ CASES = [
     ("filetree/getDocPaths", {"notebook": BOX, "ids": [DOC, CHILD, MISSING], "includeIcons": True}),
     ("block/getBlockTreeInfos", {"ids": [DOC, P1, H1, H2, H3, P5, CP, DOC, "?"]}),
     ("block/getRecentUpdatedBlocks", {}),
+    ("graph/getGraph", {"conf":{"dailyNote":True}}),
+    ("graph/getGraph", {"conf":{"type":{"paragraph":True}, "minRefs":1}}),
+    ("graph/getLocalGraph", {"id":DOC,"conf":{"dailyNote":True},"reqId":12}),
+    ("graph/getLocalGraph", {"id":H1,"conf":{"type":{"heading":True,"paragraph":True}}}),
+    ("graph/getLocalGraph", {"id":MISSING,"conf":{}}),
+    ("ref/getBacklink2", {"id":DOC,"k":"","mk":""}),
+    ("ref/getBacklink2", {"id":H1,"k":"","mk":"","containChildren":False}),
+    ("ref/getBacklink2", {"id":P2,"k":"子","mk":"","sourceFilter":{"dailyNote":"only"}}),
+    ("ref/getGlobalBacklinks", {"id":DOC,"sort":1,"containChildren":True}),
+    ("ref/getGlobalBacklinks", {"id":P2,"sort":2,"containChildren":True,"snapshot":"stale"}),
+    ("search/searchRefBlock", {"id":P1,"rootID":DOC,"k":"段落","beforeLen":12}),
+    ("search/searchRefBlock", {"id":P1,"rootID":DOC,"k":"子文档","beforeLen":12,"exactDocTitle":True}),
     ("search/searchTag", {"k":""}),
     ("search/listInvalidBlockRefs", {}),
     ("search/fullTextSearchBlock", {"query":"段落"}),
@@ -195,6 +207,11 @@ CASES = [
 
 
 ERROR_CASES = [
+    ("graph/getGraph", {"reqId":12}),
+    ("graph/getLocalGraph", {"id":" ","conf":{}}),
+    ("ref/getBacklink2", {"id":P2}),
+    ("ref/getGlobalBacklinks", {"id":DOC,"sort":0,"containChildren":False}),
+    ("search/searchRefBlock", {"id":P1,"rootID":DOC,"k":"x","beforeLen":"0"}),
     ("filetree/listDocsByPath", {"notebook": BOX, "path": "../"}),
     ("filetree/listDocsByPath", {"notebook": BOX, "path": "/", "sort": "6"}),
     ("filetree/searchDocs", {"excludeIDs": []}),
@@ -481,12 +498,18 @@ def compare(base, cli, db, request=None):
         if (native.get("code") != 0) != ((endpoint, body) in ERROR_CASES):
             problems.append(f"native request failed {native!r}")
         if cli is not None:
+            if endpoint == "ref/getGlobalBacklinks" and native["code"] == 0 and not native["data"]["expired"]:
+                # Opaque per-process snapshot. Format is checked before comparison.
+                for payload in ([native, result, served] if request is not None else [native, result]):
+                    if not re.fullmatch("[0-9a-f]{48}", payload["data"]["snapshot"]):
+                        raise AssertionError(payload)
+                    payload["data"]["snapshot"] = "<snapshot>"
             if request is not None:
                 problems.extend(differences(served, result, "HTTP"))
             if endpoint == "block/getRecentUpdatedBlocks" and native["code"] == 0:
                 # kernel/api/contract_search_block.go: searchReaderBlockContracts.
                 reader_blocks(native["data"])
-            if endpoint in ("search/fullTextSearchBlock", "search/listInvalidBlockRefs") and native["code"] == 0:
+            if endpoint in ("search/fullTextSearchBlock", "search/listInvalidBlockRefs", "search/searchRefBlock") and native["code"] == 0:
                 reader_blocks(native["data"]["blocks"])
             if endpoint == "notebook/getNotebookConf" and native.get("code") == 0:
                 reader_conf(native)

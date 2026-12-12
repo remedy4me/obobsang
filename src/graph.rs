@@ -100,6 +100,19 @@ impl Store {
     /// With workspace=false, restrict to book. Otherwise include all notebooks
     /// with the same workspace ID (NULL for locally created notebooks).
     pub fn global_graph(&self, book: i64, workspace: bool) -> Result<GlobalGraph> {
+        self.global_graph_filter(book, workspace, "")
+    }
+    /// Restrict by title before the most recent 400 are selected. No relation
+    /// rows are read for documents outside the matching, bounded subset.
+    pub fn global_graph_filter(
+        &self,
+        book: i64,
+        workspace: bool,
+        keyword: &str,
+    ) -> Result<GlobalGraph> {
+        if keyword.len() > 1024 {
+            return Err(Error::Invalid("搜索词过长"));
+        }
         use rusqlite::{OptionalExtension, params};
         use std::collections::{BTreeMap, HashSet};
 
@@ -118,11 +131,12 @@ impl Store {
         let sql = format!(
             "SELECT n.id,n.title,substr(b.name,1,160),n.book
              FROM notes n JOIN books b ON b.id=n.book
-             WHERE n.trash=0 AND {scope} ORDER BY n.updated DESC,n.id DESC LIMIT ?2"
+             WHERE n.trash=0 AND {scope} AND (?3='' OR instr(lower(n.title),lower(?3)) OR instr(lower(b.name),lower(?3)))
+             ORDER BY n.updated DESC,n.id DESC LIMIT ?2"
         );
         let mut nodes = tx
             .prepare(&sql)?
-            .query_map(params![key, MAX_NODES + 1], |row| {
+            .query_map(params![key, MAX_NODES + 1, keyword.trim()], |row| {
                 Ok(GraphNode {
                     id: row.get(0)?,
                     title: row.get(1)?,

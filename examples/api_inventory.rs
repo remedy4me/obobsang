@@ -122,6 +122,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/filetree/resolveDocPath" => {
                 json!({"notebook":book,"start":{"kind":"root"},"segments":["样本","子项"]})
             }
+            "/api/graph/getGraph" => json!({"conf":{"dailyNote":true}}),
+            "/api/graph/getLocalGraph" => json!({"id":root,"conf":{"type":{"paragraph":true}}}),
+            "/api/ref/getBacklink2" => json!({"id":root,"k":"","mk":""}),
+            "/api/ref/getGlobalBacklinks" => json!({"id":root,"sort":1,"containChildren":true}),
+            "/api/search/searchRefBlock" => {
+                json!({"id":block,"rootID":root,"k":"子项","beforeLen":12})
+            }
             "/api/search/fullTextSearchBlock" => json!({"query":"样本"}),
             "/api/filetree/searchDocs" | "/api/search/searchTag" => json!({"k":"样本"}),
             "/api/filetree/listDocTreeRange" => json!({"notebook":book,"parentID":"","offset":0}),

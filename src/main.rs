@@ -131,6 +131,8 @@ enum Action {
     },
     GlobalGraph {
         book: i64,
+        #[serde(default)]
+        keyword: String,
         workspace: bool,
     },
     StudyCard {
@@ -699,7 +701,11 @@ fn run(
                     .import(&mut store, serial, book, &token)?
             )
         }
-        Action::GlobalGraph { book, workspace } => json!(store.global_graph(book, workspace)?),
+        Action::GlobalGraph {
+            book,
+            workspace,
+            keyword,
+        } => json!(store.global_graph_filter(book, workspace, &keyword)?),
         Action::AssetUsage { book } => json!(store.asset_usage(book)?),
         Action::StudyCard { review } => json!(store.study_card(review)?),
         Action::ReviewCard {
@@ -1504,6 +1510,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/sync_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/graph_navigation_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/search_desktop.js"))

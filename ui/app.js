@@ -915,7 +915,8 @@ $("move").onclick = () => transition(async () => {
     $("heading").textContent = "移动文档及其子文档";
     $("versions").append(picker, targets);
 });
-$("graph").onclick = () => transition(() => openGraph(api, note.id, id => transition(async () => {
+$("graph").onclick = () => transition(() => openGraph(api, note.id, (id,block) => transition(async () => {
+    if (block) return navigateToBlock(id,block);
     resetView();
     $("book").value = "";
     await show(id);

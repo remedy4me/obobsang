@@ -200,7 +200,7 @@ impl Query {
                             Ok([r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?])
                         })?;
                     std::array::from_fn(|i| {
-                        highlight(raw[i], &marked[i], if i == 3 { 64 } else { 512 })
+                        highlight(raw[i], &marked[i], if i == 3 { 64 } else { self.snippet })
                     })
                 }
                 Mode::Fts(_) => {

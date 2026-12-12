@@ -136,6 +136,7 @@
             await pluginSmoke(true);
             const files = new DataTransfer();
             const docs = [
+                {ID:"test-c", Children:[{Type:"NodeParagraph", ID:"mention-p", Children:[{Type:"NodeText",Data:"提及 test-b 的文字"}]}]},
                 {ID: "test-a", Children: [{Type:"NodeParagraph", ID:"source-p", Children:[
                     {Type:"NodeText",Data:"来源前文 "},
                     {Type:"NodeTextMark",TextMarkType:"block-ref",TextMarkBlockRefID:"target-p",TextMarkTextContent:"指向段落",TextMarkBlockRefSubtype:"s"},
@@ -152,6 +153,7 @@
             await wait("import", () => el("body").value === "目标段落");
             el("graph").click();
             await wait("graph", () => document.querySelector("#graphDialog .graph-open"));
+            await window.graphNavigationSmoke(el,input,wait);
             el("graphGlobal").click();
             await wait("global graph", () => el("globalResults")?.children.length >= 2 && el("globalCanvas").clientWidth > 0);
             el("graphScope").value = "book";
@@ -159,6 +161,8 @@
             await wait("graph scope", () => el("globalStatus").textContent.includes("条有向引用"));
             input("graphGlobalFilter", "test-a");
             await wait("graph filter", () => el("globalResults").children.length === 1);
+            el("graphSearchAll").click();
+            await wait("graph query across workspace", () => el("globalResults").children.length === 1 && el("globalResults").innerText.includes("test-a"));
             el("globalResults").querySelector(".graph-open").click();
             await wait("graph jump", () => el("title").value === "test-a");
             el("graph").click();

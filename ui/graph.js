@@ -110,13 +110,16 @@ export async function openGraph(api, id, onSelect, book) {
     global.id = "graphGlobal";
     local.setAttribute("aria-pressed","true");
     global.setAttribute("aria-pressed","false");
-    modes.append(local,global);
+    const backlinks=control("button","反链"), mentions=control("button","未链接提及");
+    backlinks.id="graphBacklinks";
+    mentions.id="graphMentions";
+    modes.append(local,global,backlinks,mentions);
     modes.hidden = !book;
     header.insertBefore(modes,close);
     panel.append(header,filters,body,navigation,hint);
-    const select = target => {
+    const select = (target,block) => {
         panel.close();
-        onSelect(target);
+        onSelect(target,block);
     };
     let page = 0;
     function render() {
@@ -138,18 +141,24 @@ export async function openGraph(api, id, onSelect, book) {
     prev.onclick = () => { page--; render(); };
     next.onclick = () => { page++; render(); };
     let atlas;
-    function changeMode(all) {
-        local.setAttribute("aria-pressed",String(!all));
-        global.setAttribute("aria-pressed",String(all));
-        heading.textContent = all ? "全局关系图" : "局部关系图 · " + titleOf(graph);
-        for (const el of [filters,body,navigation,hint]) el.hidden = all;
-        if (all && !atlas) atlas = globalView(api,panel,id,book,select);
-        if (atlas) atlas.hidden = !all;
-        (all ? atlas.querySelector("input") : query).focus();
+    const related=relationList(api,panel,id,select);
+    function changeMode(mode) {
+        for(const button of modes.children) button.setAttribute("aria-pressed",String(button===mode));
+        heading.textContent = mode.textContent+" · "+titleOf(graph);
+        for (const el of [filters,body,navigation,hint]) el.hidden = mode!==local;
+        if (mode===global && !atlas) atlas = globalView(api,panel,id,book,select);
+        if (atlas) atlas.hidden = mode!==global;
+        if (mode===backlinks || mode===mentions) related.open(mode===mentions);
+        else {
+            related.hide();
+            (mode===global ? atlas.querySelector("input") : query).focus();
+        }
     }
-    local.onclick = () => changeMode(false);
-    global.onclick = () => changeMode(true);
-    panel.onclose = () => panel.remove();
+    for(const button of modes.children) {
+        button.onclick=()=>changeMode(button);
+        button.setAttribute("aria-pressed",String(button===local));
+    }
+    panel.onclose = () => {related.hide();panel.remove();};
     render();
     document.body.append(panel);
     panel.showModal();
@@ -174,7 +183,14 @@ function globalView(api,panel,id,book,select) {
     isolated.type = "checkbox";
     const hide = control("label");
     hide.append(isolated," 隐藏孤立文档");
-    tools.append(query,scope,hide);
+    const apply=control("button","搜索全部"),clear=control("button","清除");
+    apply.id="graphSearchAll";
+    clear.id="graphClear";
+    let keyword="";
+    apply.onclick=()=>{keyword=query.value.trim();load();};
+    query.onkeydown=e=>{if(e.key==="Enter"&&!e.isComposing) apply.click();};
+    clear.onclick=()=>{query.value=keyword="";load();};
+    tools.append(query,scope,apply,clear,hide);
     const body = control("div","","graph-body");
     const canvas = control("canvas");
     canvas.id = "globalCanvas";
@@ -330,8 +346,9 @@ function globalView(api,panel,id,book,select) {
         list.scrollTop = 0;
         status.textContent = points.length+" 篇文档 · "+edges.length+" 条有向引用";
         hint.textContent = "悬停查看引用方向，点击打开。数字按不同目标块统计，滚轮缩放，拖动平移。";
+        if (keyword) hint.textContent+=" 当前范围已按「"+keyword+"」筛选。";
         if (data.truncated || data.nodes_truncated || data.edges_truncated) {
-            hint.textContent += "部分数据已截断。最多载入最近 400 篇和 1200 条引用，仅在已载入部分筛选。";
+            hint.textContent += "部分数据已截断。最多载入最近 400 篇和 1200 条引用，输入时仅筛选已载入部分，按回车搜索整个范围。";
         }
         home();
     }
@@ -347,7 +364,7 @@ function globalView(api,panel,id,book,select) {
         hint.textContent = "";
         invalidate();
         try {
-            const graph = await api("global_graph",{book,workspace:scope.value==="workspace"});
+            const graph = await api("global_graph",{book,keyword,workspace:scope.value==="workspace"});
             if (current !== request || !panel.open) return;
             data = graph;
             render();
@@ -425,4 +442,90 @@ function globalView(api,panel,id,book,select) {
     });
     load();
     return view;
+}
+
+// Only an explicit switch to one of these tabs opens a temporary reader.
+// Keep typed text in the UI and submit it with Enter, including for IMEs.
+function relationList(api,panel,note,select) {
+    const view=control("section","","graph-relations");
+    view.hidden=true;
+    const form=control("form","","row");
+    const query=control("input");
+    query.type="search";
+    query.id="graphKeyword";
+    const find=control("button","查找");
+    find.id="graphFind";
+    const label=control("label"), children=control("input");
+    children.type="checkbox";
+    children.id="graphChildren";
+    children.checked=true;
+    label.append(children," 含子块");
+    form.append(query,label,find);
+    const hint=control("p");
+    const list=control("div");
+    list.id="graphHits";
+    const pages=control("div","","row");
+    const prev=control("button","上一页"), next=control("button","下一页"), status=control("span");
+    status.setAttribute("role","status");
+    status.id="graphHitStatus";
+    pages.append(prev,next,status);
+    view.append(form,hint,list,pages);
+    panel.append(view);
+    let serial=0, mentions=false, keyword="",active=false;
+    async function load(offset=0) {
+        const version=++serial;
+        active=true;
+        status.textContent="正在检索工作空间…";
+        list.replaceChildren();
+        prev.hidden=next.hidden=true;
+        find.disabled=children.disabled=true;
+        try {
+            const page=await api("full_search",{request:{navigation:true,note,keyword,offset,mentions,children:children.checked}});
+            if (version!==serial || !panel.open) return;
+            for (const hit of page.items) {
+                const button=control("button","","graph-hit");
+                button.dataset.block=hit.block;
+                button.append(control("small",hit.path));
+                const body=control("span");
+                const i=hit.anchor ? hit.text.toLowerCase().indexOf(hit.anchor.toLowerCase()) : -1;
+                if(i<0) body.textContent=hit.text;
+                else body.append(hit.text.slice(0,i),control("mark",hit.text.slice(i,i+hit.anchor.length)),hit.text.slice(i+hit.anchor.length));
+                button.append(body);
+                button.onclick=()=>select(hit.note,hit.block);
+                list.append(button);
+            }
+            list.scrollTop=0;
+            status.textContent=page.total ? (page.offset+1)+"–"+(page.offset+page.items.length)+" / "+page.total+" 个块" : "未找到匹配内容";
+            prev.hidden=page.offset===0;
+            next.hidden=page.offset+page.items.length>=page.total;
+            prev.onclick=()=>load(page.offset-page.limit);
+            next.onclick=()=>load(page.offset+page.limit);
+        } catch(error) {
+            if (version===serial) status.textContent=String(error);
+        } finally {
+            if (version===serial) find.disabled=children.disabled=false;
+        }
+    }
+    children.onchange=()=>load();
+    form.onsubmit=e=>{e.preventDefault();if(!find.disabled){keyword=query.value.trim();load();}};
+    return {
+        open(isMention) {
+            mentions=isMention;
+            view.hidden=false;
+            query.value=keyword="";
+            query.placeholder=mentions ? "筛选提及正文" : "筛选文档标题或引用内容";
+            query.setAttribute("aria-label",query.placeholder);
+            hint.textContent=mentions ? "按本文标题、块名称和引用锚文本查找其他文档的未链接文字，最多显示最近 64 个块。" :
+                "按引用来源块列出，点击跳转。取消勾选「含子块」仅看直接引用文档标题的块。";
+            query.focus();
+            load();
+        },
+        hide() {
+            serial++;
+            view.hidden=true;
+            list.replaceChildren();
+            if(active) api("cancel_search").catch(()=>{});
+            active=false;
+        }
+    };
 }

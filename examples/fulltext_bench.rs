@@ -77,6 +77,7 @@ fn main() {
         .map(|s| s.parse::<usize>().unwrap())
         .unwrap_or(10_000);
     assert!((1..=100_000).contains(&n));
+    let graph = env::args().nth(2).as_deref() == Some("--graph");
     let tmp = tempfile::tempdir().unwrap();
     let data = tmp.path().join("data");
     let book = data.join("20261212121212-box0001");
@@ -93,6 +94,11 @@ fn main() {
                     "Properties":{"id":id(i,j),"updated":"20261212121212"},
                     "Children":[{"Type":"NodeText","Data":format!("中文设计笔记 {i} 项目 {j} · Rust FTS5 full-text search. 记录决策和验证结果，支持中英文。")}]});
                 if j==1{node["Type"]=json!("NodeHeading");node["HeadingLevel"]=json!(2);}
+                if graph && j==2 {
+                    node["Children"][0]=json!({"Type":"NodeTextMark","TextMarkType":"block-ref","TextMarkBlockRefID":id((i+1)%n,3),
+                        "TextMarkBlockRefSubtype":"s","TextMarkTextContent":format!("关联笔记{i:06}")});
+                }
+                if graph && j==3 {node["Children"][0]["Data"]=json!(format!("提及 设计记录{:06}",(i+2)%n));}
                 if j==5{node["Children"][0]["Data"]=json!(format!("唯一编号{i:06} 项目检索"));}
                 node
             }).collect::<Vec<_>>();
@@ -108,6 +114,45 @@ fn main() {
         db
     });
     let api = measured("open read-only", || Store::read_only(&path).unwrap());
+    if graph {
+        // One reference and one unlinked mention per note, forming a ring.
+        assert!(n >= 401);
+        let page = measured("desktop global", || api.global_graph(2, true).unwrap());
+        assert_eq!(page.nodes.len(), 400);
+        assert!(page.nodes_truncated);
+        let first = measured("older title", || {
+            api.global_graph_filter(2, true, "设计记录000000").unwrap()
+        });
+        assert_eq!(first.nodes.len(), 1);
+        let focus = first.nodes[0].id;
+        let local = measured("desktop local", || api.graph(focus).unwrap());
+        assert_eq!(local.total, 2);
+        assert_eq!(scratch(), 0, "ordinary desktop graphs built a search index");
+        let sessions = obobsang::search::Sessions::default();
+        let handle = sessions.open("bench").unwrap();
+        for (label, mentions) in [
+            ("explicit mentions", true),
+            ("explicit backlinks", false),
+            ("warm mentions", true),
+        ] {
+            let hits = measured(label, || {
+                handle
+                    .query(
+                        &path,
+                        &json!({"navigation":true,"note":focus,"mentions":mentions}),
+                    )
+                    .unwrap()
+            });
+            assert_eq!(hits["total"], 1, "{hits}");
+        }
+        measured("close panel", || sessions.close("bench"));
+        assert_eq!(
+            scratch(),
+            0,
+            "graph navigation reader retained temporary files"
+        );
+        return;
+    }
     let q = json!({"query":format!("唯一编号{:06}",n-1)});
     search(&api, "cold keyword", q.clone(), 1);
     search(&api, "warm keyword", q.clone(), 1);

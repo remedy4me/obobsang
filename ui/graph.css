@@ -27,3 +27,14 @@
 #graphDialog #globalStatus{margin-left:auto;overflow-wrap:anywhere}
 #graphDialog #globalResults{overscroll-behavior:contain}
 #graphDialog #globalResults .graph-open{content-visibility:auto;contain-intrinsic-size:auto 58px}
+#graphDialog>.row:first-child{flex-wrap:wrap}
+#graphDialog>.row:first-child h3{flex:1 1 190px;min-width:0}
+#graphDialog .graph-modes{flex-wrap:wrap;max-width:100%}
+#graphDialog .graph-global-tools,#graphDialog .graph-relations form{flex-wrap:wrap}
+#graphDialog .graph-relations form label{white-space:nowrap}
+#graphDialog .graph-relations input[type=checkbox]{accent-color:var(--accent);width:auto}
+#graphDialog #graphHits{min-height:100px;max-height:52vh;overflow:auto;margin-bottom:12px}
+#graphDialog .graph-hit{display:block;text-align:left;width:100%;padding:12px;background:var(--paper);border-bottom:1px solid var(--line);white-space:normal;overflow-wrap:anywhere}
+#graphDialog .graph-hit:hover,#graphDialog .graph-hit:focus-visible{background:var(--active)}
+#graphDialog .graph-hit small{display:block;color:var(--muted);margin-bottom:6px}
+#graphDialog .graph-hit mark{background:#f7d598;color:#38280f}

@@ -396,7 +396,7 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 55 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 60 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
@@ -405,7 +405,9 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 | `/api/bookmark/` | `getBookmark` |
 | `/api/outline/` | `getDocOutline`、`getDocHeadingNumbers` |
 | `/api/tag/` | `getTag` |
-| `/api/search/` | `fullTextSearchBlock`、`searchTag`、`listInvalidBlockRefs` |
+| `/api/search/` | `fullTextSearchBlock`、`searchTag`、`searchRefBlock`、`listInvalidBlockRefs` |
+| `/api/graph/` | `getGraph`、`getLocalGraph` |
+| `/api/ref/` | `getBacklink2`、`getGlobalBacklinks` |
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
 | `/api/filetree/` | `listDocsByPath`、`listDocTreeRange`、`locateDocTreeItem`、`searchDocs`、`getPinnedDocs` |
 | `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo` |
@@ -418,6 +420,8 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 查询块时需要已有思源格式的块 ID。纯文本笔记可先在桌面打开块编辑或导出 .sy，以生成持久的块 ID。支持未加密的普通笔记本，不能模拟发布权限、加密租约或笔记本本身作为文档。查询仅访问已保存的本地副本。
 
 - 单个块或文档通常传 `id`，批量传 `ids`。`getDocsInfo` 还需要布尔值 `refCount` 和 `av`。`getDocPaths` 需要 `notebook` 和 1 到 128 个文档 ID。常规批量查询最多 500 个 ID，Kramdown 批量最多 50 个，支持常见块的 md 模式。
+- `getGraph` 和 `getLocalGraph` 都需要 `conf` 对象，局部图还需要块 `id`。单次请求上限 16384 个节点和 65536 条边。接口和桌面画布的显示上限不同。
+- `getBacklink2` 传 `id`、`k` 和 `mk`，`getGlobalBacklinks` 支持 `sort` 及 `containChildren`。尚不支持按数据库列筛选。`searchRefBlock` 的常用参数为 `id`、`rootID` 和关键词 `k`。原版的设备端近期引用记录无法随工作空间导入，同分候选顺序可能不同。
 - `getNotebookInfo` 和 `getNotebookConf` 传 `notebook`。文档数、字节和修改时间根据本地活动笔记统计，普通草稿取正文的 UTF-8 字节数。配置按非管理员可见的字段返回，隐藏加密设置、创建目标与模板路径。该策略不等于完整的思源角色权限控制。本地令牌可以读取笔记内容、日记目标路径和书签，仅交给受信任的本机程序。
 - `listDocTree` 传 `notebook` 和父文档的 `path`，例如 `/20261027110100-doc0001.sy`。按 ID 返回当前子树，最多 10 万项。与对照版本一致，单独的 `/` 不是可列举的文档目录。没有子文档的空目录在本地副本中无法与不存在的目录区分。
 - `resolveDocPath` 传 `notebook`、起点 `start` 和标题数组 `segments`。起点用 `{"kind":"root"}` 或 `{"kind":"document","id":"文档ID"}`。例如 `["项目","甲/乙"]` 依次查找两层，第二层标题包含字面斜杠。同名时返回至多 128 项候选。路径版本对包含斜杠的旧标题按 Spec 6 计算，保留存档原文。
@@ -479,7 +483,8 @@ python3 tests/api_native.py --http "${CARGO_TARGET_DIR:-target}/debug/obobsang-c
 - 可直接勾选或取消有块 ID 的普通任务。自定义任务状态、缺少 ID 的任务和回收站保留只读。可通过历史恢复。
 - 在普通笔记中选择「实时预览」，边写 Markdown 边看结果。预览不加载图片、链接或原始 HTML，只显示说明文字和源码。超过 1 MiB 的笔记会暂停预览。
 - 在终端运行 `obobsang 'siyuan://blocks/20261122113000-oey5dc8?focus=1'` 可以在启动时打开已导入的文档或块。也可在搜索框粘贴链接后按回车。重复的块 ID 会提示手动选择。Debian 包提供该协议的可选打开方式。
-- 「关系图」可切换局部图和全局图。全局图默认取同一工作空间最近 400 篇，最多显示 1200 条有向边，扫描 8192 条候选关系。筛选只作用于已载入的文档。
+- 「关系图」可切换局部图和全局图。全局图默认取同一工作空间最近 400 篇，最多显示 1200 条有向边，扫描 8192 条候选关系。输入时只筛选已载入的文档，按回车在所选范围的全部文档中检索。
+- 「反链」能按来源标题和引用内容筛选并定位原文。「未链接提及」按本文标题、块名称和引用锚文本查找其他文档，最多列出最近 64 个匹配块。
 - 「资源与导出」里的「检查附件引用」只分析本地副本，涵盖同批笔记本、回收站、历史、原文、配置、模板和数据库视图。未扫描的工作空间目录和插件仍可能使用这些文件。结果仅用于排查，不执行删除。
 - 在数据库里输入视图名称即可新建表格视图或重命名当前视图。先保存单元格修改再切换视图。新建表格沿用已有视图的列顺序，不复制筛选或分组。列 ID 或同列单元格地址重复时拒绝打开和写入，保留原始文件。已有画廊支持只读卡片、资源字段中的本地图片封面、字段排序和文字筛选。
 - 闪卡「复习到期卡」和「自测」分开。前者在显示原文后提供重来、困难、良好和简单四档，使用本地 FSRS 排期并写入 V2 事件。块 ID 在同批工作空间内有歧义时，卡片会被隐藏并拒绝评分，检查范围包含回收站。评分需要可解析的预设和允许复习的内置卡片，支持当日提前学习和同源卡搁置。

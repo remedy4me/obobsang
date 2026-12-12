@@ -61,12 +61,16 @@ impl Session {
         }
         let reader = locked.as_ref().unwrap();
         let tx = reader.0.unchecked_transaction()?;
-        let result = reader.2.query(
-            &tx,
-            request,
-            Some(request["book"].as_i64().unwrap_or(0)),
-            &self.signal,
-        );
+        let result = if request["navigation"] == true {
+            reader.2.navigation(&tx, request, &self.signal)
+        } else {
+            reader.2.query(
+                &tx,
+                request,
+                Some(request["book"].as_i64().unwrap_or(0)),
+                &self.signal,
+            )
+        };
         drop(tx);
         if self.signal.check().is_err() {
             locked.take();

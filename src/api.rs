@@ -51,6 +51,11 @@ impl Store {
             .unchecked_transaction()
             .map_err(Error::from)
             .and_then(|tx| match path {
+                "/api/graph/getGraph" | "/api/graph/getLocalGraph" => self.2.graph(&tx, path, body),
+                "/api/ref/getBacklink2" | "/api/ref/getGlobalBacklinks" => {
+                    self.2.backlinks(&tx, path, body)
+                }
+                "/api/search/searchRefBlock" => self.2.ref_search(&tx, body),
                 "/api/search/fullTextSearchBlock" => {
                     self.2.query(&tx, body, None, &Default::default())
                 }

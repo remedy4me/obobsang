@@ -41,17 +41,22 @@ impl Index {
                 parent INTEGER,root TEXT,title TEXT,local INTEGER,workspace INTEGER,path TEXT,hpath TEXT
             );
             CREATE INDEX parents ON docs(parent);
+            CREATE INDEX doc_roots ON docs(root);
             CREATE TABLE blocks(
                 note INTEGER,ordinal INTEGER,id TEXT,owner TEXT,kind TEXT,sub TEXT,
                 sort INTEGER,created TEXT,updated TEXT,name TEXT,alias TEXT,tag TEXT,
-                content TEXT,fcontent TEXT,ial TEXT
+                content TEXT,fcontent TEXT,ial TEXT,plain TEXT
             );
             CREATE INDEX blocks_by_note ON blocks(note,ordinal);
             CREATE INDEX blocks_by_id ON blocks(id);
+            CREATE INDEX blocks_by_owner ON blocks(note,owner);
             CREATE VIRTUAL TABLE ft USING fts5(content,name,alias,tag,rank_length,tokenize='ascii');
             CREATE TABLE incoming(note INTEGER,target TEXT,source TEXT,is_ref INTEGER,PRIMARY KEY(note,target,source)) WITHOUT ROWID;
+            CREATE TABLE anchors(note INTEGER,target TEXT,source TEXT,anchor TEXT);
+            CREATE INDEX anchor_target ON anchors(target);
+            CREATE INDEX anchor_note ON anchors(note,source,target);
             CREATE INDEX incoming_target ON incoming(target);
-            CREATE TABLE labels(note INTEGER,label TEXT,PRIMARY KEY(note,label)) WITHOUT ROWID;
+            CREATE TABLE labels(note INTEGER,label TEXT,source TEXT,kind TEXT); CREATE INDEX labels_by_note ON labels(note);
             CREATE TABLE hits(block INTEGER PRIMARY KEY,source INTEGER,score REAL);
             CREATE TABLE stage(note INTEGER PRIMARY KEY);
         ")?;
@@ -147,6 +152,17 @@ impl Index {
                 } else {
                     walk(&doc, "", &mut visit)?;
                 }
+                if doc.get("DocumentTitle").is_some()
+                    && let Some(title) = crate::rich_title::read(&doc)?
+                {
+                    let mut plain = String::new();
+                    for node in &title.nodes {
+                        refs(&tx, note, node, id(&doc))?;
+                        append_plain(node, &mut plain);
+                    }
+                    tx.prepare_cached("UPDATE blocks SET plain=? WHERE note=? AND ordinal=0")?
+                        .execute((plain, note))?;
+                }
                 refs(&tx, note, &doc, "")?;
             }
         }
@@ -189,6 +205,7 @@ fn remove(db: &Connection, note: i64) -> Result<()> {
         "DELETE FROM ft WHERE rowid IN (SELECT rowid FROM blocks WHERE note=?)",
         "DELETE FROM blocks WHERE note=?",
         "DELETE FROM incoming WHERE note=?",
+        "DELETE FROM anchors WHERE note=?",
         "DELETE FROM labels WHERE note=?",
     ] {
         db.prepare_cached(statement)?.execute([note])?;
@@ -205,8 +222,8 @@ fn refs(db: &Connection, note: i64, node: &Value, owner: &str) -> Result<()> {
     if kind(node) == "NodeDocument" {
         if let Some(tags) = node["Properties"]["tags"].as_str() {
             for label in decode(tags).split(',').filter(|s| !s.is_empty()) {
-                db.prepare_cached("INSERT OR IGNORE INTO labels VALUES(?,?)")?
-                    .execute((note, label))?;
+                db.prepare_cached("INSERT INTO labels VALUES(?,?,?,?)")?
+                    .execute((note, label, owner, "tag"))?;
             }
         }
     } else if kind(node) == "NodeTextMark" {
@@ -216,8 +233,8 @@ fn refs(db: &Connection, note: i64, node: &Value, owner: &str) -> Result<()> {
                 .is_some_and(|s| s.split_whitespace().any(|v| v == t))
         };
         if has("tag") {
-            db.prepare_cached("INSERT OR IGNORE INTO labels VALUES(?,?)")?
-                .execute((note, siyuan::mark_text(node)))?;
+            db.prepare_cached("INSERT INTO labels VALUES(?,?,?,?)")?
+                .execute((note, siyuan::mark_text(node), owner, "textmark tag"))?;
         }
         let target = if has("a") {
             node["TextMarkAHref"]
@@ -230,6 +247,15 @@ fn refs(db: &Connection, note: i64, node: &Value, owner: &str) -> Result<()> {
             None
         };
         if let Some(target) = target {
+            if !has("a") {
+                db.prepare_cached("INSERT INTO anchors VALUES(?,?,?,?)")?
+                    .execute((
+                        note,
+                        target,
+                        owner,
+                        node["TextMarkTextContent"].as_str().unwrap_or_default(),
+                    ))?;
+            }
             db.prepare_cached("INSERT INTO incoming VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET is_ref=max(is_ref,excluded.is_ref)")?
                 .execute((note, target, owner,!has("a")))?;
         }
@@ -328,7 +354,7 @@ impl<'a> Block<'a> {
             *value = json!(ial(value.as_str().unwrap_or_default()));
         }
         let block = db
-            .prepare_cached("INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?
+            .prepare_cached("INSERT INTO blocks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")?
             .insert(params![
                 note,
                 ordinal,
@@ -344,7 +370,8 @@ impl<'a> Block<'a> {
                 self.tag,
                 self.content,
                 self.first,
-                fields.to_string()
+                fields.to_string(),
+                plain_override(node, &self.content)
             ])?;
         // The native BM25 document length includes IAL and first-leaf
         // text even though neither is a public search column. Represent
@@ -363,4 +390,41 @@ impl<'a> Block<'a> {
         ])?;
         Ok(())
     }
+}
+
+// A mention must occur in visible ordinary text. Keep an alternative only
+// where the searchable representation includes links, code, URLs or math.
+fn append_plain(node: &Value, out: &mut String) {
+    match kind(node) {
+        "NodeText" => out.push_str(node["Data"].as_str().unwrap_or_default()),
+        "NodeTextMark"
+            if !node["TextMarkType"]
+                .as_str()
+                .unwrap_or_default()
+                .split_whitespace()
+                .any(|t| {
+                    matches!(
+                        t,
+                        "block-ref" | "a" | "code" | "inline-math" | "tag" | "file-annotation-ref"
+                    )
+                }) =>
+        {
+            out.push_str(&siyuan::mark_text(node))
+        }
+        "NodeTextMark" | "NodeCodeSpan" | "NodeLink" | "NodeImage" | "NodeInlineMath"
+        | "NodeInlineHTML" | "NodeBlockRef" => out.push('\0'),
+        _ => {
+            for n in children(node) {
+                append_plain(n, out)
+            }
+        }
+    }
+}
+fn plain_override(node: &Value, content: &str) -> Option<String> {
+    if !matches!(kind(node), "NodeHeading" | "NodeParagraph" | "NodeTable") {
+        return None;
+    }
+    let mut out = String::new();
+    append_plain(node, &mut out);
+    (out != content).then_some(out)
 }
