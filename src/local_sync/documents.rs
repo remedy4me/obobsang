@@ -151,22 +151,13 @@ impl Ids {
 pub(super) fn collect(
     db: &Connection,
     workspace: i64,
+    books: &BTreeMap<String, i64>,
     source: Scan,
     affected: bool,
     hash: &mut Sha256,
     preview: &mut Preview,
 ) -> Result<(Vec<Job>, bool, HashSet<Hash>)> {
     let mut originals = existing(db, workspace, hash)?;
-    let books = db
-        .prepare("SELECT source_path,id FROM books WHERE workspace=? ORDER BY id")?
-        .query_map([workspace], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-        })?
-        .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
-    for (path, id) in &books {
-        field(hash, path.as_bytes());
-        hash.update(id.to_le_bytes());
-    }
     let mut changes = Vec::new();
     let mut ids = Ids::default();
     let mut docs = source.docs.into_iter().collect::<Vec<_>>();

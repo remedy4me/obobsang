@@ -44,7 +44,7 @@ pub(super) fn query(db: &Connection, path: &str, body: &Value) -> Result<Value> 
     }
 
     let mut stmt = db.prepare_cached(
-        "SELECT b.id,b.name,b.workspace IS NOT NULL,r.data
+        "SELECT b.id,b.name,b.workspace IS NOT NULL,coalesce(r.edited,r.data)
          FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
              AND r.path=b.source_path||'/.siyuan/conf.json'
          WHERE b.source_path=? LIMIT 2",

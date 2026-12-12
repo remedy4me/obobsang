@@ -358,7 +358,7 @@ impl Store {
         // original paths to keep the imported snapshot traceable.
         let mut q = self.0.prepare(
             "WITH files AS (
-                 SELECT r.id,r.path,length(r.data) AS bytes,b.source_path,
+                 SELECT r.id,r.path,length(coalesce(r.edited,r.data)) AS bytes,b.source_path,
                         instr(r.path,'/assets/') AS marker
                  FROM resources r JOIN books b ON r.workspace=b.workspace WHERE b.id=?1
              )
@@ -397,7 +397,8 @@ impl Store {
             "SELECT source_path,CAST(source AS BLOB) FROM notes
     WHERE book IN (SELECT id FROM books WHERE workspace=?1) AND source_path IS NOT NULL {initial}
     UNION ALL SELECT path,data FROM resources WHERE workspace=?1
-    AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json') AND length(data)=0 AND edited IS NOT NULL)"
+    AND NOT ((path GLOB 'storage/riff/v2/writers/*/segments/*.json' OR path='storage/riff/v2/manifest.json'
+              OR path GLOB '*/.siyuan/conf.json') AND length(data)=0 AND edited IS NOT NULL)"
         ))?;
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {

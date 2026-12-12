@@ -20,6 +20,7 @@ pub mod math_edit;
 pub mod mcp;
 pub mod md_import;
 pub mod navigation;
+mod notebook;
 pub mod ocr;
 pub mod ocr_cache;
 pub mod ocr_engine;
@@ -209,20 +210,6 @@ impl Store {
             })
         })?
         .collect::<rusqlite::Result<_>>()?)
-    }
-    pub fn add_book(&self, name: &str) -> Result<i64> {
-        let name = name.trim();
-        if name.is_empty() || name.contains('\0') || name.chars().count() > 80 {
-            return Err(Error::Invalid("请输入 1 到 80 字的笔记本名称"));
-        }
-        if self
-            .0
-            .execute("INSERT OR IGNORE INTO books(name,source_path) VALUES(?,strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7)))", [name])?
-            == 0
-        {
-            return Err(Error::Invalid("笔记本名称已存在"));
-        }
-        Ok(self.0.last_insert_rowid())
     }
     pub fn list(
         &self,

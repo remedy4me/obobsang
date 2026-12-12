@@ -31,7 +31,7 @@ pub(super) fn notebook(db: &Connection, id: &str) -> Result<Book> {
         return Err(INVALID_ID);
     }
     let mut stmt = db.prepare_cached(
-        "SELECT b.id,b.name,coalesce(json_extract(CAST(r.data AS TEXT),'$.closed'),0)
+        "SELECT b.id,b.name,coalesce(json_extract(CAST(coalesce(r.edited,r.data) AS TEXT),'$.closed'),0)
          FROM books b LEFT JOIN resources r ON r.workspace=b.workspace
          AND r.path=b.source_path||'/.siyuan/conf.json'
          WHERE b.source_path=? LIMIT 2",

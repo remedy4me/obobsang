@@ -358,19 +358,38 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
         return Err(Error::Invalid("请选择最初导入的源目录"));
     }
     let mut source = Scan::source(&root)?;
-    let books = db
-        .prepare("SELECT source_path FROM books WHERE workspace=?")?
-        .query_map([workspace], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-    if source.books.is_disjoint(&books) {
-        return Err(Error::Invalid("源目录没有与导入时匹配的笔记本"));
-    }
     let mut hash = Sha256::new();
-    hash.update(b"obobsang/local-sync/selection/v1");
+    hash.update(b"obobsang/local-sync/selection/v2");
     hash.update(fingerprint);
     hash.update(book.to_le_bytes());
     hash.update(workspace.to_le_bytes());
     hash.update([saved.is_some() as u8]);
+    // Only a configuration present in the immutable snapshot establishes
+    // provenance. A local book can later collide with a new source folder.
+    let mut books = BTreeMap::new();
+    {
+        let mut stmt = db.prepare(
+            "SELECT b.source_path,b.id,b.name,length(r.data)>0 FROM books b
+             JOIN resources r ON r.workspace=b.workspace AND r.path=b.source_path||'/.siyuan/conf.json'
+             WHERE b.workspace=? ORDER BY b.id",
+        )?;
+        let mut rows = stmt.query([workspace])?;
+        while let Some(row) = rows.next()? {
+            let path: String = row.get(0)?;
+            let id: i64 = row.get(1)?;
+            let imported: bool = row.get(3)?;
+            field(&mut hash, path.as_bytes());
+            hash.update(id.to_le_bytes());
+            field(&mut hash, row.get::<_, String>(2)?.as_bytes());
+            hash.update([imported as u8]);
+            if imported && books.insert(path, id).is_some() {
+                return Err(Error::Invalid("导入的笔记本路径重复"));
+            }
+        }
+    }
+    if !books.keys().any(|path| source.books.contains(path)) {
+        return Err(Error::Invalid("源目录没有与导入时匹配的笔记本"));
+    }
     for (path, digest) in source
         .docs
         .values()
@@ -412,11 +431,21 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
             } else {
                 r.get::<_, bool>(3)?
             };
-            let original = Hash::from(Sha256::digest(
-                r.get_ref(1)?
-                    .as_blob()
-                    .map_err(|_| Error::Invalid("资源数据无效"))?,
-            ));
+            let bytes = r
+                .get_ref(1)?
+                .as_blob()
+                .map_err(|_| Error::Invalid("资源数据无效"))?;
+            // A local-only configuration still affects the token above.
+            // Leave any incoming file of the same name in the additions list.
+            if local
+                && bytes.is_empty()
+                && name
+                    .split_once('/')
+                    .is_some_and(|(_, rest)| rest == ".siyuan/conf.json")
+            {
+                continue;
+            }
+            let original = Hash::from(Sha256::digest(bytes));
             hash.update(original);
             let incoming = source.resources.remove(&name);
             identical &= incoming == Some(original);
@@ -450,8 +479,15 @@ fn plan(db: &Connection, book: i64, path: &Path) -> Result<Plan> {
         );
     }
 
-    let (jobs, matching, offered) =
-        documents::collect(db, workspace, source, affected, &mut hash, &mut preview)?;
+    let (jobs, matching, offered) = documents::collect(
+        db,
+        workspace,
+        &books,
+        source,
+        affected,
+        &mut hash,
+        &mut preview,
+    )?;
     identical &= matching;
     if preview.binding && !identical {
         return Err(Error::Invalid(

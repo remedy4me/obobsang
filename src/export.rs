@@ -184,13 +184,8 @@ impl Store {
                 )?;
                 path
             };
-            let config =
-                serde_json::json!({"name":name,"closed":false,"encrypted":false,"boxCrypt":null});
-            write_file(
-                output,
-                &format!("{folder}/.siyuan/conf.json"),
-                config.to_string().as_bytes(),
-            )?;
+            let config = crate::notebook::new_config(&name, 0);
+            write_file(output, &format!("{folder}/.siyuan/conf.json"), &config)?;
             self.write_book(book, &folder, output, &mut moved)?;
         }
         if let Some(bytes) = order {

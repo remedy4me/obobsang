@@ -96,7 +96,7 @@ impl Store {
         }
         let config: Option<Vec<u8>> = tx
             .query_row(
-                "SELECT data FROM resources r JOIN books b ON b.workspace=r.workspace
+                "SELECT coalesce(r.edited,r.data) FROM resources r JOIN books b ON b.workspace=r.workspace
        WHERE b.id=? AND r.path=b.source_path||'/.siyuan/conf.json'",
                 [book],
                 |r| r.get(0),
@@ -120,7 +120,8 @@ impl Store {
         let default = r#"/daily note/{{now | date "2006/01"}}/{{now | date "2006-01-02"}}"#;
         let parts = layout(conf["dailyNoteSavePath"].as_str().unwrap_or(default), date)?;
         let mut parent = None;
-        for title in parts {
+        let depth = parts.len();
+        for (level, title) in parts.into_iter().enumerate() {
             let mut stmt = tx.prepare(
                 "SELECT id FROM notes WHERE book=? AND parent IS ? AND title=? AND trash=0 LIMIT 2",
             )?;
@@ -134,7 +135,14 @@ impl Store {
                         "INSERT INTO notes(book,parent,title,body) VALUES(?,?,?,'')",
                         params![book, parent, title],
                     )?;
-                    tx.last_insert_rowid()
+                    let inserted = tx.last_insert_rowid();
+                    // Path APIs require a native ID for each ancestor. Only
+                    // materialize new empty parents; never convert existing
+                    // plain-text notes or rewrite imported structures here.
+                    if level + 1 < depth {
+                        self.document(inserted, 1)?;
+                    }
+                    inserted
                 }
                 _ => return Err(Error::Invalid("存在同名日记路径，请先处理重复文档")),
             });

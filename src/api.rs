@@ -311,7 +311,7 @@ fn notebooks(db: &Connection, body: &Value) -> Result<Value> {
         }
     }
     let mut stmt = db.prepare(
-        "SELECT coalesce(b.source_path,'local-'||b.id),b.name,r.data
+        "SELECT coalesce(b.source_path,'local-'||b.id),b.name,coalesce(r.edited,r.data)
       FROM books b LEFT JOIN resources r ON b.workspace=r.workspace
       AND r.path=b.source_path||'/.siyuan/conf.json' ORDER BY b.id",
     )?;
