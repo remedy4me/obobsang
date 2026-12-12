@@ -51,6 +51,7 @@ pub mod rich_title;
 pub mod search;
 mod siyuan;
 pub mod slash;
+pub mod source_block;
 pub mod spaces;
 pub mod tab_heads;
 pub mod table_edit;

@@ -1,3 +1,4 @@
+import {sourceChange,sourcePrediction,storedSource} from "./live-source-model.js";
 import {slash} from "./live-slash.js";
 import {objectChange} from "./live-object.js";
 import {ancestry,bindContainer,describe,indexContainers,outline,spliceRows} from "./live-outline.js";
@@ -20,7 +21,9 @@ export function collectRows(doc, hosts) {
         for (const [i,node] of (parent.Children || []).entries()) {
             if ((parent.Type === "NodeList") !== (node.Type === "NodeListItem")) continue;
             if (!basicBlock(node)) {
-                if (node.ID) walk(node,[...path,i]);
+                const source=storedSource(node,[...path,i],hosts.get(node));
+                if (source) {rows.push(source);byNode.set(node,source);}
+                else if (node.ID) walk(node,[...path,i]);
                 continue;
             }
             if (node.Type==="NodeHeading" && (!Number.isInteger(node.HeadingLevel) ||
@@ -114,7 +117,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
             rows.splice(at,from.length,...to.map(item => item.row));
         }
         for (const {row,nodes,level} of to) {
-            if (level!==undefined) {
+            if (!row.source && level!==undefined) {
                 row.level=level;
                 row.type=level ? "NodeHeading" : "NodeParagraph";
             }
@@ -127,6 +130,8 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     }
     function submit(before, result, sel, coalesce) {
         if (!result.edits.length) return false;
+        if (before.some(row=>row.source) && result.edits.some(edit=>edit.kind!=="source_block"))
+            throw Error("请在源码编辑器里修改代码或公式。");
         const row = before[0];
         const after = result.after ?? [{row,nodes:result.nodes}];
         const frame = {
@@ -137,8 +142,8 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         };
         const last = pending.length > sent && pending.at(-1);
         if (coalesce && last?.typing && last.end.row === row && last.edits.length === 1 &&
-            frame.edits.length === 1 && frame.edits[0].kind === "text" &&
-            last.edits[0].kind === "text" && same(last.edits[0].path,frame.edits[0].path)) {
+            frame.edits.length === 1 && ["text","source_block"].includes(frame.edits[0].kind) &&
+            last.edits[0].kind === frame.edits[0].kind && same(last.edits[0].path,frame.edits[0].path)) {
             frame.before = last.before;
             frame.start = last.start;
             pending.pop();
@@ -191,7 +196,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
         return result && submit([row],result,sel,false);
     }
     function combine(left,right) {
-        if (!left || !right) throw Error("这里没有相邻的段落。");
+        if (!left || !right || left.source || right.source) throw Error("这里没有相邻的段落。");
         if (right.hasTags && right.nodes.some(n=>isTag(n) && !undated.has(n)))
             throw Error("后一段含标签创建时间，不能直接合并。");
         requireId(left);
@@ -226,12 +231,15 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
             }
         }
         const targets = rows.filter(row => changed.has(row));
-        const edits = batch.flatMap(frame => frame.edits);
+        // An insertion that was in flight when typing started may have
+        // acquired its permanent ID. Bind it only when sending this batch.
+        const edits = batch.flatMap(frame => frame.edits.map(edit=>edit.kind==="source_block"
+            ? {...edit,block:frame.start.row.id??null}:edit));
         const first = batch[0].start;
         const point = {path:first.path,offset:first.offset,bias:first.bias};
         try {
             const parents=structural ? targets.map(ancestry) : [];
-            const lines=targets.map(prediction);
+            const lines=targets.map(row=>row.source?sourcePrediction(row):prediction(row));
             parents.forEach((scope,i)=>{lines[i].scope=scope.map(describe);});
             const saved = await send({edits,lines});
             pending.splice(0,sent);
@@ -250,6 +258,7 @@ export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     }
     return {
         rows,type,combine,flush,replay,paste,textRange,structure,
+        source:(row,sel,text,language,point)=>submit([row],sourceChange(row,text,language,point),sel,true),
         slash:(row,sel,action,fields)=>submit([row],slash(row,sel,action,fields,makeScope),sel,false),
         object:(row,sel,value,old)=>submit([row],objectChange(row,sel,value,old),sel,false),
         styleRange:(group,sel,style)=>submit(group,styledRange(group,sel,style),{...sel,first:group[0]},false),

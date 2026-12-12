@@ -1,0 +1,17 @@
+#reader .liveSourceBlock{position:relative}
+#reader .liveSourceBlock > .liveSourceEdit{position:absolute;top:2px;right:5px;border:1px solid var(--line);background:var(--paper);color:var(--muted);font:12px system-ui,sans-serif;padding:4px 8px;opacity:.72}
+#reader .liveSourceEdit::before{content:attr(data-label)}
+#reader .liveSourceBlock:hover > .liveSourceEdit,#reader .liveSourceEdit:focus{opacity:1;color:var(--accent)}
+#liveTools[data-source] > button:not(#liveDone,#liveUndo,#liveRedo){display:none}
+#reader #liveSourcePanel{border:1px solid var(--accent);border-radius:10px;background:var(--side);padding:10px;margin:10px 0;cursor:default;min-width:0;font:14px/1.5 system-ui,sans-serif;white-space:normal}
+#liveSourceBar{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:8px}
+#liveSourceBar :is(button,select,input){font:13px system-ui,sans-serif;flex:none;padding:5px 8px;background:var(--paper)}
+#liveSourceBar input{width:9em}
+#liveSourceBar button[aria-pressed=true]{background:var(--active);color:var(--accent)}
+#liveSourcePanel small{font-size:12px;color:var(--muted)}
+#liveSourcePosition{margin-left:auto}
+#reader #liveSourceText{display:block;font:14px/1.6 ui-monospace,monospace;white-space:pre;overflow:auto;tab-size:4;resize:vertical;min-height:5em;max-height:60vh;width:100%;background:var(--paper);color:var(--ink);padding:10px}
+#liveSourceError{color:#c26b48}
+#liveSourcePreview{border-top:1px solid var(--line);max-height:24vh;overflow:auto;margin:8px 0}
+#reader #liveSourcePreview pre{margin:4px 0}
+#liveObjectMathPreview{overflow:auto;max-height:25vh;text-align:center}

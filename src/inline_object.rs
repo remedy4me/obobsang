@@ -20,6 +20,9 @@ pub struct Patch {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Object {
+    Formula {
+        text: String,
+    },
     Reference {
         target: String,
         subtype: String,
@@ -39,8 +42,9 @@ enum Object {
     Remove,
 }
 
-const BAD: Error =
-    Error::Invalid("请选择普通文字或完整的简单引用、标签或链接。带样式和属性的对象不能直接覆盖");
+const BAD: Error = Error::Invalid(
+    "请选择普通文字或完整的简单引用、标签、链接或公式。带样式和属性的对象不能直接覆盖",
+);
 const DEST: Error = Error::Invalid("目标块不存在、ID 重复或不属于当前工作空间，请重新选择");
 const LABEL: Error = Error::Invalid("文字不能为空，不能含控制字符，且不能超过 4096 字节");
 const URL: Error = Error::Invalid("请输入有效的 http、https、mailto 或思源块链接");
@@ -115,6 +119,12 @@ fn check_target(
     Err(DEST)
 }
 fn editable(n: &Value, style: &str) -> bool {
+    if style == "inline-math" {
+        return n["Type"] == "NodeTextMark"
+            && n["TextMarkType"] == style
+            && n["TextMarkInlineMathContent"].is_string()
+            && n.as_object().is_some_and(|m| m.len() == 3);
+    }
     if n["Type"] != "NodeTextMark"
         || n["TextMarkType"] != style
         || !n["TextMarkTextContent"].is_string()
@@ -164,6 +174,10 @@ impl Patch {
         let block = &paragraph::siblings(root, path, at, at)?[at];
         let nodes = block["Children"].as_array().map_or(&[][..], Vec::as_slice);
         let value = match self.value {
+            Object::Formula { text } => {
+                Some(json!({"Type":"NodeTextMark","TextMarkType":"inline-math",
+                "TextMarkInlineMathContent":crate::math_edit::formula(&text,true)?}))
+            }
             Object::Reference {
                 target,
                 subtype,
@@ -240,7 +254,7 @@ impl Patch {
         // dynamic and a static reference pointing to the same target.
         let separator = || json!({"Type":"NodeText", "Data":" "});
         let same_mark = |a: Option<&Value>, b: Option<&Value>| {
-            let Some(style @ ("a" | "tag" | "block-ref")) =
+            let Some(style @ ("a" | "tag" | "block-ref" | "inline-math")) =
                 a.and_then(|n| n["TextMarkType"].as_str())
             else {
                 return false;

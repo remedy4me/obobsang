@@ -3,6 +3,7 @@
 import {format,join,point,replace,runs,split} from "./live-model.js";
 
 export function siblings(rows) {
+    if (rows.some(row=>row.source)) throw Error("跨段选区不能覆盖代码块或公式块。");
     if (!rows.length || rows.length>256) throw Error("一次最多选择 256 段。");
     const first = rows[0].path;
     for (const [i,row] of rows.entries()) {

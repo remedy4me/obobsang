@@ -1,0 +1,95 @@
+{
+  "ID": "20261228000000-src0000",
+  "Type": "NodeDocument",
+  "Properties": {
+    "id": "20261228000000-src0000",
+    "updated": "20261228000000",
+    "title": "源码块直接编辑验证"
+  },
+  "Children": [
+    {
+      "ID": "20261228000001-src0001",
+      "Type": "NodeCodeBlock",
+      "Properties": {
+        "id": "20261228000001-src0001",
+        "updated": "20261228000001",
+        "custom-keep": "保留"
+      },
+      "Children": [
+        {
+          "Type": "NodeCodeBlockFenceOpenMarker",
+          "Data": "```"
+        },
+        {
+          "Type": "NodeCodeBlockFenceInfoMarker",
+          "CodeBlockInfo": "anM="
+        },
+        {
+          "Type": "NodeCodeBlockCode",
+          "Data": "if (x) {\n中文\n}"
+        },
+        {
+          "Type": "NodeCodeBlockFenceCloseMarker",
+          "Data": "```"
+        }
+      ],
+      "IsFencedCodeBlock": true
+    },
+    {
+      "ID": "20261228000002-src0002",
+      "Type": "NodeBlockquote",
+      "Properties": {
+        "id": "20261228000002-src0002",
+        "updated": "20261228000002"
+      },
+      "Children": [
+        {
+          "Type": "NodeBlockquoteMarker",
+          "Data": ">"
+        },
+        {
+          "ID": "20261228000003-src0003",
+          "Type": "NodeMathBlock",
+          "Properties": {
+            "id": "20261228000003-src0003",
+            "updated": "20261228000003"
+          },
+          "Children": [
+            {
+              "Type": "NodeMathBlockOpenMarker"
+            },
+            {
+              "Type": "NodeMathBlockContent",
+              "Data": "\\frac{a}{b}"
+            },
+            {
+              "Type": "NodeMathBlockCloseMarker"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "20261228000004-src0004",
+      "Type": "NodeParagraph",
+      "Properties": {
+        "id": "20261228000004-src0004",
+        "updated": "20261228000004"
+      },
+      "Children": [
+        {
+          "Type": "NodeText",
+          "Data": "正文"
+        },
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "block-ref",
+          "TextMarkBlockRefID": "20261228000001-src0001",
+          "TextMarkBlockRefSubtype": "s",
+          "TextMarkTextContent": "例子"
+        }
+      ]
+    }
+  ],
+  "Spec": "2"
+}

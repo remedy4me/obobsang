@@ -2322,6 +2322,15 @@ fn main() {
                     .eval(include_str!("../tests/slash_desktop.js"))
                     .unwrap();
                 window
+                    .eval(format!(
+                        "window.testSource={};",
+                        include_str!("../tests/fixtures/source.sy")
+                    ))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/source_desktop.js"))
+                    .unwrap();
+                window
                     .eval(include_str!("../tests/table_spans_desktop.js"))
                     .unwrap();
                 window

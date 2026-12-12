@@ -1,3 +1,4 @@
+import {sourceEditor} from "./live-source.js";
 import {slashTrigger} from "./live-slash.js";
 import {openSlashMenu} from "./live-slash-menu.js";
 import {objectValue,selectedText,trigger} from "./live-object.js";
@@ -18,10 +19,30 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     let model, current, composition, hosts, atoms, outline, lastPoint;
     let history = [], future = [], known, armed, generation = 0;
     const styles = [...tools.querySelectorAll("[data-style]")];
-    const active = () => current && !reader.closest("[inert]") && !document.querySelector("dialog[open]");
+    const active = () => current && !current.source && !reader.closest("[inert]") && !document.querySelector("dialog[open]");
     let selecting=false, view;
     const selection=()=>readRange(model,hosts);
     const clipboard=transfer({api,reader,notify,active,selection,get:()=>({model,current,composition,generation})});
+    function bindHost(row) {
+        row.host.dataset.liveLine="";
+        hosts.set(row.host,row);
+    }
+    const source=sourceEditor({
+        render:raw=>view.makeScope(raw),bind:bindHost,reschedule:changed,notify,
+        open:row=>{
+            if (!composition && !selecting && !reader.closest("[inert]") && source.valid() && model?.rows.includes(row))
+                activate(row);
+        },
+        change:(row,before,text,language,after)=>{
+            if (row===current) model.source(row,before,text,language,after);
+        },
+        exit:finish,history:back=>safe(()=>historyStep(back)),
+        move:down=>{
+            if (!source.valid()) return;
+            const next=model.rows[model.rows.indexOf(current)+(down?1:-1)];
+            if (next) activate(next,down?0:prepare(next).runs.at(-1).end);
+        }
+    });
     const structure=$("liveStructure"), options=$("liveStructureTools");
     const actions=[...options.querySelectorAll("[data-outline]")];
     function layoutMenu(show) {
@@ -78,7 +99,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (seed.includes("\n")) throw Error("请选择单行文字。");
         clipboard.cancel();
         armed=null;
-        openPicker({api,origin:{note:id,source:row.id||""},kind,old,seed,jump:view.jump,
+        openPicker({api,origin:{note:id,source:row.id||""},kind,old,seed,jump:view.jump,renderMark:view.renderMark,
             apply:value=>{
                 if (note()?.id!==id || version!==generation || row!==current || composition || reader.closest("[inert]"))
                     throw Error("正文已变化，请重新选择。");
@@ -166,6 +187,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         redo.disabled = !model?.redo && (!future.length || model?.dirty);
         open.hidden = !model || !!current;
         tools.hidden = !current;
+        tools.toggleAttribute("data-source",!!current?.source);
     }
     function clearHistory() {
         history = [];
@@ -177,9 +199,12 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (selecting) rangeMode(false);
         clipboard.cancel();
         armed = null;
-        current?.host.removeAttribute("contenteditable");
-        current?.host.removeAttribute("role");
-        current?.host.removeAttribute("aria-multiline");
+        if (current?.source) source.leave();
+        else {
+            current?.host.removeAttribute("contenteditable");
+            current?.host.removeAttribute("role");
+            current?.host.removeAttribute("aria-multiline");
+        }
         current = null;
         layoutMenu(false);
     }
@@ -196,8 +221,18 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         $("liveFailure").hidden = true;
     }
     function activate(row,offset=0,bias) {
-        if (!row || composition) return;
+        if (!row || composition || source.composing) return;
         prepare(row);
+        if (row.source) {
+            if (row!==current || selecting) {
+                off();
+                current=row;
+                buttons();
+            }
+            source.activate(row,offset,bias);
+            lastPoint={path:row.path,offset,bias};
+            return;
+        }
         if (row !== current || selecting) {
             off();
             capture(row,atoms);
@@ -225,6 +260,13 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             row.host.remove();
         }
         for (const [i,{row}] of to.entries()) {
+            if (row.source) {
+                if (row!==current) {
+                    source.decorate(row);
+                    bindHost(row);
+                }
+                continue;
+            }
             const tag=row.level ? "h"+row.level : "p";
             if (row.host.localName!==tag) {
                 if (row===current) off();
@@ -262,8 +304,8 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         atoms = new WeakMap();
         outline = view.updateHeading;
         for (const row of rows) {
-            row.host.dataset.liveLine = "";
-            hosts.set(row.host,row);
+            if (row.source) source.decorate(row);
+            bindHost(row);
         }
         model = session(rows,{makeScope:view.makeScope,bindScope:view.bindScope,makeHost:level => document.createElement(level ? "h"+level : "p"),render,changed:() => {
             generation++;
@@ -284,6 +326,20 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     function enter(event) {
         const row = target(event);
         if (!row || row === current) return;
+        if (!source.valid()) {event.preventDefault();return;}
+        if (row.source) {
+            const sel=getSelection();
+            if (row.source==="math" && event.target.closest(".formula-display")) return;
+            let offset=0;
+            if (sel?.focusNode && row.host.contains(sel.focusNode)) {
+                const range=document.createRange();
+                range.selectNodeContents(row.host);
+                range.setEnd(sel.focusNode,sel.focusOffset);
+                offset=range.toString().length;
+            }
+            event.preventDefault();
+            return activate(row,offset);
+        }
         const pos = clickPoint(row,event);
         event.preventDefault();
         activate(row,pos.offset,pos.bias);
@@ -306,6 +362,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     // Retain a native caret while the system input method owns the DOM.
     // Only its final plain candidate is applied to the original model range.
     function owns(event) {
+        if (current?.source) return false;
         if (selecting) return !!current && reader.contains(event.target);
         return current && (event.target === current.host ||
             current.host.contains(event.target) && !event.target.closest(interactive));
@@ -376,7 +433,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         for (const button of styles) button.setAttribute("aria-pressed",String(marks.includes(button.dataset.style)));
     }
     document.addEventListener("selectionchange",() => {
-        if (!current || composition || document.activeElement !== current.host) return;
+        if (!current || current.source || composition || document.activeElement !== current.host) return;
         try {
             const sel = read(current);
             if (armed && !typingAt(sel)) armed = null;
@@ -422,7 +479,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         }
     }
     function historyStep(back) {
-        if (!current || composition) return;
+        if (!current || composition || source.composing) return;
         if (model.replay(back)) return;
         if (model.busy || (back ? history.length : future.length && !model.dirty)) replay(back);
     }
@@ -430,7 +487,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         if (!owns(event) || !active() || composition || event.isComposing || event.keyCode === 229) return;
         const key = event.key.toLowerCase(), combo = event.ctrlKey || event.metaKey;
         if (event.altKey) {
-            const kind={r:"reference",t:"tag",k:"link"}[/^Key[RTK]$/.test(event.code)?event.code[3].toLowerCase():key];
+            const kind={r:"reference",t:"tag",k:"link",m:"formula"}[/^Key[RTKM]$/.test(event.code)?event.code[3].toLowerCase():key];
             if (combo && (kind || key==="/" || event.code==="Slash") && !selecting && !event.getModifierState?.("AltGraph")) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -516,7 +573,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     $("liveRetry").onclick = finish;
 
     async function flush() {
-        if (composition) throw Error("请先完成输入法选字。");
+        if (composition || source.composing) throw Error("请先完成输入法选字。");
         if (!model?.dirty) return;
         const {id,revision} = note();
         if (known !== revision) clearHistory();
@@ -553,7 +610,8 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     return {bind,reset,stop,flush,restore,clearHistory,
         get dirty() { return !!model?.dirty; },
         get generation() { return generation; },
-        get composing() { return !!composition; },
+        plainText:()=>source.copy(reader),
+        get composing() { return !!composition || source.composing; },
         failed(text) {
             $("liveReason").textContent = text;
             $("liveFailure").hidden = false;

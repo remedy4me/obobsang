@@ -27,7 +27,7 @@ export function suggestions(api,origin,kind,receive) {
     };
 }
 
-const labels={reference:"块引用",tag:"标签",link:"链接"};
+const labels={formula:"行内公式",reference:"块引用",tag:"标签",link:"链接"};
 const kinds={NodeDocument:"文档",NodeParagraph:"段落",NodeHeading:"标题",NodeList:"列表",
     NodeListItem:"列表项",NodeCodeBlock:"代码",NodeBlockquote:"引述",NodeTable:"表格",NodeMathBlock:"公式"};
 function element(parent,tag,id,text) {
@@ -45,9 +45,10 @@ function field(parent,id,text,value="",placeholder="") {
     input.value=value;
     return input;
 }
-export function openPicker({api,origin,kind,old,seed,apply,jump,resume}) {
+export function openPicker({api,origin,kind,old,seed,apply,jump,resume,renderMark}) {
     if (document.getElementById("liveObjectDialog")) return;
-    const ref=kind==="reference",tag=kind==="tag";
+    const ref=kind==="reference",tag=kind==="tag",math=kind==="formula";
+    let timer;
     const panel=element(document.body,"dialog","liveObjectDialog");
     const header=element(panel,"header");
     element(header,"h3","liveObjectTitle",(old?"编辑":"插入")+labels[kind]);
@@ -80,6 +81,20 @@ export function openPicker({api,origin,kind,old,seed,apply,jump,resume}) {
                 sync();
             };
         }
+    } else if (math) {
+        input=field(panel,"liveObjectText","行内 LaTeX 源码",old?.text??seed,"无需两侧的 $");
+        const preview=element(panel,"div","liveObjectMathPreview");
+        input.oninput=()=>{
+            clearTimeout(timer);
+            timer=setTimeout(()=>{
+                if (!panel.open || composing) return;
+                preview.replaceChildren();
+                if (input.value.trim() && input.value.length<=32768) preview.append(renderMark({
+                    Type:"NodeTextMark",TextMarkType:"inline-math",TextMarkInlineMathContent:input.value
+                }));
+            },160);
+        };
+        input.oninput();
     } else {
         text=field(panel,"liveObjectText","显示文字",old?.text??seed);
         url=field(panel,"liveObjectHref","链接地址",old?.href??"","https://、http://、mailto:、siyuan://blocks/");
@@ -105,6 +120,7 @@ export function openPicker({api,origin,kind,old,seed,apply,jump,resume}) {
     const confirm=element(footer,"button","liveObjectApply",old?"应用":"插入");
     function close(reason) {
         if (!panel.open) return;
+        clearTimeout(timer);
         search?.cancel();
         panel.close();
         panel.remove();
@@ -121,6 +137,7 @@ export function openPicker({api,origin,kind,old,seed,apply,jump,resume}) {
     confirm.onclick=()=>{
         if (ref && selected) save({kind,target:selected.id,text:text.value.trim(),subtype:subtype.value});
         else if (tag) save({kind,text:input.value.trim()});
+        else if (math) save({kind,text:input.value});
         else if (!ref) save({kind,text:text.value.trim()||url.value.trim(),href:url.value.trim(),title:title.value});
     };
     function sync() {
@@ -171,7 +188,7 @@ export function openPicker({api,origin,kind,old,seed,apply,jump,resume}) {
     panel.addEventListener("compositionstart",()=>{composing=true;});
     panel.addEventListener("compositionend",e=>{
         composing=false;
-        if (e.target===input) search?.search(input.value);
+        if (e.target===input) input.oninput?.();
     });
     panel.onkeydown=e=>{
         if (composing || e.isComposing || e.keyCode===229) return;

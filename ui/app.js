@@ -532,7 +532,7 @@ $("copy").onclick = () => queue(async () => {
     $("editor").inert = true;
     try {
         const data = draft();
-        if (live.dirty) data.body = $("reader").innerText;
+        if (live.dirty) data.body = live.plainText();
         data.title = (data.title || "无标题") + "（副本）";
         const id = await api("create", {book: note.book, draft: data});
         await show(id);

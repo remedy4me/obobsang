@@ -68,7 +68,7 @@ fn inline(nodes: &[Value], heading: bool) -> Result<()> {
     Ok(())
 }
 
-fn identity(block: &Value) -> Result<&str> {
+pub(crate) fn identity(block: &Value) -> Result<&str> {
     let id = block["ID"]
         .as_str()
         .filter(|s| !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control()))
@@ -86,7 +86,7 @@ fn identity(block: &Value) -> Result<&str> {
 
 // Children indices count structural markers. Do not unwrap lists, treat
 // table projections as real blocks, or cross a list item boundary.
-fn container(parent: &Value, node: &Value) -> Result<()> {
+pub(crate) fn container(parent: &Value, node: &Value) -> Result<()> {
     let nodes = children(node)?;
     let kind = node["Type"].as_str().ok_or_else(invalid)?;
     if (parent["Type"] == "NodeList") != (kind == "NodeListItem") {

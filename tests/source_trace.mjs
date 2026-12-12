@@ -1,0 +1,24 @@
+import {readFileSync} from "node:fs";
+import {collectRows,prepare,session} from "../ui/live-session.js";
+const source=JSON.parse(readFileSync(new URL("fixtures/source.sy",import.meta.url)));
+const host=()=>({dataset:{}});
+const model=session(collectRows(source,{get:host}).map(prepare),{makeHost:host,makeScope:host,render(){},changed(){}});
+const [code,math,anchor]=model.rows;
+const pos=start=>({start,end:start});
+const write=(row,text,lang="")=>model.source(row,pos(0),text,lang,pos(text.length));
+write(code,'println!("<&>");\n// 中文 & emoji 🌱',"rust");
+write(math,"\\sqrt{x} < y \\le 5");
+model.slash(anchor,pos(0),"code",{language:"",source:"draft"});
+write(model.rows[2],"print('保留')","python");
+model.slash(anchor,pos(0),"math",{source:"y"});
+write(model.rows[3],"y^2");
+model.type(anchor,pos(0),"补充");
+model.object(anchor,pos(4),{kind:"formula",text:"x"});
+const part=anchor.runs.find(p=>p.node?.TextMarkType==="inline-math");
+model.object(anchor,pos(4),{kind:"formula",text:"a < b"},part);
+const batches=[];
+await model.flush(request=>{
+    batches.push(request);
+    return {ids:request.lines.map(l=>l.id)};
+});
+console.log(JSON.stringify(batches));

@@ -14,6 +14,7 @@ pub struct Line {
     level: Option<u8>,
     scope: Option<Vec<Scope>>,
     parts: Vec<(String, Option<String>, Option<String>)>,
+    source: Option<crate::source_block::Source>,
 }
 
 #[derive(Debug, Serialize)]
@@ -94,6 +95,12 @@ fn visible(node: &Value) -> Result<String> {
 }
 
 fn verify(root: &Value, line: &Line) -> Result<Option<String>> {
+    if let Some(source) = &line.source {
+        if !line.parts.is_empty() || line.level.is_some() {
+            return Err(mismatch());
+        }
+        return Ok(Some(source.verify(root, &line.path, line.id.as_deref())?));
+    }
     let block = paragraph_at(root, &line.path)?;
     let id = block["ID"].as_str();
     let actual = if block["Type"] == "NodeHeading" {
@@ -190,7 +197,8 @@ pub(crate) fn check(root: &Value, edit: &Edit) -> Result<()> {
         Edit::PasteRich { insertion } => {
             paragraph_at(root, &insertion.path)?;
         }
-        Edit::InsertInline { .. }
+        Edit::SourceBlock { .. }
+        | Edit::InsertInline { .. }
         | Edit::SplitBlock { .. }
         | Edit::SplitNested { .. }
         | Edit::JoinPrevious { .. }

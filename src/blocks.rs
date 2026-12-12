@@ -44,6 +44,11 @@ pub(crate) fn is_block(n: &Value) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    SourceBlock {
+        path: Vec<usize>,
+        block: Option<String>,
+        value: crate::source_block::Source,
+    },
     Slash {
         path: Vec<usize>,
         command: crate::slash::Command,
@@ -445,6 +450,12 @@ impl Store {
                 command:
                     crate::slash::Command::Code { source, .. } | crate::slash::Command::Math { source },
                 ..
+            }
+            | Edit::SourceBlock {
+                value:
+                    crate::source_block::Source::Code { text: source, .. }
+                    | crate::source_block::Source::Math { text: source },
+                ..
             } = edit
             {
                 source_budget = source_budget
@@ -503,6 +514,10 @@ impl Store {
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::SourceBlock { path, block, value } if live => {
+                    value.apply(&mut root, &path, block.as_deref(), &inserted, &now)?
+                }
+                Edit::SourceBlock { .. } => return Err(invalid()),
                 Edit::Slash { path, command } if live => {
                     if let Some(key) = command.apply(&tx, &mut root, &path, &now)? {
                         inserted.push(key);

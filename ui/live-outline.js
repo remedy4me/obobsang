@@ -52,7 +52,7 @@ export function bindContainer(s,id,bind) {
         s.id=id;
         if (s.generated) {
             s.raw.ID=id;
-            bind?.(s.host,s.raw);
+            bind?.(host(s),s.raw);
         }
     }
 }
@@ -239,10 +239,10 @@ function plan(line,change,newLine,make) {
 const shortcuts=new Map([["-","bullet"],["*","bullet"],["+","bullet"],["1.","number"],["[ ]","task"],["[x]","done"],["[X]","done"],[">","quote"]]);
 // Non-editable siblings still occupy native paths. Include them in the
 // same layout undo plan as list wrappers, without adding a fake text row.
-export function beforeRow(row,raw,make) {
+export function beforeRow(row,raw,make,source) {
     const part=slot(row);
     if (!part.parent) invalid();
-    const inserted={raw,host:make?.(raw),generated:true};
+    const inserted=source ? Object.assign(slot(source),{raw,generated:true}) : {raw,host:make?.(raw),generated:true};
     const layout=plan(part,{action:"insertBefore"},inserted,make);
     return {layout,inserted};
 }

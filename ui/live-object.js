@@ -6,8 +6,8 @@ import {inline,richRange} from "./live-range.js";
 const validId=/^\d{14}-[a-z0-9]{7}$/;
 const size=s=>new TextEncoder().encode(s).length;
 const control=/[\u0000-\u001f\u007f-\u009f]/;
-const styles={reference:"block-ref",tag:"tag",link:"a"};
-const fail=()=>{throw Error("请选择普通文字或完整的简单引用、标签或链接。");};
+const styles={formula:"inline-math",reference:"block-ref",tag:"tag",link:"a"};
+const fail=()=>{throw Error("请选择普通文字或完整的简单引用、标签、链接或公式。");};
 
 export function validTag(text) {
     return typeof text==="string" && size(text)<=1024 && !control.test(text) &&
@@ -25,6 +25,9 @@ function validLink(href) {
 }
 export function objectValue(part) {
     const n=part?.node;
+    if (part?.atomic && !part.ial && n?.Type==="NodeTextMark" && n.TextMarkType==="inline-math"
+        && Object.keys(n).length===3 && typeof n.TextMarkInlineMathContent==="string" && !/[\r\n]/.test(n.TextMarkInlineMathContent))
+        return {kind:"formula",text:n.TextMarkInlineMathContent};
     if (!part?.atomic || part.ial || n?.Type!=="NodeTextMark" || typeof n.TextMarkTextContent!=="string") return;
     const text=n.TextMarkTextContent;
     if (control.test(text)) return;
@@ -47,6 +50,11 @@ export function selectedText(row,sel) {
 function check(value) {
     const {kind,text}=value;
     if (kind==="remove") return;
+    if (kind==="formula") {
+        if (!text?.trim() || /[\x00-\x08\x0a-\x1f\x7f-\x9f]/.test(text) || size(text)>32768)
+            throw Error("行内公式需为单行 LaTeX，最多 32 KiB。");
+        return;
+    }
     if (kind==="text") {
         if (typeof text!=="string" || text.includes("\0") || size(text)>65536) fail();
         return;
@@ -62,7 +70,7 @@ function check(value) {
 // Match the native space separator used by the Rust projection.
 function separate(nodes,at) {
     const style=nodes[at]?.TextMarkType;
-    if (["a","block-ref","tag"].includes(style) && nodes[at-1]?.TextMarkType===style) {
+    if (["a","block-ref","tag","inline-math"].includes(style) && nodes[at-1]?.TextMarkType===style) {
         nodes.splice(at,0,{Type:"NodeText",Data:" "});
         return 1;
     }

@@ -1,3 +1,4 @@
+import {generatedSource} from "./live-source-model.js";
 // Structural actions never consume the anchor's rich inline runs.
 import {point} from "./live-model.js";
 import {beforeRow,context,outline} from "./live-outline.js";
@@ -81,6 +82,8 @@ export function slash(row,sel,id,fields={},makeScope) {
     if (wrappers.has(id)) return outline(row,sel,id,makeScope);
     if (id==="paragraph" || /^h[1-6]$/.test(id)) return heading(row,sel,Number(id[1])||0);
     const [command,raw]=payload(id,fields);
-    return {...beforeRow(row,raw,makeScope),nodes:row.nodes,offset:sel.start,bias:sel.bias,
+    const source=id==="divider"?null:generatedSource(raw,makeScope?.(raw));
+    const after=source?[{row:source,nodes:source.nodes},{row,nodes:row.nodes}]:undefined;
+    return {...beforeRow(row,raw,makeScope,source),after,nodes:row.nodes,offset:sel.start,bias:sel.bias,
         edits:[{kind:"slash",path:row.path,command}]};
 }

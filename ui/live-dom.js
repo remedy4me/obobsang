@@ -60,7 +60,7 @@ export function paint(row,atoms) {
             if (object) {
                 span.dataset.object=object.kind;
                 span.title=object.kind==="reference" ? "点击修改引用，Ctrl / ⌘ 点击跳转" :
-                    object.kind==="tag" ? "点击修改标签" : "点击修改链接 · "+object.href;
+                    object.kind==="tag" ? "点击修改标签" : object.kind==="formula" ? "点击修改公式" : "点击修改链接 · "+object.href;
             }
             const token = atoms.get(part.node);
             if (token) span.append(token);
