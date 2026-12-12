@@ -176,6 +176,27 @@ jobs:
           dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
             sh -ec 'exec python3 -B tests/renderer_webdav_pull_desktop.py --binary "$1" --cli "$2" --private-display "$DISPLAY"' \
             sh "$PWD/target/debug/obobsang-siyuan" "$PWD/target/debug/obobsang-cli"
+      - name: Restore an encrypted snapshot offline into a separate folder
+        if: ${{ !cancelled() && steps.desktop_host.outcome == 'success' }}
+        timeout-minutes: 10
+        env:
+          LC_ALL: C.UTF-8
+          GDK_SCALE: "1"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          test -x target/debug/obobsang-cli
+          base="$(mktemp -d)"
+          mkdir -m 700 "$base/home" "$base/run"
+          sudo -n /usr/bin/unshare --net -- /bin/sh -ec '
+            ip link set lo up
+            exec /usr/bin/setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" \
+              --clear-groups --no-new-privs "$@"
+          ' sh /usr/bin/env -i PATH=/usr/bin:/bin HOME="$base/home" XDG_RUNTIME_DIR="$base/run" \
+            LC_ALL=C.UTF-8 GDK_SCALE=1 LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 \
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
+            sh -ec 'exec python3 -B tests/renderer_webdav_restore_desktop.py --binary "$1" --cli "$2" --private-display "$DISPLAY"' \
+            sh "$PWD/target/debug/obobsang-siyuan" "$PWD/target/debug/obobsang-cli"
       - name: Build the unmodified reference kernel from the renderer pin
         id: reference_build
         if: ${{ !cancelled() && steps.reference_go.outcome == 'success' }}

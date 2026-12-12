@@ -18,10 +18,14 @@ const ui = {
     openInputDialog(){ edits++; },
     confirmDialog(){ edits++; }
 };
-const menu = (webdav, webdavPull)=>workspaceItems({entries:[], backup:true, export:true, webdav, webdavPull}, ui);
+const menu = (webdav, webdavPull, webdavRestore)=>workspaceItems({
+    entries:[], backup:true, export:true, webdav, webdavPull, webdavRestore
+}, ui);
 const head = {id:"webdavLocal", command:"renderer_webdav_head"};
 const pull = {id:"webdavPullLocal", command:"renderer_webdav_pull"};
-const action = op=>menu(true, true).find(item=>item.id===op.id);
+const restore = {id:"webdavRestoreLocal", command:"renderer_webdav_restore"};
+const operations = [head, pull, restore];
+const action = op=>menu(true, true, true).find(item=>item.id===op.id);
 
 async function run(op, reply) {
     const before = calls.length;
@@ -34,7 +38,7 @@ async function run(op, reply) {
     assert.equal(hidden.length, before + 1);
     assert.equal(hidden.at(-1), start + 1);
     assert.match(messages.at(-1).text, /未执行同步/);
-    if (op===pull) assert.match(messages.at(-1).text, /未导入笔记/);
+    if (op!==head) assert.match(messages.at(-1).text, /未导入笔记/);
     return messages.at(-1);
 }
 
@@ -42,29 +46,33 @@ async function run(op, reply) {
     for (const flag of [undefined, false, "true", 1]) {
         assert(!menu(flag, true).some(item=>item.id===head.id || item.id===pull.id));
         assert(!menu(true, flag).some(item=>item.id===pull.id));
+        assert(!menu(true, true, flag).some(item=>item.id===restore.id));
     }
     assert.deepEqual(menu(true).map(item=>item.id).slice(-4),
         ["backupLocal", "exportLocal", head.id, "separator_1"]);
     assert.deepEqual(menu(true, true).map(item=>item.id).slice(-5),
         ["backupLocal", "exportLocal", head.id, pull.id, "separator_1"]);
+    assert.deepEqual(menu(true, true, true).map(item=>item.id).slice(-6),
+        ["backupLocal", "exportLocal", head.id, pull.id, restore.id, "separator_1"]);
+    assert(menu(false, false, true).some(item=>item.id===restore.id));
+    assert.equal(action(restore).label, "离线恢复加密快照…");
     assert.equal(action(head).label, "自托管 WebDAV…");
     assert.equal(action(pull).label, "下载 WebDAV 加密快照…");
     assert.equal(calls.length, 0);
 
-    // Both operations share the guard, even when the menu is reopened.
-    for (const op of [head, pull]) {
+    // All operations share the guard, even when the menu is reopened.
+    for (const op of operations) {
         let finish;
         respond = ()=>new Promise(resolve=>{finish=resolve;});
         const before = calls.length;
         const start = messages.length;
         const first = action(op).click();
-        const second = action(head).click();
-        const third = action(pull).click();
+        const repeated = operations.map(other=>action(other).click());
         assert.deepEqual(calls.slice(before), [[op.command]]);
         assert.equal(messages.length, start + 1);
         assert.equal(hidden.length, before);
         finish(null);
-        await Promise.all([first, second, third]);
+        await Promise.all([first, ...repeated]);
         assert.equal(messages.length, start + 2);
         assert.match(messages.at(-1).text, /取消.*未执行同步/);
         assert.equal(hidden.at(-1), start + 1);
@@ -105,7 +113,29 @@ async function run(op, reply) {
         assert(saved.text.includes(name));
         assert(!saved.text.includes("72831"));
     }
+    const copy = {name:"obobsang-restored-" + "0123456789abcdef".repeat(2), files:1, bytes:0};
+    const notDurable = "已生成明文副本，但无法确认目录已写入磁盘。请在目标目录核对。";
+    for (const reply of [...failures, ()=>Promise.reject(notDurable + untrusted),
+        ...[{name}, {name:"../"+copy.name}, {name:[copy.name]}, {other:untrusted},
+            {files:0}, {files:100001}, {files:1.1}, {files:untrusted},
+            {bytes:-1}, {bytes:68719476737}, {bytes:0.5}, {bytes:untrusted}]
+            .map(fields=>()=>({...copy, ...fields}))]) {
+        const failed = await run(restore, reply);
+        assert.match(failed.text, /无法确认明文副本已恢复/);
+        assert.equal(failed.type, "error");
+        assert(!failed.text.includes(copy.name));
+    }
+    const warning = await run(restore, ()=>Promise.reject(notDurable));
+    assert.match(warning.text, /已生成明文副本.*核对/);
+    assert.equal(warning.type, "error");
+    for (const result of [copy, {...copy, files:100000, bytes:68719476736}]) {
+        const saved = await run(restore, ()=>result);
+        assert.match(saved.text, /已离线恢复到独立明文目录/);
+        assert(saved.text.includes(copy.name));
+        assert(saved.text.includes(result.files + " 个文件"));
+        assert(saved.text.includes(result.bytes.toLocaleString("zh-CN") + " 字节"));
+    }
     assert(!messages.some(message=>message.text.includes(untrusted)));
     assert.equal(edits, 0);
-    console.log("WebDAV check and encrypted download menus, native calls, cancellation, retries and safe results passed");
+    console.log("WebDAV check, download and offline restore menus, native calls, cancellation, retries and safe results passed");
 })().catch(error=>{console.error(error);process.exitCode=1;});

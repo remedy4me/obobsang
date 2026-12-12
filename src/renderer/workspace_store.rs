@@ -291,7 +291,8 @@ impl Workspaces {
         Ok(
             json!({"current":self.current,"entries":state.index.entries,"restart":!self.cli,"recovery":self.recovery,
                 "backup":cfg!(target_os = "linux"),"export":cfg!(target_os = "linux"),
-                "webdav":cfg!(target_os = "linux"),"webdavPull":cfg!(target_os = "linux")}),
+                "webdav":cfg!(target_os = "linux"),"webdavPull":cfg!(target_os = "linux"),
+                "webdavRestore":cfg!(target_os = "linux")}),
         )
     }
 

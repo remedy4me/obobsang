@@ -1,5 +1,6 @@
 //! User-initiated, read-only WebDAV requests. Downloads create independent
 //! encrypted repositories; there is no workspace import, push or write-back.
+//! An explicit offline restore creates a separate plaintext copy only.
 //! No endpoint, credentials, paths or repository key are accepted from JS.
 use serde_json::Value;
 use tauri::WebviewWindow;
@@ -16,6 +17,21 @@ pub(super) async fn renderer_webdav_head(window: WebviewWindow) -> Result<Value,
 #[tauri::command]
 pub(super) async fn renderer_webdav_pull(window: WebviewWindow) -> Result<Value, String> {
     execute(window, true).await
+}
+
+#[tauri::command]
+pub(super) async fn renderer_webdav_restore(window: WebviewWindow) -> Result<Value, String> {
+    if !local(&window) {
+        return Err("窗口不可用".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(move || linux::restore(&window))
+            .await
+            .map_err(|_| "离线恢复失败")?
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("本平台暂不支持离线恢复".into())
 }
 
 async fn execute(window: WebviewWindow, download: bool) -> Result<Value, String> {
@@ -45,7 +61,10 @@ mod linux {
     use gtk::{Dialog, DialogFlags, Entry, Label, ResponseType, prelude::*};
     use obobsang::{
         Error,
-        repository::webdav::{Head, Remote},
+        repository::{
+            offline,
+            webdav::{Head, Remote},
+        },
     };
     use serde_json::json;
     use std::{
@@ -59,6 +78,10 @@ mod linux {
     use uuid::Uuid;
     use zeroize::Zeroizing;
 
+    // Transport and plaintext recovery must never prompt concurrently.
+    static GATE: Mutex<()> = Mutex::new(());
+    const RESTORE_FAILED: &str = "无法确认明文副本已恢复，请检查仓库密钥、文件及目标目录。";
+    const RESTORE_UNCERTAIN: &str = "已生成明文副本，但无法确认目录已写入磁盘。请在目标目录核对。";
     const UNAVAILABLE: &str = "无法打开 WebDAV 检查窗口";
     const BUSY: &str = "已有 WebDAV 操作在进行，请稍后重试";
     const BAD_FOLDER: &str = "请选择应用配置以外的本地目录，不能使用符号链接";
@@ -76,6 +99,38 @@ mod linux {
             Error::Invalid(reason) => reason,
             _ => "无法读取 WebDAV 快照，请检查服务地址、目录和权限",
         }
+    }
+
+    fn label(content: &gtk::Box, text: &str) {
+        let caption = Label::new(Some(text));
+        caption.set_xalign(0.);
+        caption.set_line_wrap(true);
+        caption.set_line_wrap_mode(gtk::pango::WrapMode::WordChar);
+        caption.set_max_width_chars(56);
+        content.pack_start(&caption, false, false, 0);
+    }
+
+    fn field(content: &gtk::Box, title: &str, hint: &str, limit: i32) -> Entry {
+        label(content, title);
+        let entry = Entry::new();
+        entry.set_placeholder_text(Some(hint));
+        // Leave one extra character so an overlong value fails validation
+        // instead of silently using a truncated URL or credential.
+        entry.set_max_length(limit + 1);
+        entry.set_input_hints(gtk::InputHints::NO_SPELLCHECK | gtk::InputHints::NO_EMOJI);
+        content.pack_start(&entry, false, false, 0);
+        entry
+    }
+
+    fn masked(content: &gtk::Box, title: &str, hint: &str) -> Entry {
+        let secret = field(content, title, hint, 8192);
+        secret.set_visibility(false);
+        secret.set_input_purpose(gtk::InputPurpose::Password);
+        secret.set_im_module(Some("gtk-im-context-simple"));
+        secret.drag_source_unset();
+        secret.connect_copy_clipboard(|e| e.stop_signal_emission_by_name("copy-clipboard"));
+        secret.connect_cut_clipboard(|e| e.stop_signal_emission_by_name("cut-clipboard"));
+        secret
     }
 
     fn prompt(
@@ -108,40 +163,17 @@ mod linux {
         let content = dialog.content_area();
         content.set_border_width(16);
         content.set_spacing(8);
-        let label = |text: &str| {
-            let caption = Label::new(Some(text));
-            caption.set_xalign(0.);
-            caption.set_line_wrap(true);
-            caption.set_max_width_chars(56);
-            content.pack_start(&caption, false, false, 0);
-        };
-        label(explanation);
-        let field = |title: &str, hint: &str, limit| {
-            label(title);
-            let entry = Entry::new();
-            entry.set_placeholder_text(Some(hint));
-            // Leave one extra character so an overlong value fails validation
-            // instead of silently using a truncated URL or credential.
-            entry.set_max_length(limit + 1);
-            entry.set_input_hints(gtk::InputHints::NO_SPELLCHECK | gtk::InputHints::NO_EMOJI);
-            content.pack_start(&entry, false, false, 0);
-            entry
-        };
-        let endpoint = field("WebDAV 服务地址", "https://dav.example.invalid/files", 2048);
-        let directory = field("相对目录", "例如：同步/笔记", 1024);
-        let username = field("用户名", "WebDAV 用户名", 1024);
-        let masked = |title: &str, hint: &str| {
-            let secret = field(title, hint, 8192);
-            secret.set_visibility(false);
-            secret.set_input_purpose(gtk::InputPurpose::Password);
-            secret.set_im_module(Some("gtk-im-context-simple"));
-            secret.drag_source_unset();
-            secret.connect_copy_clipboard(|e| e.stop_signal_emission_by_name("copy-clipboard"));
-            secret.connect_cut_clipboard(|e| e.stop_signal_emission_by_name("cut-clipboard"));
-            secret
-        };
-        let password = masked("密码", "WebDAV 专用密码，不是仓库密钥");
-        let key = download.then(|| masked("仓库密钥或口令", "仅用于本机验证加密快照"));
+        label(&content, explanation);
+        let endpoint = field(
+            &content,
+            "WebDAV 服务地址",
+            "https://dav.example.invalid/files",
+            2048,
+        );
+        let directory = field(&content, "相对目录", "例如：同步/笔记", 1024);
+        let username = field(&content, "用户名", "WebDAV 用户名", 1024);
+        let password = masked(&content, "密码", "WebDAV 专用密码，不是仓库密钥");
+        let key = download.then(|| masked(&content, "仓库密钥或口令", "仅用于本机验证加密快照"));
         key.as_ref()
             .unwrap_or(&password)
             .set_activates_default(true);
@@ -189,6 +221,18 @@ mod linux {
         })
     }
 
+    fn outside_profile(root: &Path, path: &Path) -> Result<(), &'static str> {
+        if !path.is_absolute()
+            || path.starts_with(root)
+            || path
+                .components()
+                .any(|c| c == Component::ParentDir || c.as_os_str() == ".renderer-profiles")
+        {
+            return Err(BAD_FOLDER);
+        }
+        Ok(())
+    }
+
     // Pin and check the selected directory before sending any credentials.
     // The repository client opens it again without symlinks and pins it for
     // the whole download, verifying encrypted objects and using NOREPLACE.
@@ -201,14 +245,7 @@ mod linux {
     impl Destination {
         fn new(root: &Path, parent: PathBuf, id: Uuid) -> Result<Self, &'static str> {
             use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
-            if !parent.is_absolute()
-                || parent.starts_with(root)
-                || parent
-                    .components()
-                    .any(|c| c == Component::ParentDir || c.as_os_str() == ".renderer-profiles")
-            {
-                return Err(BAD_FOLDER);
-            }
+            outside_profile(root, &parent)?;
             let dir = openat2(
                 CWD,
                 &parent,
@@ -285,28 +322,30 @@ mod linux {
         })
     }
 
+    fn modal<T: Send + 'static>(
+        window: &WebviewWindow,
+        show: impl FnOnce(&gtk::ApplicationWindow) -> Result<Option<T>, &'static str> + Send + 'static,
+    ) -> Result<Option<T>, &'static str> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let owner = window.clone();
+        window
+            .run_on_main_thread(move || {
+                if let Ok(parent) = owner.gtk_window() {
+                    let _ = tx.send(show(&parent));
+                }
+            })
+            .map_err(|_| UNAVAILABLE)?;
+        let result = rx.recv().map_err(|_| UNAVAILABLE)??;
+        if result.is_some() && !super::local(window) {
+            return Err("窗口不可用");
+        }
+        Ok(result)
+    }
+
     pub(super) fn check(window: &WebviewWindow, download: bool) -> Result<Value, &'static str> {
-        // One guard covers both operations, their modals and network calls.
-        // No kernel lock or database connection is held during transport.
-        static GATE: Mutex<()> = Mutex::new(());
         run(
             &GATE,
-            || {
-                let (tx, rx) = mpsc::sync_channel(1);
-                let owner = window.clone();
-                window
-                    .run_on_main_thread(move || {
-                        if let Ok(parent) = owner.gtk_window() {
-                            let _ = tx.send(prompt(&parent, download));
-                        }
-                    })
-                    .map_err(|_| UNAVAILABLE)?;
-                let access = rx.recv().map_err(|_| UNAVAILABLE)??;
-                if access.is_some() && !super::local(window) {
-                    return Err("窗口不可用");
-                }
-                Ok(access)
-            },
+            || modal(window, move |parent| prompt(parent, download)),
             || {
                 let Some(parent) =
                     workspace::choose(window, "选择 WebDAV 加密副本的保存目录", "下载副本", true)
@@ -321,6 +360,123 @@ mod linux {
                     .map(Some)
             },
         )
+    }
+
+    fn confirm_plaintext(
+        parent: &gtk::ApplicationWindow,
+        source: &str,
+        destination: &str,
+    ) -> Option<Zeroizing<String>> {
+        let dialog = Dialog::with_buttons(
+            Some("离线恢复为明文副本"),
+            Some(parent),
+            DialogFlags::MODAL | DialogFlags::DESTROY_WITH_PARENT,
+            &[
+                ("取消", ResponseType::Cancel),
+                ("恢复为明文副本", ResponseType::Accept),
+            ],
+        );
+        dialog.set_default_size(520, -1);
+        let content = dialog.content_area();
+        content.set_border_width(16);
+        content.set_spacing(8);
+        label(
+            &content,
+            "只恢复本地仓库中的最新快照，不联网，不导入或覆盖当前笔记。将在下方目录中新建独立明文副本，文件不再加密。请选择可信的本地位置，避免云盘同步目录。异常中断可能留下明文临时文件。",
+        );
+        label(&content, &format!("加密仓库：{source}"));
+        label(&content, &format!("明文保存位置：{destination}"));
+        let key = masked(&content, "仓库密钥或口令", "仅用于本次离线恢复，不保存");
+        // A Return in the key field is not consent to publish plaintext.
+        key.set_activates_default(false);
+        key.connect_activate(|e| e.stop_signal_emission_by_name("activate"));
+        dialog.show_all();
+        key.grab_focus();
+        let result =
+            (dialog.run() == ResponseType::Accept).then(|| Zeroizing::new(key.buffer().text()));
+        key.set_text("");
+        dialog.close();
+        result
+    }
+
+    // The native confirmation must be able to show both paths faithfully,
+    // without markup, control characters or bidi direction overrides.
+    fn display_path(path: &Path) -> Result<&str, &'static str> {
+        path.to_str()
+            .filter(|s| {
+                !s.chars().any(|c| {
+                    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+            })
+            .ok_or(BAD_FOLDER)
+    }
+
+    fn recover(
+        gate: &Mutex<()>,
+        root: &Path,
+        source: impl FnOnce() -> Result<Option<PathBuf>, &'static str>,
+        destination: impl FnOnce() -> Result<Option<PathBuf>, &'static str>,
+        confirm: impl FnOnce(&str, &str) -> Result<Option<Zeroizing<String>>, &'static str>,
+    ) -> Result<Value, &'static str> {
+        let _guard = gate.try_lock().map_err(|_| BUSY)?;
+        let Some(repo) = source()? else {
+            return Ok(Value::Null);
+        };
+        outside_profile(root, &repo)?;
+        if root.starts_with(&repo) {
+            return Err(BAD_FOLDER);
+        }
+        let input = offline::Folder::open(&repo).map_err(|_| BAD_FOLDER)?;
+        let Some(parent) = destination()? else {
+            return Ok(Value::Null);
+        };
+        outside_profile(root, &parent)?;
+        if parent.starts_with(&repo) {
+            return Err(BAD_FOLDER);
+        }
+        let output = offline::Folder::open(&parent).map_err(|_| BAD_FOLDER)?;
+        let Some(key) = confirm(display_path(&repo)?, display_path(&parent)?)? else {
+            return Ok(Value::Null);
+        };
+        if key.trim().is_empty() || key.len() > 8192 {
+            return Err(RESTORE_FAILED);
+        }
+        let result =
+            offline::restore_download(&input, &output, &key).map_err(|_| RESTORE_FAILED)?;
+        if !result.durable {
+            return Err(RESTORE_UNCERTAIN);
+        }
+        Ok(json!({"name": result.name, "files": result.files, "bytes": result.bytes}))
+    }
+
+    pub(super) fn restore(window: &WebviewWindow) -> Result<Value, String> {
+        let profiles = window.state::<Workspaces>();
+        let pick = |title, accept| {
+            let selected =
+                workspace::choose(window, title, accept, false).map_err(|_| UNAVAILABLE)?;
+            if selected.is_some() && !super::local(window) {
+                return Err("窗口不可用");
+            }
+            Ok(selected)
+        };
+        // Prevent a workspace switch/normal exit while producing plaintext.
+        // Do not lock the kernel or open the active notes database.
+        profiles.while_idle(|| {
+            recover(
+                &GATE,
+                profiles.root(),
+                || pick("选择要离线恢复的加密仓库", "选择仓库"),
+                || pick("选择明文副本的保存目录", "选择目录"),
+                |repo, parent| {
+                    let repo = repo.to_owned();
+                    let parent = parent.to_owned();
+                    modal(window, move |owner| {
+                        Ok(confirm_plaintext(owner, &repo, &parent))
+                    })
+                },
+            )
+            .map_err(String::from)
+        })
     }
 
     #[cfg(test)]
@@ -497,6 +653,65 @@ mod linux {
         }
 
         #[test]
+        fn offline_cancellation_profile_and_overlap_checks_precede_any_restore() {
+            use std::os::unix::fs::symlink;
+            let gate = Mutex::new(());
+            let base = tempfile::tempdir().unwrap();
+            let root = base.path().join("profile");
+            let repo = base.path().join("repo");
+            let target = base.path().join("output");
+            let alias = base.path().join("alias");
+            let nested = repo.join("objects");
+            let managed = base.path().join(".renderer-profiles/other");
+            for path in [&root, &target, &nested, &managed] {
+                fs::create_dir_all(path).unwrap();
+            }
+            symlink(&target, &alias).unwrap();
+            let source = || Ok(Some(repo.clone()));
+            let output = || Ok(Some(target.clone()));
+            let never = |_: &str, _: &str| panic!("unexpected key prompt");
+            assert_eq!(
+                recover(&gate, &root, || Ok(None), || panic!(), never),
+                Ok(Value::Null)
+            );
+            assert_eq!(
+                recover(&gate, &root, source, || Ok(None), never),
+                Ok(Value::Null)
+            );
+            assert_eq!(
+                recover(&gate, &root, source, output, |a, b| {
+                    assert_eq!(Path::new(a), repo);
+                    assert_eq!(Path::new(b), target);
+                    assert_eq!(run(&gate, || panic!(), || panic!()), Err(BUSY));
+                    Ok(None)
+                }),
+                Ok(Value::Null)
+            );
+            for bad in [&repo, &nested, &managed, &root, &alias] {
+                assert_eq!(
+                    recover(&gate, &root, source, || Ok(Some(bad.clone())), never),
+                    Err(BAD_FOLDER)
+                );
+            }
+            for bad in [&root, &managed, &alias] {
+                assert_eq!(
+                    recover(&gate, &root, || Ok(Some(bad.clone())), || panic!(), never),
+                    Err(BAD_FOLDER)
+                );
+            }
+            for key in ["", &"x".repeat(8193)] {
+                assert_eq!(
+                    recover(&gate, &root, source, output, |_, _| Ok(Some(
+                        Zeroizing::new(key.to_owned())
+                    ))),
+                    Err(RESTORE_FAILED)
+                );
+            }
+            assert_eq!(fs::read_dir(target).unwrap().count(), 0);
+            assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+        }
+
+        #[test]
         fn downloads_only_the_verified_encrypted_tip_and_fails_closed_on_change_or_wrong_key() {
             use base64::{Engine, engine::general_purpose::STANDARD};
             use obobsang::repository;
@@ -602,12 +817,47 @@ mod linux {
                 let copy = out.join(name);
                 assert_eq!(copy.metadata().unwrap().permissions().mode() & 0o077, 0);
                 assert!(!copy.join("note.txt").exists());
+                // No listener exists during the offline command. The host
+                // returns only a generated basename and bounded counts.
+                drop(listener);
                 let restored = base.path().join("verification-only");
                 repository::restore(&copy, &restored, &key).unwrap();
                 assert_eq!(
                     fs::read(restored.join("note.txt")).unwrap(),
                     fs::read(data.join("note.txt")).unwrap()
                 );
+                let output = base.path().join("offline-output");
+                fs::create_dir(&output).unwrap();
+                let restore = |secret: String| {
+                    recover(
+                        &Mutex::new(()),
+                        &base.path().join("profile"),
+                        || Ok(Some(copy.clone())),
+                        || Ok(Some(output.clone())),
+                        |_, _| Ok(Some(Zeroizing::new(secret))),
+                    )
+                };
+                assert_eq!(restore(random_key()), Err(RESTORE_FAILED));
+                assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+                let result = restore(key.clone()).unwrap();
+                let name = result["name"].as_str().unwrap();
+                let suffix = name.strip_prefix("obobsang-restored-").unwrap();
+                assert_eq!(suffix.len(), 32);
+                assert_eq!(
+                    Uuid::parse_str(suffix).unwrap().simple().to_string(),
+                    suffix
+                );
+                let expected = fs::read(data.join("note.txt")).unwrap();
+                assert_eq!(
+                    result,
+                    json!({"name":name,"files":1,"bytes":expected.len()})
+                );
+                assert_eq!(
+                    fs::read(output.join(name).join("note.txt")).unwrap(),
+                    expected
+                );
+                assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+                assert!(!copy.join("note.txt").exists());
             }
         }
     }

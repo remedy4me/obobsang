@@ -97,7 +97,11 @@ pub(in crate::repository) struct Object {
     file: bool,
 }
 
-fn decode(cipher: &Aes256Gcm, raw: &[u8], limit: u64) -> Result<Zeroizing<Vec<u8>>> {
+pub(in crate::repository) fn decode(
+    cipher: &Aes256Gcm,
+    raw: &[u8],
+    limit: u64,
+) -> Result<Zeroizing<Vec<u8>>> {
     let packed = Zeroizing::new(open(cipher, raw)?);
     decompress(&packed, limit).map(Zeroizing::new)
 }

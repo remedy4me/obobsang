@@ -1,10 +1,14 @@
 "use strict";
 // The native dialogs own all connection details, key entry and file selection.
-// Share one guard across both operations and across workspace menu rebuilds.
+// Share one guard across all operations and across workspace menu rebuilds.
 let busy = false;
 
+function validIndexes(count) {
+    return Number.isInteger(count) && count >= 0 && count <= 100000;
+}
+
 function reportHead({has_latest, indexes, catalog_current}, showMessage) {
-    if (typeof has_latest !== "boolean" || typeof catalog_current !== "boolean" ||
+    if (!validIndexes(indexes) || typeof has_latest !== "boolean" || typeof catalog_current !== "boolean" ||
         (!has_latest && indexes !== 0) || (has_latest && catalog_current && indexes === 0)) {
         throw Error("Invalid WebDAV head");
     }
@@ -17,10 +21,10 @@ function reportHead({has_latest, indexes, catalog_current}, showMessage) {
     }
 }
 
-function reportPull({name}, showMessage) {
+function reportPull({name, indexes}, showMessage) {
     // Display only a generated basename, never a path. The remote index count
     // isn't a count of downloads: only the latest snapshot was copied.
-    if (typeof name !== "string" || !/^obobsang-webdav-[0-9a-f]{32}$/.test(name)) {
+    if (!validIndexes(indexes) || typeof name !== "string" || !/^obobsang-webdav-[0-9a-f]{32}$/.test(name)) {
         throw Error("Invalid WebDAV copy");
     }
     showMessage("最新快照已另存为独立加密副本：" + name +
@@ -38,31 +42,67 @@ function pullFailure(error) {
     return "无法确认 WebDAV 下载成功，请检查连接设置并核对目标目录。";
 }
 
-async function run(pull, showMessage, hideMessage) {
-    if (busy) return;
-    busy = true;
-    let progress;
-    try {
-        progress = showMessage(pull ? "正在下载 WebDAV 加密快照…" : "正在检查自托管 WebDAV 快照（只读）…", -1);
-        const result = pull ? await window.__TAURI__.core.invoke("renderer_webdav_pull")
-            : await window.__TAURI__.core.invoke("renderer_webdav_head");
-        if (result === null) {
-            showMessage(pull ? "已取消 WebDAV 下载，未导入笔记，未执行同步。" : "已取消 WebDAV 检查，未执行同步。", 3000);
-            return;
-        }
-        if (!Number.isInteger(result.indexes) || result.indexes < 0 || result.indexes > 100000) {
-            throw Error("Invalid WebDAV index count");
-        }
-        if (pull) reportPull(result, showMessage);
-        else reportHead(result, showMessage);
-    } catch (error) {
-        showMessage(pull ? pullFailure(error) + "未导入笔记，未执行同步。" :
-            "WebDAV 只读检查失败，请检查网络、服务地址、目录和凭据。未执行同步。", 8000, "error");
-    } finally {
-        busy = false;
-        if (progress) hideMessage(progress);
+function reportRestore(result, showMessage) {
+    const {name, files, bytes} = result;
+    if (Object.keys(result).length !== 3 || typeof name !== "string" ||
+        !/^obobsang-restored-[0-9a-f]{32}$/.test(name) ||
+        !Number.isInteger(files) || files < 1 || files > 100000 ||
+        !Number.isInteger(bytes) || bytes < 0 || bytes > 64 * 1024 ** 3) {
+        throw Error("Invalid offline restore result");
     }
+    showMessage("已离线恢复到独立明文目录：" + name + "（" + files + " 个文件，" +
+        bytes.toLocaleString("zh-CN") + " 字节）。未导入笔记，未执行同步。", 10000);
 }
 
-exports.checkWebDAV = (showMessage, hideMessage) => run(false, showMessage, hideMessage);
-exports.pullWebDAV = (showMessage, hideMessage) => run(true, showMessage, hideMessage);
+function restoreFailure(error) {
+    if (error === "已生成明文副本，但无法确认目录已写入磁盘。请在目标目录核对。") {
+        return "已生成明文副本，但无法确认目录已写入磁盘。请在目标目录核对。";
+    }
+    return "无法确认明文副本已恢复，请检查仓库密钥、文件及目标目录。";
+}
+
+function action({command, progress, cancelled, report, failure}) {
+    return async (showMessage, hideMessage) => {
+        if (busy) return;
+        busy = true;
+        let message;
+        try {
+            message = showMessage(progress, -1);
+            const result = await window.__TAURI__.core.invoke(command);
+            if (result === null) {
+                showMessage(cancelled, 3000);
+                return;
+            }
+            report(result, showMessage);
+        } catch (error) {
+            showMessage(failure(error), 8000, "error");
+        } finally {
+            busy = false;
+            if (message) hideMessage(message);
+        }
+    };
+}
+
+exports.checkWebDAV = action({
+    command:"renderer_webdav_head",
+    progress:"正在检查自托管 WebDAV 快照（只读）…",
+    cancelled:"已取消 WebDAV 检查，未执行同步。",
+    report:reportHead,
+    failure:()=>"WebDAV 只读检查失败，请检查网络、服务地址、目录和凭据。未执行同步。"
+});
+
+exports.pullWebDAV = action({
+    command:"renderer_webdav_pull",
+    progress:"正在下载 WebDAV 加密快照…",
+    cancelled:"已取消 WebDAV 下载，未导入笔记，未执行同步。",
+    report:reportPull,
+    failure:error=>pullFailure(error) + "未导入笔记，未执行同步。"
+});
+
+exports.restoreWebDAV = action({
+    command:"renderer_webdav_restore",
+    progress:"正在离线恢复加密快照到独立明文目录…",
+    cancelled:"已取消离线恢复，未导入笔记，未执行同步。",
+    report:reportRestore,
+    failure:error=>restoreFailure(error) + "未导入笔记，未执行同步。"
+});

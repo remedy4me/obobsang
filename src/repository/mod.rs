@@ -5,6 +5,8 @@ mod codec;
 mod history;
 #[cfg(target_os = "linux")]
 pub mod merge;
+#[cfg(target_os = "linux")]
+pub mod offline;
 pub mod webdav;
 use crate::{
     Error, Result,
@@ -23,6 +25,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 pub use webdav::s3;
+use zeroize::Zeroizing;
 
 const INDEX_MAX: u64 = 64 << 20;
 const OBJECT_MAX: u64 = 16 << 20;
@@ -269,32 +272,44 @@ fn checkout(root: &Path, output: &Path, cipher: &Aes256Gcm, index: Index) -> Res
         }
         let dest = output.join(relative(&file.path)?);
         fs::create_dir_all(dest.parent().ok_or_else(invalid)?)?;
-        let mut out = File::create_new(dest)?;
-        let mut remaining = file.size;
-        for chunk in &file.chunks {
-            let data = get(root, cipher, chunk, remaining.min(MAX_SIZE as u64))?;
-            if hash(&data) != *chunk || (data.is_empty() && file.chunks.len() != 1) {
-                return Err(invalid());
-            }
-            remaining -= data.len() as u64;
-            out.write_all(&data)?;
-        }
-        if remaining != 0 {
-            return Err(invalid());
-        }
-        let delta = Duration::from_millis(file.updated.unsigned_abs());
-        let modified = if file.updated < 0 {
-            UNIX_EPOCH.checked_sub(delta)
-        } else {
-            UNIX_EPOCH.checked_add(delta)
-        };
-        out.set_modified(modified.ok_or_else(invalid)?)?;
-        out.sync_all()?;
+        write_entry(&file, File::create_new(dest)?, |id, limit| {
+            get(root, cipher, id, limit).map(Zeroizing::new)
+        })?;
     }
     if total != index.size {
         return Err(invalid());
     }
     Ok(index)
+}
+
+// The ordinary CLI checkout and the stricter Linux offline reader both
+// create new files, verify the exact chunk stream, and preserve Go's mtime.
+fn write_entry(
+    file: &Entry,
+    mut out: File,
+    mut load: impl FnMut(&str, u64) -> Result<Zeroizing<Vec<u8>>>,
+) -> Result<()> {
+    let mut remaining = file.size;
+    for chunk in &file.chunks {
+        let data = load(chunk, remaining.min(MAX_SIZE as u64))?;
+        if hash(&data) != *chunk || (data.is_empty() && file.chunks.len() != 1) {
+            return Err(invalid());
+        }
+        remaining -= data.len() as u64;
+        out.write_all(&data)?;
+    }
+    if remaining != 0 {
+        return Err(invalid());
+    }
+    let delta = Duration::from_millis(file.updated.unsigned_abs());
+    let modified = if file.updated < 0 {
+        UNIX_EPOCH.checked_sub(delta)
+    } else {
+        UNIX_EPOCH.checked_add(delta)
+    };
+    out.set_modified(modified.ok_or_else(invalid)?)?;
+    out.sync_all()?;
+    Ok(())
 }
 
 fn run(
