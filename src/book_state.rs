@@ -47,6 +47,7 @@ const FIELDS: &str = "(book INTEGER PRIMARY KEY,closed INTEGER NOT NULL CHECK(cl
     pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),trashed INTEGER NOT NULL DEFAULT 0 CHECK(trashed IN (0,1)),version INTEGER NOT NULL DEFAULT 1)";
 
 pub(crate) fn init(db: &Connection, reader: bool) -> Result<()> {
+    crate::assets::init(db, reader)?;
     // A read-only connection to an older v6 database can still honour native
     // closed flags without migrating or touching any persistent files.
     if !db
@@ -69,7 +70,7 @@ pub(crate) fn init(db: &Connection, reader: bool) -> Result<()> {
         -- A document may have moved away from the original source folder.
         -- Its scoped resources follow its current book, not its old one.
         CREATE TEMP VIEW accessible_resources AS
-          SELECT r.* FROM main.resources r
+          SELECT r.* FROM current_resources r
           WHERE CASE
             WHEN r.path LIKE 'assets/%' OR r.path LIKE 'storage/av/%'
             THEN EXISTS(SELECT 1 FROM books WHERE workspace=r.workspace)

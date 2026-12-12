@@ -103,7 +103,7 @@ fn target(db: &Connection, id: i64, asset: i64) -> Result<Target> {
         "SELECT CASE WHEN l.asset<0 THEN b.source_path||'/'||a.path ELSE r.path END,b.workspace,b.id
          FROM visible_ocr l JOIN notes n ON n.id=l.note JOIN books b ON b.id=n.book
          LEFT JOIN attachments a ON a.id=-l.asset AND a.note=n.id
-         LEFT JOIN resources r ON r.id=l.asset AND r.workspace=b.workspace
+         LEFT JOIN current_resources r ON r.id=l.asset AND r.workspace=b.workspace
          WHERE l.note=? AND l.asset=? AND n.trash=0 AND (r.id IS NOT NULL OR a.id IS NOT NULL) LIMIT 1",
         [id,asset], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     ).optional()?.ok_or(Error::Invalid("图片已移除或已不属于当前笔记"))?;

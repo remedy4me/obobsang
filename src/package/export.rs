@@ -211,7 +211,7 @@ impl Transfer<'_> {
     fn resource_id(&self, path: &str) -> Result<Option<i64>> {
         Ok(self
             .db
-            .prepare_cached("SELECT id FROM resources WHERE workspace=? AND path=?")?
+            .prepare_cached("SELECT id FROM current_resources WHERE workspace=? AND path=?")?
             .query_row((self.workspace, path), |r| r.get(0))
             .optional()?)
     }
@@ -242,7 +242,7 @@ impl Transfer<'_> {
         Ok(self
             .db
             .prepare_cached(
-                "SELECT coalesce(edited,data) FROM resources WHERE id=?1
+                "SELECT coalesce(edited,data) FROM current_resources WHERE id=?1
              UNION ALL SELECT data FROM attachments WHERE id=-?1",
             )?
             .query_row([id], |r| r.get(0))?)
@@ -280,7 +280,7 @@ impl Transfer<'_> {
             self.zip.add(&path, &self.data(id)?)?;
             if path.to_ascii_lowercase().ends_with(".pdf") {
                 let companion=crate::pdf::select(self.db,"SELECT payload FROM pdf_annotations WHERE asset=?1
-                    UNION ALL SELECT s.data FROM resources p JOIN resources s ON p.workspace=s.workspace AND s.path=p.path||'.sya' WHERE p.id=?1 LIMIT 1")?
+                    UNION ALL SELECT s.data FROM current_resources p JOIN current_resources s ON p.workspace=s.workspace AND s.path=p.path||'.sya' WHERE p.id=?1 LIMIT 1")?
                     .query_row([id],|r|r.get::<_,Vec<u8>>(0)).optional()?;
                 if let Some(bytes) = companion {
                     self.zip.add(&format!("{path}.sya"), &bytes)?

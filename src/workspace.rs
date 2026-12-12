@@ -410,7 +410,7 @@ impl Store {
             "WITH files AS (
                  SELECT r.id,r.path,length(coalesce(r.edited,r.data)) AS bytes,b.source_path,
                         instr(r.path,'/assets/') AS marker
-                 FROM resources r JOIN books b ON r.workspace=b.workspace WHERE b.id=?1
+                 FROM current_resources r JOIN books b ON r.workspace=b.workspace WHERE b.id=?1
              )
              SELECT f.id,f.path,f.bytes FROM files f
              LEFT JOIN main.notes n ON f.marker>0

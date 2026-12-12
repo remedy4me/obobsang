@@ -1,9 +1,18 @@
-#assetReport{width:min(650px,94vw)}
+#assetReport{width:min(650px,94vw);max-height:92vh;overflow:auto}
 #assetReport p{font-size:14px;color:var(--muted)}
 #assetReport select,#assetReport input{width:auto;background:var(--side)}
 #assetReport input{flex:1;min-width:80px}
-#assetReport>small{margin:10px 0}
 #assetMatches{max-height:50vh;overflow:auto}
 #assetMatches div{padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 #assetMatches small{white-space:normal}
 #assetMatches button{color:var(--accent)}
+#assetReport .row{flex-wrap:wrap;gap:8px}
+#assetReportTitle,#assetCount{margin-right:auto}
+#assetReportStatus:empty{display:none}
+#assetMatches label{display:block;overflow-wrap:anywhere}
+#assetMatches input[type=checkbox]{width:17px;min-width:17px;vertical-align:middle;accent-color:var(--accent);margin-right:8px}
+#assetMatches [data-status=missing] small{color:#c77938}
+#assetSelected{max-height:45vh;overflow:auto;overflow-wrap:anywhere}
+#assetSelected li{unicode-bidi:isolate;margin:6px 0}
+#assetReview,#assetConfirm{background:var(--accent);color:var(--paper)}
+#assetReport button:disabled{opacity:.45}

@@ -210,7 +210,7 @@ impl Store {
         let bytes: Option<Vec<u8>> = read
             .query_row(
                 "WITH candidates AS (
-              SELECT id FROM resources WHERE workspace=?1 AND path IN (
+              SELECT id FROM current_resources WHERE workspace=?1 AND path IN (
                 SELECT ?2 UNION ALL
                 SELECT source_path||'/'||?2 FROM books
                 WHERE workspace=?1 AND (?3='' OR source_path=?3)

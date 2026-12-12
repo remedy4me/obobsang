@@ -1,10 +1,13 @@
+mod cleanup;
 mod usage;
 use crate::{Error, Result, Store, blocks, siyuan};
+pub use cleanup::AssetSelection;
+pub(crate) use cleanup::init;
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
 use serde_json::json;
-pub use usage::AssetUsage;
 pub(crate) use usage::unescape;
+pub use usage::{AssetReport, AssetUsage, Missing};
 #[derive(Debug, Serialize)]
 pub struct Asset {
     pub id: i64,
@@ -29,7 +32,7 @@ impl Store {
       CASE WHEN instr(r.path,s.doc||'assets/')=1 THEN length(s.doc)
            WHEN instr(r.path,s.book||'assets/')=1 THEN length(s.book)
            WHEN instr(r.path,'assets/')=1 THEN 0 END AS prefix
-      FROM resources r JOIN scope s ON s.ws=r.workspace
+      FROM current_resources r JOIN scope s ON s.ws=r.workspace
     )
     SELECT id,path,size,CASE WHEN lower(substr(path,-4))='.pdf' THEN (SELECT origin FROM scope) END FROM (
        SELECT id,substr(path,prefix+1) AS path,size,prefix FROM candidates WHERE prefix IS NOT NULL

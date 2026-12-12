@@ -145,6 +145,14 @@ enum Action {
         rating: String,
         duration_ms: i64,
     },
+    AssetReport {
+        book: i64,
+    },
+    ChangeAssets {
+        book: i64,
+        restore: bool,
+        items: Vec<obobsang::assets::AssetSelection>,
+    },
     AssetUsage {
         book: i64,
     },
@@ -743,6 +751,15 @@ fn run(
             workspace,
             keyword,
         } => json!(store.global_graph_filter(book, workspace, &keyword)?),
+        Action::AssetReport { book } => json!(store.asset_report(book)?),
+        Action::ChangeAssets {
+            book,
+            restore,
+            items,
+        } => {
+            store.change_assets(book, restore, &items)?;
+            Value::Null
+        }
         Action::AssetUsage { book } => json!(store.asset_usage(book)?),
         Action::StudyCard { review } => json!(store.study_card(review)?),
         Action::ReviewCard {
@@ -1536,6 +1553,15 @@ fn main() {
                         .unwrap();
                     window
                         .eval(include_str!("../tests/native_history_desktop.js"))
+                        .unwrap();
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_ASSET_CLEAN") {
+                    window
+                        .eval(format!("window.testAssetCleanup={};", json!(path)))
+                        .unwrap();
+                    window
+                        .eval(include_str!("../tests/asset_cleanup_desktop.js"))
                         .unwrap();
                     return;
                 }

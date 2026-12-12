@@ -174,7 +174,7 @@ impl Store {
             let mut q = crate::pdf::select(
                 &tx,
                 "SELECT r.path,coalesce(r.edited,r.data),p.payload
-                FROM resources r LEFT JOIN pdf_annotations p ON p.asset=r.id
+                FROM current_resources r LEFT JOIN pdf_annotations p ON p.asset=r.id
                 WHERE r.workspace=? AND NOT EXISTS(
                     SELECT 1 FROM resources pdf JOIN pdf_annotations a ON a.asset=pdf.id
                     WHERE pdf.workspace=r.workspace AND pdf.path=substr(r.path,1,length(r.path)-4)

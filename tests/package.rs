@@ -605,3 +605,51 @@ fn collision_with_an_existing_block_rolls_back_the_new_notebook() {
     assert!(db.import_sy_package(&path).is_err());
     assert_eq!(db.book_catalog().unwrap().stamp, stamp);
 }
+
+#[test]
+fn adding_a_link_does_not_silently_include_a_quarantined_asset_in_a_shared_archive() {
+    let dir = tempdir().unwrap();
+    let data = dir.path().join("data");
+    seed(&data);
+    let mut db = Store::open(":memory:").unwrap();
+    let book = db.import_workspace(&data).unwrap().books[0];
+    let select = || {
+        let item = db
+            .asset_report(book)
+            .unwrap()
+            .files
+            .into_iter()
+            .find(|item| item.path == "assets/unrelated.txt")
+            .unwrap();
+        obobsang::assets::AssetSelection {
+            id: item.id,
+            token: item.token.unwrap(),
+        }
+    };
+    db.change_assets(book, false, &[select()]).unwrap();
+    let restore = select();
+    let link = json!({"Type":"NodeTextMark","TextMarkType":"a",
+        "TextMarkTextContent":"later link","TextMarkAHref":"assets/unrelated.txt"});
+    let later = doc(
+        "20261027113300-added01",
+        "新引用",
+        json!([{
+            "Type":"NodeParagraph","ID":"20261027113300-added02","Children":[link]
+        }]),
+    );
+    db.import(book, vec![later.to_string()]).unwrap();
+    let path = dir.path().join("new.sy.zip");
+    assert!(db.export_sy_package(book, None, &path).is_err());
+    assert!(!path.exists());
+    db.change_assets(book, true, &[restore]).unwrap();
+    db.export_sy_package(book, None, &path).unwrap();
+    let mut recipient = Store::open(":memory:").unwrap();
+    let imported = recipient.import_sy_package(&path).unwrap().books[0];
+    assert!(
+        recipient
+            .asset_usage(imported)
+            .unwrap()
+            .iter()
+            .any(|item| item.path.ends_with("/unrelated.txt"))
+    );
+}

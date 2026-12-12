@@ -34,7 +34,7 @@ if (space.current.id !== "default") {
     $("switchSpace").classList.add("namedSpace");
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
-const bookChanges = new Set(["change_book","workspace","import_package","add_book","add_workspace_book","rename_book"]);
+const bookChanges = new Set(["change_book","change_assets","workspace","import_package","add_book","add_workspace_book","rename_book"]);
 const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
@@ -645,6 +645,11 @@ function bookDialog(mode) {
     };
 }
 async function reconcileBooks() {
+    // Invalidate even a sibling notebook's cached inventory after a close.
+    if ($("assetReport")?.open) {
+        $("assetReport").close();
+        panel.close();
+    }
     await loadBooks();
     const archive=$("nativeHistoryDialog");
     if (archive?.open && !books.some(book=>String(book.id)===archive.dataset.book)) archive.close();
@@ -1037,13 +1042,20 @@ $("resources").onclick = () => transition(async () => {
     root.id = "notebookDocument";
     $("versions").append(root);
     const inspect = item("检查附件引用", "仅分析本地副本，包含回收站和历史记录", () =>
-        queue(() => assetReport(api, book, id => {
+        queue(() => assetReport(api, book, (id,block) => {
             $("dialog").close();
             transition(async () => {
                 resetView();
                 await show(id);
                 trash = note.trash;
                 if (selectedBook() !== note.book) $("book").value = "";
+                await refresh();
+                if (block) focusBlock(block);
+            });
+        }, () => {
+            panel.close();
+            transition(async () => {
+                if (note && !inactiveNote()) await show(note.id);
                 await refresh();
             });
         })));
