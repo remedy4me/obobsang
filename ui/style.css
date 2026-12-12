@@ -127,3 +127,10 @@ header #switchSpace.namedSpace{font:600 16px system-ui;letter-spacing:0}
 #spaceForm p{margin:0}
 #spaceError,#spaceDialog #spaceWarning{color:var(--error,#bb544a);overflow-wrap:anywhere}
 #spaceOpen{color:white;background:var(--accent);padding:10px 16px;font-weight:600}
+#spaceStartup{border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0;min-width:0}
+#spaceStartup legend{font-weight:600}
+#spaceStartup label{display:flex;align-items:center;gap:7px}
+#spaceStartup input{accent-color:var(--accent)}
+#spaceStartup p{margin:5px 0 9px 23px}
+#spaceStartupNotice:empty{display:none}
+#spaceStartupSave{background:var(--active);color:var(--ink)}

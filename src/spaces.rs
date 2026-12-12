@@ -13,6 +13,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod reopen;
+pub use reopen::{Position, Session, automatic};
+
 const ARG: Error = Error::Invalid(
     "请仅指定一个工作空间，使用 --workspace 加目录绝对路径，或 --space-id 加本地工作空间 ID",
 );
@@ -131,6 +134,7 @@ pub struct Space {
     pub current: Entry,
     source: Option<PathBuf>,
     channel: String,
+    resume: reopen::Guard,
 }
 
 fn private_file(meta: &fs::Metadata) -> bool {
@@ -301,6 +305,7 @@ impl Space {
             current,
             source,
             channel: uuid::Uuid::new_v4().simple().to_string(),
+            resume: reopen::Guard::default(),
         };
         if space.current.id != DEFAULT {
             // SQLite also opens sidecars next to the main database.

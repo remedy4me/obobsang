@@ -1,3 +1,4 @@
+import {readingPosition,restartController,restoreReading} from "./reopen.js";
 import {manageBooks} from "./book-state.js";
 import {editorCommand} from "./editor-command.js";
 import {space, spaceTitle, switchSpace} from "./spaces.js";
@@ -33,7 +34,7 @@ if (space.current.id !== "default") {
     $("switchSpace").firstElementChild.textContent = space.current.name;
     $("switchSpace").classList.add("namedSpace");
 }
-$("switchSpace").onclick = () => transition(() => switchSpace(api,notify));
+$("switchSpace").onclick = () => transition(() => switchSpace(api,notify,restart));
 const bookChanges = new Set(["change_book","change_assets","workspace","import_package","add_book","add_workspace_book","rename_book"]);
 const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
@@ -75,6 +76,17 @@ const selectedBook = () => Number($("book").value) || null;
 function target() {
     if (!books.length) throw Error("请先在「管理」中打开笔记本，或新建笔记本。");
     return selectedBook() || books[0].id;
+}
+const scrollingArea = () => $("body").hidden ? $("reader") : $("body");
+const restart = win.label==="main" ? restartController(api,()=>readingPosition({
+    book:selectedBook(),tree:treeMode,note,trash,top:scrollingArea().scrollTop
+}),notify) : null;
+if (restart) {
+    for (const area of [$("body"),$("reader")]) area.addEventListener("scroll",()=>{
+        if (area===scrollingArea() && !$("editor").inert && !document.querySelector("dialog[open]")) restart.touch();
+    },{passive:true});
+    window.addEventListener("obobsang-space-activated",restart.activate);
+    window.addEventListener("obobsang-reopen-warning",event=>notify(event.detail));
 }
 const inactiveNote = () => note && !books.some(b => b.id === note.book);
 const identity = () => ({id: note.id, revision: note.revision});
@@ -135,6 +147,7 @@ async function save(drain = true) {
 }
 
 function savedLocally() {
+    restart?.touch();
     $("status").textContent = "已保存到本机";
     $("copy").hidden = true;
     $("liveFailure").hidden = true;
@@ -306,6 +319,7 @@ function toggleTask(block, checked) {
 async function show(id, snapshot) {
     finder.reset();
     note = id ? snapshot ?? await api("get", {id}) : null;
+    restart?.touch();
     live.reset();
     $("copy").hidden = true;
     updateWindowTitle();
@@ -808,15 +822,22 @@ queue(async () => {
             $("blockError").textContent = "请先保存并退出块编辑。";
             return;
         }
-        transition(() => win.destroy());
+        transition(async()=>{await restart?.flush(); await win.destroy();});
     });
+    const position=await restart?.start(space.offer);
     await loadBooks(null);
     const opened = /^note-(\d+)-/.exec(win.label);
     if (opened) {
         await show(Number(opened[1]));
         trash = note.trash;
     }
-    await refresh(!opened);
+    if (opened) await refresh();
+    else await restoreReading(position,{
+        books,show,refresh,notify,get:id=>api("get",{id}),
+        select:(id,tree)=>{$("book").value=id;treeMode=tree;},
+        scroll:top=>{scrollingArea().scrollTop=top;}
+    });
+    restart?.ready();
     updateWindowTitle();
     if (win.label === "main") {
         if (space.offer) {
@@ -902,6 +923,7 @@ function tree(rows, select) {
 const collapsed = new Set();
 $("outline").onclick = () => transition(async () => {
     treeMode = !treeMode;
+    restart?.touch();
     $("search").value = "";
     await refresh();
 });

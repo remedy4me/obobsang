@@ -40,6 +40,10 @@ impl Inbox {
         Some((queue.serial, queue.items.front()?.clone()))
     }
 
+    pub fn has_pending(&self) -> bool {
+        !self.queue().items.is_empty()
+    }
+
     pub fn push(&self, request: Launch) -> Result<bool, String> {
         if matches!(request.0, Request::Empty) {
             return Ok(false);

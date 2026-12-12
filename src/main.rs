@@ -21,6 +21,20 @@ mod encrypted_editor;
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     SpaceContext,
+    ReopenSession {
+        begin: bool,
+    },
+    ActivateSpace,
+    SetReopen {
+        version: String,
+        remember: bool,
+        enabled: bool,
+        position: Option<spaces::Position>,
+    },
+    SavePosition {
+        lease: String,
+        position: Option<spaces::Position>,
+    },
     SpaceList,
     OpenSpace {
         id: Option<String>,
@@ -740,6 +754,37 @@ fn run(
     };
     let mut store = lock()?;
     Ok(match action {
+        Action::ReopenSession { .. }
+        | Action::ActivateSpace
+        | Action::SetReopen { .. }
+        | Action::SavePosition { .. }
+            if window != "main" =>
+        {
+            return Err("只能通过主窗口管理恢复设置".into());
+        }
+        Action::ReopenSession { begin } => {
+            let pending = app.state::<Inbox>().has_pending();
+            let session = app.state::<Space>().session(&store, begin, pending)?;
+            json!({"session": session, "pending": pending})
+        }
+        Action::ActivateSpace => {
+            app.state::<Space>().activate(&store)?;
+            Value::Null
+        }
+        Action::SetReopen {
+            version,
+            remember,
+            enabled,
+            position,
+        } => json!(
+            app.state::<Space>()
+                .configure(&store, &version, remember, enabled, position)?
+        ),
+        Action::SavePosition { lease, position } => {
+            app.state::<Space>()
+                .save_position(&store, &lease, position)?;
+            Value::Null
+        }
         Action::SpaceContext => json!(app.state::<Space>().context(&store)?),
         Action::OpenSpace { .. } | Action::SpaceList => unreachable!(),
         Action::PreviewLocalSync { book, path } => json!(store.preview_local_sync(book, &path)?),
@@ -1453,7 +1498,9 @@ fn main() {
             1
         });
     }
-    let (target, args) = spaces::parse(std::env::args_os().skip(1)).unwrap_or_else(|error| {
+    let raw_args: Vec<_> = std::env::args_os().skip(1).collect();
+    let automatic = spaces::automatic(&raw_args);
+    let (target, args) = spaces::parse(raw_args).unwrap_or_else(|error| {
         eprintln!("obobsang: {error}");
         std::process::exit(2);
     });
@@ -1467,11 +1514,19 @@ fn main() {
             std::process::exit(1);
         });
         let base = profile_path(base.join(&context.config().identifier));
-        let space = Space::select(&base, target).unwrap_or_else(|error| {
+        let space = Space::startup(&base, target, automatic).unwrap_or_else(|error| {
             eprintln!("obobsang: {error}");
             std::process::exit(2);
         });
-        match desktop::claim(&space.directory(), &args) {
+        // Preserve the distinction between a plain launcher request (empty
+        // --open) and an explicit workspace switch after stripping its flag.
+        let activation = [std::ffi::OsString::from("--open")];
+        let forwarded = if automatic {
+            activation.as_slice()
+        } else {
+            &args
+        };
+        match desktop::claim(&space.directory(), forwarded) {
             Ok(Some(primary)) => (space, primary.ready, primary.listener),
             Ok(None) => {
                 desktop_spaces::announce();
@@ -1536,6 +1591,17 @@ fn main() {
                     if window.label() == "main" {
                         window
                             .eval(include_str!("../tests/book_state_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(scenario) = std::env::var("OBOBSANG_TEST_REOPEN") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.reopenScenario={};", json!(scenario)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/reopen_desktop.js"))
                             .unwrap();
                     }
                     return;
@@ -1760,10 +1826,10 @@ fn main() {
                 return Err("配置目录与启动项不一致".into());
             }
             #[cfg(not(target_os = "linux"))]
-            let space = Space::select(&base, target)?;
-            let dir = space.directory();
+            let space = Space::startup(&base, target, automatic)?;
+            let store = space.open_store()?;
             app.manage(space);
-            app.manage(Mutex::new(Store::open(dir.join("notes.sqlite"))?));
+            app.manage(Mutex::new(store));
             #[cfg(target_os = "linux")]
             ready.send(app.handle().clone())?;
             desktop_spaces::announce();

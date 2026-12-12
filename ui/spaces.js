@@ -3,7 +3,7 @@
 export const space = await window.__TAURI__.core.invoke("dispatch", {action:{op:"space_context"}});
 export const spaceTitle = space.current.id === "default" ? "obobsang" : space.current.name + " · obobsang";
 
-export async function switchSpace(api, notify) {
+export async function switchSpace(api, notify, restart) {
     if (document.querySelector("dialog[open]")) return;
     const catalog = await api("space_list");
     if (document.querySelector("dialog[open]")) return;
@@ -18,6 +18,15 @@ export async function switchSpace(api, notify) {
     <p>每个工作空间独立保存笔记、附件和备份。选择后会打开或切换到对应窗口，当前窗口会保留。</p>
     <div id="spaceEntries" aria-label="本地工作空间"></div>
     <p id="spaceWarning" hidden></p>
+    <fieldset id="spaceStartup" hidden>
+        <legend>下次启动</legend>
+        <label><input type="checkbox" id="spaceRemember"> 打开上次使用的工作空间</label>
+        <p>所有本地库共用此开关。关闭后打开默认库。明确指定工作空间或文件时优先处理打开请求。</p>
+        <label><input type="checkbox" id="spaceResume"> 在本库恢复主窗口的文档和滚动位置</label>
+        <p>仅记录笔记本、文档编号、版本和滚动位置。关闭会清除本库的位置，不保留未保存的内容。</p>
+        <p id="spaceStartupNotice" role="status"></p>
+        <button id="spaceStartupSave" type="button">保存启动设置</button>
+    </fieldset>
     <form id="spaceForm">
         <label for="spaceKind">打开方式</label>
         <select id="spaceKind">
@@ -31,6 +40,34 @@ export async function switchSpace(api, notify) {
         <button id="spaceOpen"></button>
     </form>`;
     const $ = id => panel.querySelector("#space" + id);
+    if (restart) {
+        try {
+            const session=await restart.settings();
+            if (document.querySelector("dialog[open]")) return;
+            $("Startup").hidden=false;
+            $("Remember").checked=session.remember;
+            $("Resume").checked=session.enabled;
+            if (session.version==="invalid") {
+                $("StartupNotice").textContent="原设置无法读取。重置会清除这个配置目录中所有工作空间的启动和位置记录。";
+                $("StartupSave").textContent="重置并保存启动设置";
+            } else if (session.notice) $("StartupNotice").textContent=session.notice;
+            $("StartupSave").onclick=async()=>{
+                if (panel.inert || !panel.open) return;
+                panel.inert=true;
+                panel.setAttribute("aria-busy","true");
+                try {
+                    await restart.configure(session.version,$("Remember").checked,$("Resume").checked);
+                    panel.close();
+                    notify("启动设置已保存");
+                } catch (e) { $("StartupNotice").textContent=String(e); }
+                finally { panel.inert=false; panel.setAttribute("aria-busy","false"); }
+            };
+        } catch(e) {
+            $("Startup").hidden=false;
+            $("Startup").disabled=true;
+            $("StartupNotice").textContent=String(e);
+        }
+    }
     const values = {name:"",path:""};
     let mode = "name";
     function update() {

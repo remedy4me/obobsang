@@ -2,6 +2,7 @@
 use obobsang::{
     instance::{self, Claim, ListenerGuard},
     launch::{Inbox, Launch},
+    spaces::Space,
 };
 use std::{
     cell::OnceCell,
@@ -40,6 +41,7 @@ pub fn claim(directory: &std::path::Path, args: &[OsString]) -> Result<Option<Pr
 }
 
 fn activate(app: &AppHandle, args: Vec<OsString>) -> Result<(), String> {
+    let automatic = args.len() == 1 && args[0] == "--open";
     let request = Launch::from_args(args).map_err(|e| e.to_string())?;
     let window = if let Some(window) = app.get_webview_window("main") {
         window
@@ -69,6 +71,16 @@ fn activate(app: &AppHandle, args: Vec<OsString>) -> Result<(), String> {
         window
             .eval("window.dispatchEvent(new Event('obobsang-launch'))")
             .map_err(|e| e.to_string())?;
+    } else if automatic {
+        if let Some(notice) = app.state::<Space>().forwarded_notice() {
+            let _ = window.eval(format!(
+                "window.dispatchEvent(new CustomEvent('obobsang-reopen-warning',{{detail:{}}}))",
+                serde_json::json!(notice)
+            ));
+        }
+    } else {
+        // An explicit switch to an already running process has no launch item.
+        let _ = window.eval("window.dispatchEvent(new Event('obobsang-space-activated'))");
     }
     Ok(())
 }
