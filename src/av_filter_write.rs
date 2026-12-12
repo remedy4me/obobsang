@@ -23,16 +23,22 @@ fn supported(key: &Value) -> bool {
     }
 }
 
-pub(super) fn fields(doc: &Value) -> Vec<Column> {
+pub(super) fn fields(doc: &Value, catalog: &filter::Catalog) -> Vec<Column> {
+    let mut bytes = 4 * 1024 * 1024;
     array(&doc["keyValues"])
         .iter()
         .map(|field| &field["key"])
-        .filter(|key| supported(key))
-        .map(Column::from_key)
+        .filter_map(|key| {
+            if supported(key) {
+                Some(Column::from_key(key))
+            } else {
+                catalog.column(key, &mut bytes)
+            }
+        })
         .collect()
 }
 
-fn known(value: &Value, keys: &[&str]) -> Result<()> {
+pub(super) fn known(value: &Value, keys: &[&str]) -> Result<()> {
     if value
         .as_object()
         .is_some_and(|obj| obj.keys().all(|k| keys.contains(&k.as_str())))
@@ -43,7 +49,7 @@ fn known(value: &Value, keys: &[&str]) -> Result<()> {
     }
 }
 
-fn validate_value(key: &Value, op: &str, value: &mut Value) -> Result<()> {
+pub(super) fn validate_value(key: &Value, op: &str, value: &mut Value) -> Result<()> {
     let kind = text(&key["type"]);
     let name = if matches!(kind, "select" | "mSelect") {
         "mSelect"
@@ -135,7 +141,7 @@ fn relative_period(period: &Value) -> Result<()> {
 
 // Editing is intentionally stricter than rendering. For example a date
 // operand with isNotEmpty=false would silently disable a saved comparison.
-fn validate_date(leaf: &Value) -> Result<()> {
+pub(super) fn validate_date(leaf: &Value) -> Result<()> {
     known(
         leaf,
         &[
@@ -218,6 +224,8 @@ fn validate_date(leaf: &Value) -> Result<()> {
 // canonical root. The implicit root around a legacy list counts too.
 const LAST_GROUP: usize = 3;
 struct Schema<'a> {
+    catalog: &'a filter::Catalog,
+    versions: Option<&'a HashMap<String, String>>,
     keys: HashMap<&'a str, &'a Value>,
     groups: usize,
     leaves: usize,
@@ -239,11 +247,13 @@ impl Schema<'_> {
         {
             return Err(INVALID);
         }
-        let key = self
-            .keys
-            .get(text(&leaf["column"]))
-            .filter(|key| supported(key))
-            .ok_or(INVALID)?;
+        let key = self.keys.get(text(&leaf["column"])).ok_or(INVALID)?;
+        if matches!(text(&key["type"]), "relation" | "rollup") {
+            return self.catalog.validate(leaf, self.versions);
+        }
+        if !supported(key) {
+            return Err(INVALID);
+        }
         if key["type"] == "date" {
             return validate_date(leaf);
         }
@@ -298,7 +308,12 @@ impl Schema<'_> {
     }
 }
 
-fn normalize(doc: &Value, input: Value) -> Result<Value> {
+fn normalize(
+    doc: &Value,
+    input: Value,
+    catalog: &filter::Catalog,
+    versions: Option<&HashMap<String, String>>,
+) -> Result<Value> {
     let Value::Array(mut conditions) = input else {
         return Err(INVALID);
     };
@@ -315,6 +330,8 @@ fn normalize(doc: &Value, input: Value) -> Result<Value> {
         .map(|key| (text(&key["id"]), key))
         .collect();
     Schema {
+        catalog,
+        versions,
         keys,
         groups: 0,
         leaves: 0,
@@ -323,7 +340,7 @@ fn normalize(doc: &Value, input: Value) -> Result<Value> {
     Ok(Value::Array(vec![root]))
 }
 
-pub(super) fn editable(doc: &Value, view: &Value) -> bool {
+pub(super) fn editable(doc: &Value, view: &Value, catalog: &filter::Catalog) -> bool {
     let layout_rules = &view[text(&view["type"])]["filters"];
     if writable_view_index(doc, text(&view["id"])).is_err()
         || !super::fields::canonical(view, &["filters", "type", "id", "subItemsDisplay"])
@@ -339,7 +356,7 @@ pub(super) fn editable(doc: &Value, view: &Value) -> bool {
     {
         return false;
     }
-    !has_filters(view) || normalize(doc, view["filters"].clone()).is_ok()
+    !has_filters(view) || normalize(doc, view["filters"].clone(), catalog, None).is_ok()
 }
 
 impl Store {
@@ -352,7 +369,7 @@ impl Store {
         view: &str,
         filters: Value,
     ) -> Result<usize> {
-        self.check_filters(id, revision, view, filters, false)
+        self.check_filters(id, revision, view, filters, &HashMap::new(), false)
     }
 
     pub fn set_table_filters(
@@ -362,16 +379,17 @@ impl Store {
         view: &str,
         filters: Value,
     ) -> Result<()> {
-        self.check_filters(id, revision, view, filters, true)
+        self.check_filters(id, revision, view, filters, &HashMap::new(), true)
             .map(|_| ())
     }
 
-    fn check_filters(
+    pub fn check_filters(
         &self,
         id: i64,
         revision: i64,
         view: &str,
         filters: Value,
+        versions: &HashMap<String, String>,
         save: bool,
     ) -> Result<usize> {
         let tx = Transaction::new_unchecked(
@@ -382,19 +400,21 @@ impl Store {
                 TransactionBehavior::Deferred
             },
         )?;
-        let (_, current, mut doc) = self.av(id)?;
+        let (workspace, current, mut doc) = self.av(id)?;
         if current != revision {
             return Err(Error::Conflict);
         }
         let i = writable_view_index(&doc, view)?;
         let selected = &doc["views"][i];
-        if !editable(&doc, selected) {
+        let catalog = self.filter_catalog(workspace, id, &doc)?;
+        if !editable(&doc, selected, &catalog) {
             return Err(READ_ONLY);
         }
         if has_filters(selected) {
-            filter::evaluate(&doc, selected)?;
+            normalize(&doc, selected["filters"].clone(), &catalog, Some(versions))?;
+            filter::with_links(&doc, selected, Some(&catalog))?;
         }
-        let replacement = normalize(&doc, filters)?;
+        let replacement = normalize(&doc, filters, &catalog, Some(versions))?;
         let changed = selected["filters"] != replacement
             && (has_filters(selected) || !replacement[0]["filters"].is_null());
         // The source kernel keeps groupItemIds, groupHidden, and groupCreated
@@ -402,7 +422,7 @@ impl Store {
         doc["views"][i]["filters"] = replacement;
         let updated = &doc["views"][i];
         let matched = if has_filters(updated) {
-            filter::evaluate(&doc, updated)?.len()
+            filter::with_links(&doc, updated, Some(&catalog))?.len()
         } else {
             let primary = array(&doc["keyValues"])
                 .iter()

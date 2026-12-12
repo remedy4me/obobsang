@@ -3,6 +3,10 @@
 //! Every branch is validated even when its parent already has a result.
 #[path = "av_filter_date.rs"]
 mod dates;
+#[path = "av_filter_links.rs"]
+mod links;
+pub(super) use links::Catalog;
+pub use links::LinkedField;
 
 use crate::{Error, Result};
 use serde_json::Value;
@@ -266,6 +270,9 @@ fn matches_cell(
 }
 
 struct Filter<'a> {
+    doc: &'a Value,
+    catalog: Option<&'a Catalog>,
+    rollup_budget: super::rollup::Budget,
     today: chrono::NaiveDate,
     fields: HashMap<&'a str, &'a Value>,
     rows: HashMap<&'a str, usize>,
@@ -305,6 +312,12 @@ impl Filter<'_> {
         let op = string(node, "operator")?;
         if !matches!(string(node, "valueSource")?, "" | "stored")
             || !string(node, "quantifier")?.is_empty()
+                && (!logic.is_empty()
+                    || !children.is_empty()
+                    || self
+                        .fields
+                        .get(column)
+                        .is_none_or(|f| f["key"]["type"] != "rollup"))
         {
             return Err(UNSUPPORTED);
         }
@@ -333,6 +346,9 @@ impl Filter<'_> {
             .get(column)
             .ok_or(Error::Invalid("筛选字段不存在"))?;
         let kind = id(&field["key"]["type"])?;
+        if matches!(kind, "relation" | "rollup") {
+            return self.linked(field, node, op);
+        }
         let test = if kind == "date" {
             if !valid_operator(kind, op) {
                 return Err(UNSUPPORTED);
@@ -362,6 +378,14 @@ impl Filter<'_> {
 }
 
 pub(super) fn evaluate(doc: &Value, view: &Value) -> Result<HashSet<String>> {
+    with_links(doc, view, None)
+}
+
+pub(super) fn with_links(
+    doc: &Value,
+    view: &Value,
+    catalog: Option<&Catalog>,
+) -> Result<HashSet<String>> {
     // Native sub-items have visibility rules depending on the parent chain.
     // Until that traversal is implemented, don't hide parents or descendants.
     if doc["subItems"]["enabled"] == true || view["subItemsDisplay"] == "nested" {
@@ -394,6 +418,9 @@ pub(super) fn evaluate(doc: &Value, view: &Value) -> Result<HashSet<String>> {
         }
     }
     let mut filter = Filter {
+        doc,
+        catalog,
+        rollup_budget: super::rollup::Budget::default(),
         today: chrono::Local::now().date_naive(),
         fields,
         rows,

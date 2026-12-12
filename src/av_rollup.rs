@@ -232,6 +232,33 @@ fn duration(ms: i64) -> String {
     format!("{} {unit}", seconds / size)
 }
 
+fn numeric(op: &str, cells: &[&Cell]) -> Result<f64> {
+    let n = cells.len();
+    let values = cells.iter().map(|c| c.number);
+    let answer = match op {
+        "Sum" => numbers::mean(values, 1)?,
+        "Average" => numbers::mean(values, n)?,
+        "Median" => {
+            let mut sorted: Vec<_> = values.collect();
+            sorted.sort_unstable_by(f64::total_cmp);
+            if n.is_multiple_of(2) {
+                numbers::mean([sorted[n / 2 - 1], sorted[n / 2]], 2)?
+            } else {
+                sorted[n / 2]
+            }
+        }
+        "Min" => values.reduce(f64::min).ok_or(BAD)?,
+        "Max" => values.reduce(f64::max).ok_or(BAD)?,
+        "Range" => {
+            let max = values.clone().reduce(f64::max).ok_or(BAD)?;
+            let min = values.reduce(f64::min).ok_or(BAD)?;
+            numbers::mean([max, -min], 1)?
+        }
+        _ => return Err(BAD),
+    };
+    Ok(answer)
+}
+
 fn aggregate(key: &Value, op: &str, cells: &[&Cell]) -> Result<String> {
     let kind = text(&key["type"]);
     let n = cells.len();
@@ -318,28 +345,7 @@ fn aggregate(key: &Value, op: &str, cells: &[&Cell]) -> Result<String> {
             }
         }
         _ if kind == "number" => {
-            let values = cells.iter().map(|c| c.number);
-            let answer = match op {
-                "Sum" => numbers::mean(values, 1)?,
-                "Average" => numbers::mean(values, n)?,
-                "Median" => {
-                    let mut sorted: Vec<_> = values.collect();
-                    sorted.sort_unstable_by(f64::total_cmp);
-                    if n.is_multiple_of(2) {
-                        numbers::mean([sorted[n / 2 - 1], sorted[n / 2]], 2)?
-                    } else {
-                        sorted[n / 2]
-                    }
-                }
-                "Min" => values.reduce(f64::min).ok_or(BAD)?,
-                "Max" => values.reduce(f64::max).ok_or(BAD)?,
-                "Range" => {
-                    let max = values.clone().reduce(f64::max).ok_or(BAD)?;
-                    let min = values.reduce(f64::min).ok_or(BAD)?;
-                    numbers::mean([max, -min], 1)?
-                }
-                _ => return Err(BAD),
-            };
+            let answer = numeric(op, cells)?;
             numbers::display(answer, text(&key["numberFormat"]))?
         }
         _ => return Err(BAD),
@@ -374,6 +380,12 @@ fn canonical(node: &Value, fields: &[&str]) -> bool {
     })
 }
 
+fn uses_column(filters: &Value, field: &str) -> bool {
+    array(filters)
+        .iter()
+        .any(|f| f["column"] == field || uses_column(&f["filters"], field))
+}
+
 fn writable(doc: &Value, target: &Value, key: &Value, relation: &Value) -> bool {
     let rule = &key["rollup"];
     let calc = &rule["calc"];
@@ -387,9 +399,11 @@ fn writable(doc: &Value, target: &Value, key: &Value, relation: &Value) -> bool 
         && doc["automations"]["rules"]
             .as_array()
             .is_none_or(|rules| rules.iter().all(|r| r["enabled"] != true))
-        && array(&doc["views"])
-            .iter()
-            .all(|v| v["group"]["field"] != key["id"])
+        && array(&doc["views"]).iter().all(|v| {
+            v["group"]["field"] != key["id"]
+                && !uses_column(&v["filters"], text(&key["id"]))
+                && !uses_column(&v[text(&v["type"])]["filters"], text(&key["id"]))
+        })
 }
 
 pub(super) fn compute(
@@ -400,6 +414,37 @@ pub(super) fn compute(
     defaults: bool,
     budget: &mut Budget,
 ) -> Result<Output> {
+    project(doc, target, target_revision, key, defaults, budget, None)
+}
+
+pub(super) struct Batch<'a> {
+    pub linked: usize,
+    pub original: Vec<&'a Value>,
+    pub number: Option<f64>,
+}
+
+pub(super) fn for_filter<'a>(
+    doc: &Value,
+    target: &'a Value,
+    key: &Value,
+    defaults: bool,
+    budget: &mut Budget,
+) -> Result<HashMap<String, Batch<'a>>> {
+    let mut rows = HashMap::new();
+    project(doc, target, 0, key, defaults, budget, Some(&mut rows))?;
+    Ok(rows)
+}
+
+fn project<'a>(
+    doc: &Value,
+    target: &'a Value,
+    target_revision: i64,
+    key: &Value,
+    defaults: bool,
+    budget: &mut Budget,
+    mut batches: Option<&mut HashMap<String, Batch<'a>>>,
+) -> Result<Output> {
+    let filtering = batches.is_some();
     let rule = &key["rollup"];
     let rel = column(doc, text(&rule["relationKeyID"]))?;
     let target_field = column(target, text(&rule["keyID"]))?;
@@ -450,7 +495,7 @@ pub(super) fn compute(
         }
         let payload = if kind == "select" { "mSelect" } else { kind };
         if v["type"] == kind && !v[payload].is_null() {
-            parsed.insert(row, parse(dest, v, budget)?);
+            parsed.insert(row, (parse(dest, v, budget)?, v));
         } else if v["type"] != kind {
             return Err(BAD);
         }
@@ -476,7 +521,9 @@ pub(super) fn compute(
         let related = list(&relation["blockIDs"])?;
         budget.charge(related.len(), 0)?;
         let mut seen = HashSet::new();
+        let mut count = 0;
         let mut cells = vec![];
+        let mut original = vec![];
         for row in related {
             let id = row.as_str().filter(|id| !id.is_empty()).ok_or(BAD)?;
             if !seen.insert(id) {
@@ -485,19 +532,57 @@ pub(super) fn compute(
             if !ids.contains(id) {
                 continue;
             }
-            let item = if let Some(v) = parsed.get(id) {
-                v
+            count += 1;
+            let (item, raw) = if let Some((v, raw)) = parsed.get(id) {
+                (v, *raw)
             } else if defaults || kind == "checkbox" {
-                &default
+                (&default, &Value::Null)
             } else {
                 continue;
             };
             budget.charge(item.parts.len(), item.display.len() + 2)?;
+            if filtering && op.is_empty() {
+                original.push(raw);
+            }
             cells.push(item);
+        }
+        let id = text(&link["blockID"]);
+        if let Some(ref mut rows) = batches {
+            if relation.is_null() {
+                continue;
+            }
+            let number = match op {
+                "" => None,
+                "Average" | "Median" | "Min" | "Max" if cells.is_empty() => None,
+                "Sum" | "Average" | "Median" | "Min" | "Max" => Some(numeric(op, &cells)?),
+                // Count operators return an unformatted integer, independent
+                // of any currency or precision on the destination field.
+                "Count all"
+                | "Count values"
+                | "Count empty"
+                | "Count not empty"
+                | "Count unique values"
+                | "Checked"
+                | "Unchecked" => Some(
+                    aggregate(dest, op, &cells)?
+                        .parse::<u64>()
+                        .map_err(|_| BAD)? as f64,
+                ),
+                _ => return Err(BAD),
+            };
+            budget.charge(1, id.len() + 96)?;
+            rows.insert(
+                id.into(),
+                Batch {
+                    linked: count,
+                    original,
+                    number,
+                },
+            );
+            continue;
         }
         let result = aggregate(dest, op, &cells)?;
         if result != output.empty {
-            let id = text(&link["blockID"]);
             budget.charge(0, result.len() + id.len())?;
             output.rows.insert(id.into(), result);
         }

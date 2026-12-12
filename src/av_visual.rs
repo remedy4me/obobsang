@@ -755,7 +755,12 @@ impl Store {
         view: &str,
         edit: BoardMove,
     ) -> Result<()> {
-        let (_, current, mut doc) = self.av(id)?;
+        // Keep relation-driven visibility and the card move on one snapshot.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.0,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let (workspace, current, mut doc) = self.av(id)?;
         if current != revision {
             return Err(Error::Conflict);
         }
@@ -792,7 +797,8 @@ impl Store {
             return Err(MOVE);
         }
         if has_filters(v) {
-            let visible = filter::evaluate(&doc, v)?;
+            let catalog = self.filter_catalog(workspace, id, &doc)?;
+            let visible = filter::with_links(&doc, v, Some(&catalog))?;
             if !visible.contains(&edit.row)
                 || !edit.after.is_empty() && !visible.contains(&edit.after)
                 || grouping.hide_empty && !dest.rows.iter().any(|r| visible.contains(r))
@@ -878,6 +884,8 @@ impl Store {
             return Err(MOVE);
         }
         cache["groupItemIds"] = json!(order);
-        self.write_table(id, revision, &doc)
+        self.write_table(id, revision, &doc)?;
+        tx.commit()?;
+        Ok(())
     }
 }

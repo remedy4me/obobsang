@@ -35,6 +35,7 @@ mod date;
 pub use date::DateCell;
 #[path = "av_filter.rs"]
 mod filter;
+pub use filter::LinkedField;
 use filter::has_filters;
 #[path = "av_fields.rs"]
 mod fields;
@@ -64,6 +65,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Serialize, Debug)]
 pub struct Column {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked: Option<LinkedField>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub rollup: Option<RollupSettings>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub date_format: Option<String>,
@@ -77,6 +80,7 @@ impl Column {
     fn from_key(key: &Value) -> Self {
         Self {
             rollup: None,
+            linked: None,
             id: text(&key["id"]).into(),
             name: text(&key["name"]).into(),
             kind: text(&key["type"]).into(),
@@ -657,10 +661,11 @@ impl Store {
         // Only project the rows for this view. In particular, do not remove
         // filtered items from either itemIds or the stored groups' order.
         let total_rows = order.len();
+        let catalog = self.filter_catalog(workspace, id, &doc)?;
         let filtered = selected.filter(|v| has_filters(v));
         let mut filter_error = None;
         if let Some(v) = filtered {
-            match filter::evaluate(&doc, v) {
+            match filter::with_links(&doc, v, Some(&catalog)) {
                 Ok(ids) => order.retain(|id| ids.contains(*id)),
                 Err(e) => filter_error = Some(e.to_string()),
             }
@@ -671,10 +676,10 @@ impl Store {
             .filter(|rules| rules.is_array())
             .cloned()
             .unwrap_or_else(|| json!([]));
-        let filter_fields = filter_write::fields(&doc);
+        let filter_fields = filter_write::fields(&doc, &catalog);
         let can_edit_filters = filter_error.is_none()
             && !filter_fields.is_empty()
-            && selected.is_some_and(|v| filter_write::editable(&doc, v));
+            && selected.is_some_and(|v| filter_write::editable(&doc, v, &catalog));
         let mut ordered = Vec::new();
         let configs = match (gallery_view, selected) {
             (Some(v), _) if calendar_layout(v) => array(&v["calendar"]["columns"]),
@@ -728,7 +733,8 @@ impl Store {
                 f["key"]["type"] == "relation" && !needed.contains(text(&f["key"]["id"]))
             }));
         }
-        let mut links = self.view_links(workspace, id, &doc, &requested)?;
+        let mut links = self.cached_view_links(workspace, id, &doc, &requested, Some(&catalog))?;
+        drop(catalog);
         let formulas = formula::evaluate(&self.0, &doc, &cells, &links);
         for field in &ordered {
             let key = &field["key"];

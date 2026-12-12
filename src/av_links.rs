@@ -83,6 +83,17 @@ impl Store {
         doc: &Value,
         columns: &[&Value],
     ) -> Result<Links> {
+        self.cached_view_links(workspace, source, doc, columns, None)
+    }
+
+    pub(super) fn cached_view_links(
+        &self,
+        workspace: i64,
+        source: i64,
+        doc: &Value,
+        columns: &[&Value],
+        catalog: Option<&super::filter::Catalog>,
+    ) -> Result<Links> {
         let relations: HashMap<_, _> = array(&doc["keyValues"])
             .iter()
             .map(|field| &field["key"])
@@ -122,10 +133,15 @@ impl Store {
                         })?,
                     doc,
                 )
+            } else if let Some(cached) = catalog.and_then(|c| c.cached(target, file)) {
+                cached
             } else {
                 loaded = match self.av(file) {
                     Ok((_, rev, linked)) => (rev, linked),
-                    Err(crate::Error::Invalid(_)) => continue,
+                    Err(
+                        crate::Error::Invalid(_)
+                        | crate::Error::Db(rusqlite::Error::QueryReturnedNoRows),
+                    ) => continue,
                     Err(e) => return Err(e),
                 };
                 (loaded.0, &loaded.1)

@@ -403,8 +403,9 @@ function renderTable(api, file, table, state = {}) {
             dialog.inert = false;
         }
     }
-    filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"),
-        filters=>api("preview_table_filters",{...identity,view:active,filters}));
+    const versions=Object.fromEntries((table.filter_fields||[]).filter(f=>f.linked).map(f=>[f.id,f.linked.version]));
+    filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters,versions}, "筛选"),
+        filters=>api("preview_table_filters",{...identity,view:active,filters,versions}));
     $("tableRenameDatabase").onclick=()=>{
         if (ready()) renameDatabase(table.name,name=>saveSettings("rename_database",{name},"数据库名称"));
     };

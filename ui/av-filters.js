@@ -5,8 +5,11 @@ import {dateEditor, dateSupported, describeDate} from "./av-filter-date.js";
 // only narrows its result locally, and is never included in this payload.
 const empty = ["Is empty", "Is not empty"];
 const text = ["Contains", "Does not contains", "=", "!=", "Starts with", "Ends with", ...empty];
+const exact=["Contains any item","Does not contain any item"];
+const quantifiers={Any:"任一值",All:"全部值",None:"没有值满足"};
 const operators = new Map([
     ...["block", "text", "url", "email", "phone"].map(type => [type, text]),
+    ["relation",[...exact,"Contains","Does not contains",...empty]],
     ["number", ["=", "!=", ">", ">=", "<", "<=", ...empty]],
     ["date", ["=", ">", ">=", "<", "<=", "Is between", ...empty]],
     ["select", ["=", "!=", ...empty]],
@@ -14,6 +17,7 @@ const operators = new Map([
     ["checkbox", ["=", "!=", "Is true", "Is false"]]
 ]);
 const labels = {
+    "Contains any item":"关联任一条目","Does not contain any item":"未关联其中任何条目",
     Contains:"包含", "Does not contains":"不包含", "=":"等于", "!=":"不等于",
     "Starts with":"开头是", "Ends with":"结尾是", "Is empty":"为空", "Is not empty":"不为空",
     "Is true":"已勾选", "Is false":"未勾选", "Is between":"介于"
@@ -35,7 +39,19 @@ const only = (object, keys) => object && typeof object === "object" && !Array.is
 const validText = value => typeof value === "string" && !!value.trim() && !/[\r\n\0]/.test(value)
     && new TextEncoder().encode(value).length <= 4096;
 
-function supported(rule, field) {
+function unwrap(rule,field){
+    if(!field?.aggregate || !rule)return rule;
+    const {quantifier,value,...rest}=rule;
+    const items=value?.rollup?.contents;
+    if(![undefined,"",...Object.keys(quantifiers)].includes(quantifier) ||
+        !only(value,["type","rollup"]) || value.type!=="rollup" ||
+        !only(value.rollup,["contents"]) || !Array.isArray(items) || items.length!==1)return null;
+    return {...rest,value:items[0]};
+}
+
+function supported(raw, field) {
+    const rule=unwrap(raw,field);
+    if(!rule)return false;
     if (!field ||
         ![undefined, "", "stored"].includes(rule.valueSource) ||
         !available(field.kind,rule.operator).includes(rule.operator)) return false;
@@ -47,6 +63,15 @@ function supported(rule, field) {
     if (!only(value, ["type", key]) || value.type !== kind) return false;
     const part = value[key];
     if (unary(operator) && part == null) return true;
+    if(kind==="relation"){
+        if(!only(part,["blockIDs","contents"]) ||
+           part.contents!=null && (!Array.isArray(part.contents)||part.contents.length))return false;
+        const ids=part.blockIDs??[];
+        if(!Array.isArray(ids))return false;
+        if(unary(operator))return ids.length===0;
+        if(!exact.includes(operator))return ids.length===1 && validText(ids[0]);
+        return ids.length>0&&new Set(ids).size===ids.length&&ids.every(id=>field.items.has(id));
+    }
     if (isChoice(kind)) {
         return Array.isArray(part) && (unary(operator) ? !part.length : part.length > 0) &&
             part.every(option => only(option, ["content","color"]) && options.includes(option.content))
@@ -69,8 +94,9 @@ function el(tag, className, content) {
     return node;
 }
 
-function optionsEditor(host, names, initial) {
-    const chosen = new Set(initial.map(option => option.content));
+function optionsEditor(host, names, initial, items) {
+    const chosen = new Set(items?initial:initial.map(option => option.content));
+    const label=id=>items?(items.get(id)||"未命名")+" · "+id:id;
     const list = el("div","av-filter-options");
     const summary = el("small");
     const more = el("button",null,"显示更多");
@@ -90,20 +116,20 @@ function optionsEditor(host, names, initial) {
                 else chosen.delete(name);
                 update();
             };
-            item.append(box, name);
+            item.append(box, label(name));
             list.append(item);
         }
         count += 50;
         more.hidden = count >= visible.length;
     }
     more.onclick = append;
-    if (names.length > 50) {
+    if (items || names.length > 50) {
         const search = el("input");
         search.type = "search";
-        search.placeholder = "查找选项";
+        search.placeholder = items?"查找关联标题或 ID":"查找选项";
         search.oninput = () => {
             const term = search.value.toLocaleLowerCase();
-            visible = names.filter(name => name.toLocaleLowerCase().includes(term));
+            visible = names.filter(name => label(name).toLocaleLowerCase().includes(term));
             count = 0;
             list.replaceChildren();
             list.scrollTop = 0;
@@ -116,6 +142,7 @@ function optionsEditor(host, names, initial) {
     append();
     return () => {
         if (!chosen.size) throw Error("请至少选择一个选项，或改用空值条件。");
+        if(items)return {relation:{blockIDs:[...chosen],contents:[]}};
         return {mSelect:Array.from(chosen,content => ({content}))};
     };
 }
@@ -123,6 +150,20 @@ function optionsEditor(host, names, initial) {
 function valueEditor(host, field, operator, initial) {
     host.replaceChildren();
     const {kind, options = []} = field;
+    if(kind==="relation"){
+        if(empty.includes(operator))return ()=>({});
+        const ids=initial?.relation?.blockIDs??[];
+        if(exact.includes(operator))return optionsEditor(host,[...field.items.keys()],ids,field.items);
+        const keyword=el("input","av-filter-value");
+        keyword.placeholder="输入关联条目的标题关键词";
+        keyword.setAttribute("aria-label","关联标题关键词");
+        keyword.value=ids[0]??"";
+        host.append(keyword);
+        return ()=>{
+            if(!validText(keyword.value))throw Error("请输入关联标题关键词，最多 4096 字节。");
+            return {relation:{blockIDs:[keyword.value],contents:[]}};
+        };
+    }
     if (empty.includes(operator)) {
         if (isChoice(kind)) return () => ({mSelect:[]});
         if (kind === "number") return () => ({number:{content:0,isNotEmpty:false}});
@@ -187,11 +228,24 @@ function edit(fields, root, save, preview, total) {
         field.setAttribute("aria-label","筛选字段");
         op.setAttribute("aria-label","比较方式");
         for (const item of choices) field.append(new Option(item.name || item.kind,item.id));
+        const operation=el("div","av-filter-operation");
+        const quantifier=el("select","av-filter-quantifier");
+        quantifier.setAttribute("aria-label","汇总值的匹配范围");
+        const hint=el("small",null,"按原版比较汇总值数量与关联数，单个汇总结果可能同时匹配任一为空与任一非空。");
+        operation.append(quantifier,op,hint);
         let collect, previous, date;
         function choose(initial) {
-            const {kind} = fields.get(field.value);
-            op.replaceChildren(...available(kind,initial?.operator).map(key => new Option(labels[key] || key,key)));
+            const spec=fields.get(field.value),{kind}=spec;
+            initial=unwrap(initial,spec);
+            quantifier.hidden=!spec.aggregate;
+            const options=Object.entries(quantifiers).map(([value,label])=>new Option(label,value));
+            if(spec.aggregate&&initial&&!rule.quantifier)options.unshift(new Option("原版默认（无量词）",""));
+            quantifier.replaceChildren(...options);
+            if(spec.aggregate&&initial)quantifier.value=rule.quantifier??"";
+            const ops=available(kind,initial?.operator).filter(o=>!exact.includes(o)||spec.items?.size);
+            op.replaceChildren(...ops.map(key => new Option(labels[key] || key,key)));
             if (initial) op.value = initial.operator;
+            hint.hidden=quantifier.hidden||!empty.includes(op.value);
             previous = op.value;
             date = kind === "date" ? dateEditor(value,initial) : null;
             if (date) date.update(op.value);
@@ -200,16 +254,22 @@ function edit(fields, root, save, preview, total) {
         field.onchange = () => choose();
         op.onchange = () => {
             if (date) date.update(op.value);
-            else if (unary(previous) || unary(op.value)) collect = valueEditor(value,fields.get(field.value),op.value);
+            else if (unary(previous) || unary(op.value) || exact.includes(previous)!==exact.includes(op.value))
+                collect = valueEditor(value,fields.get(field.value),op.value);
+            hint.hidden=quantifier.hidden||!empty.includes(op.value);
             previous = op.value;
         };
         if (rule) field.value = rule.column;
         choose(rule);
-        row.append(field,op,value);
+        row.append(field,operation,value);
         node.el=row;
         function read() {
             const input = date ? date.read() : {value:{type:fields.get(field.value).kind,...collect()}};
             const leaf = {column:field.value,operator:op.value,...input};
+            if(fields.get(field.value).aggregate){
+                leaf.value={type:"rollup",rollup:{contents:[leaf.value]}};
+                if(quantifier.value)leaf.quantifier=quantifier.value;
+            }
             if (rule?.valueSource !== undefined && field.value === rule.column) leaf.valueSource = rule.valueSource;
             return leaf;
         }
@@ -365,6 +425,11 @@ function describe(rule) {
     const {operator, value} = rule;
     const op = Object.hasOwn(labels, operator) ? labels[operator] : brief(operator);
     const unset = (op ? op + " " : "") + "（未设置，匹配全部行）";
+    if(value?.type==="rollup"){
+        const inner=value.rollup?.contents?.[0];
+        return (quantifiers[rule.quantifier]||"默认")+" · "+describe({...rule,value:inner});
+    }
+    if(value?.type==="relation")return op+" "+brief((value.relation?.blockIDs??[]).join("、"));
     if (value?.type === "date" || rule.relativeDate) return describeDate(rule,op,unset);
     if (!value) return unset;
     if (empty.includes(operator)) return op;
@@ -432,7 +497,15 @@ function inspect(table, fields) {
 export function filterControls(table, ready, save, preview) {
     const open = document.getElementById("tableFilterOpen");
     const notice = document.getElementById("tableFilterNotice");
-    const fields = new Map((table.filter_fields || []).filter(f => operators.has(f.kind)).map(f => [f.id,f]));
+    const fields=new Map();
+    for(const field of table.filter_fields||[]){
+        const kind=field.linked?.kind??field.kind;
+        if(!operators.has(kind))continue;
+        const aggregate=field.kind==="rollup";
+        const items=new Map((field.linked?.items??[]).map(row=>[row.id,row.label]));
+        fields.set(field.id,{...field,kind,items,aggregate,
+            name:field.name+(aggregate?" · 汇总":kind==="relation"?" · 关联":"")});
+    }
     const draft=()=>parseTree(table.filters??[],rule=>supported(rule,fields.get(rule.column)));
     const config=draft();
     const locked = !table.can_edit_filters || !config || !!table.filter_error || !fields.size;

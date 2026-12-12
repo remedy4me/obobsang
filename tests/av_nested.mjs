@@ -42,7 +42,7 @@ test("move by identity, forbid cycles and over-depth moves without mutating draf
     assert.equal(collectTree(root)[0].filters[0].filters[0].value.text.content,"four");
 });
 
-function fixture(t,filters=[deep],save=async()=>{},preview=async()=>1){
+function fixture(t,filters=[deep],save=async()=>{},preview=async()=>1,extras=[]){
     const nodes=new Map();
     class Node{
         constructor(tag,id){
@@ -60,6 +60,7 @@ function fixture(t,filters=[deep],save=async()=>{},preview=async()=>1){
         get options(){return this.children;}
         append(...items){for(const child of items)this.insertBefore(child,null);}
         insertBefore(child,ref){
+            if(typeof child==="string"){const text=new Node("text");text.textContent=child;child=text;}
             if(child.parentElement)child.remove();
             if(ref===null)this.children.push(child);
             else this.children.splice(this.children.indexOf(ref),0,child);
@@ -96,7 +97,7 @@ function fixture(t,filters=[deep],save=async()=>{},preview=async()=>1){
     new Node("small","tableFilterNotice");
     const open=new Node("button","tableFilterOpen");
     filterControls({view:"v",filters,can_edit_filters:true,has_filters:true,total_rows:5,rows:[],
-        filter_fields:[{id:"title",kind:"text",name:"标题"},{id:"date",kind:"date",name:"开始"}]},()=>true,save,preview);
+        filter_fields:[{id:"title",kind:"text",name:"标题"},{id:"date",kind:"date",name:"开始"},...extras]},()=>true,save,preview);
     open.click();
     return {open,el:key=>nodes.get("avFilter"+key)};
 }
@@ -159,4 +160,79 @@ test("empty subgroup blocks submission, cancellation resets draft, extensions st
     const ext=fixture(t,[{...deep,extension:"<future>"}]);
     assert.equal(ext.open.textContent,"查看筛选");
     assert.equal(ext.el("Apply"),undefined);
+});
+
+const linked=[
+    {id:"books",name:"作品",kind:"relation",linked:{version:"12:1",kind:"relation",items:[
+        {id:"b1",label:"同名"}, {id:"b2",label:"同名"}, {id:"b3",label:"<other>"}]}},
+    {id:"count",name:"作品数",kind:"rollup",linked:{version:"12:1",kind:"number"}},
+    {id:"dates",name:"出版日期",kind:"rollup",linked:{version:"12:1",kind:"date"}},
+];
+const exact={column:"books",operator:"Contains any item",
+    value:{type:"relation",relation:{blockIDs:["b2"],contents:null}}};
+const rolled=(column,operator,inner)=>({column,operator,value:{type:"rollup",rollup:{contents:[inner]}}});
+
+test("linked records are picked by ID, editable across searches, never by a duplicate label",async t=>{
+    let result,preview;
+    const {el}=fixture(t,[exact],async v=>result=v,async v=>{preview=v;return 1;},linked);
+    const row=el("Rules").children[0], list=row.querySelector(".av-filter-options");
+    assert.equal(list.children[1].children[0].checked,true);
+    assert.equal(list.children[0].children[0].checked,false);
+    await el("Preview").click();
+    assert.deepEqual(preview[0].filters[0],exact);
+    const search=row.querySelector(".av-filter-input").children[0];
+    search.value="b3";search.oninput();
+    assert.equal(list.children.length,1);
+    const box=list.children[0].children[0];
+    box.checked=true;box.onchange();
+    row.querySelector(".av-filter-op").change("Does not contain any item");
+    await el("Apply").click();
+    assert.deepEqual(result[0].filters[0].value.relation,{blockIDs:["b2","b3"],contents:[]});
+    assert.equal(result[0].filters[0].quantifier,undefined);
+});
+
+test("changing exact selection to keyword drops IDs and requires a new operand",async t=>{
+    let result;
+    const {el}=fixture(t,[exact],async v=>result=v,undefined,linked);
+    const row=el("Rules").children[0];
+    row.querySelector(".av-filter-op").change("Contains");
+    await el("Apply").click();
+    assert.match(el("Error").textContent,/关键词/);
+    assert.equal(result,undefined);
+    row.querySelector(".av-filter-value").value="同名";
+    await el("Apply").click();
+    assert.deepEqual(result[0].filters[0].value.relation.blockIDs,["同名"]);
+});
+
+test("rollup comparisons preserve old implicit quantifiers and nested relative dates",async t=>{
+    const old=rolled("count","Is empty",{type:"number"});
+    const dynamic={...rolled("dates",">",{type:"date"}),quantifier:"All",
+        relativeDate:{direction:0,unit:2,count:0},dateEndpoint:"end"};
+    let saved,preview;
+    const {el}=fixture(t,[group("and",old,group("or",dynamic))],async v=>saved=v,
+        async v=>{preview=v;return 1;},linked);
+    const [row,branch]=el("Rules").children;
+    assert.equal(row.querySelector(".av-filter-quantifier").value,"");
+    assert.equal(branch.querySelector(".av-filter-quantifier").value,"All");
+    await el("Preview").click();
+    assert.deepEqual(preview[0].filters[0],old);
+    row.querySelector(".av-filter-quantifier").value="None";
+    row.querySelector(".av-filter-op").change(">");
+    row.querySelector(".av-filter-value").value="4";
+    await el("Apply").click();
+    assert.equal(saved[0].filters[0].quantifier,"None");
+    assert.equal(saved[0].filters[0].value.rollup.contents[0].number.content,4);
+    assert.deepEqual(saved[0].filters[1].filters[0],dynamic);
+});
+
+test("orphan IDs, extra relation properties and unknown quantifiers keep the whole view read-only",t=>{
+    for(const rule of [
+        {...exact,value:{type:"relation",relation:{blockIDs:["missing"]}}},
+        {...exact,value:{type:"relation",relation:{blockIDs:["b1"],unknown:1}}},
+        {...rolled("count","Is empty",{type:"number"}),quantifier:"Other"}
+    ]){
+        const {open,el}=fixture(t,[group("or",leaf("ok"),rule)],undefined,undefined,linked);
+        assert.equal(open.textContent,"查看筛选");
+        assert.equal(el("Apply"),undefined);
+    }
 });

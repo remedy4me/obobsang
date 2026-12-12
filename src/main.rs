@@ -303,12 +303,16 @@ enum Action {
         id: i64,
         revision: i64,
         view: String,
+        #[serde(default)]
+        versions: std::collections::HashMap<String, String>,
         filters: Value,
     },
     SetTableFilters {
         id: i64,
         revision: i64,
         view: String,
+        #[serde(default)]
+        versions: std::collections::HashMap<String, String>,
         filters: Value,
     },
     SetTableGroup {
@@ -1148,17 +1152,19 @@ fn run(
             id,
             revision,
             view,
+            versions,
             filters,
         } => {
-            json!(store.preview_table_filters(id, revision, &view, filters)?)
+            json!(store.check_filters(id, revision, &view, filters, &versions, false)?)
         }
         Action::SetTableFilters {
             id,
             revision,
             view,
+            versions,
             filters,
         } => {
-            store.set_table_filters(id, revision, &view, filters)?;
+            store.check_filters(id, revision, &view, filters, &versions, true)?;
             Value::Null
         }
         Action::SetTableGroup {
@@ -2309,6 +2315,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_visual_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_related_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_relation_desktop.js"))
