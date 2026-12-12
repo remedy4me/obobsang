@@ -112,7 +112,18 @@ fn normalize(e: &mut Element) -> Result<()> {
         "NodeMathBlock" => renderer_formats::math(e, false)?,
         "NodeThematicBreak" | "NodeTable" => (),
         "NodeParagraph" | "NodeHeading" => {
+            let paragraph = e.get("data-type")? == "NodeParagraph";
             let editable = e.children.first_mut().ok_or(INVALID)?;
+            // onGet.ts decorates an empty document's only paragraph. The
+            // undo capture can still include that decoration after typing.
+            if paragraph && editable.get("class").ok() == Some("protyle-wysiwyg--empty") {
+                let hint = editable.get("placeholder")?;
+                if hint.len() > 2048 || hint.contains(['<', '>', '\0']) {
+                    return Err(INVALID);
+                }
+                editable.attrs.remove("class");
+                editable.attrs.remove("placeholder");
+            }
             if let Some(s) = editable.attrs.get_mut("spellcheck")
                 && s == "true"
             {

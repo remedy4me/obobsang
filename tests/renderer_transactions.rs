@@ -445,3 +445,53 @@ fn multiple_queued_dispatches_use_one_atomic_undo_and_keep_order() {
     assert_eq!(undo["canUndo"], false);
     assert_eq!(db.document(row, back).unwrap(), sample());
 }
+
+#[test]
+fn first_input_in_a_blank_note_preserves_undo_without_saving_the_prompt() {
+    let mut source = sample();
+    source["Children"] = json!([paragraph(A, "")]);
+    let (db, row, rev) = open(&source);
+    let marker = "class=\"protyle-wysiwyg--empty\" placeholder=\"写点什么，或按下 ' / ' 查看命令\"";
+    let before = dom(A, "")
+        .replace("data-node-index=\"1\"", "data-node-index=\"0\"")
+        .replace(
+            "spellcheck=\"false\">",
+            &format!("spellcheck=\"false\" {marker}><wbr>"),
+        );
+    assert!(block_dom::parse(&before).is_err());
+    let mut request = typing("", "w");
+    let submit = |html: String| {
+        let mut edit = request.clone();
+        edit["transactions"][0]["undoOperations"][0]["data"] = html.into();
+        db.renderer_transactions_for(row, &edit, rev)
+    };
+    for html in [
+        before.replace("placeholder=", "onfocus="),
+        before.replace("placeholder=", "title=\"x\" placeholder="),
+        before.replace("protyle-wysiwyg--empty", "other"),
+        before.replace("写点什么", "<b>提示</b>"),
+    ] {
+        assert!(submit(html).is_err());
+    }
+    let (_, next) = submit(before).unwrap();
+    assert_eq!(db.get(row).unwrap().body, "w");
+    assert!(
+        !db.document(row, next)
+            .unwrap()
+            .to_string()
+            .contains("placeholder")
+    );
+    let (_, next) = history(&db, row, next, "undo");
+    assert_eq!(db.get(row).unwrap().body, "");
+    let (_, next) = history(&db, row, next, "redo");
+    assert_eq!(db.get(row).unwrap().body, "w");
+    request = typing("w", "wo");
+    request["transactions"][0]["undoOperations"][0]["data"] = dom(A, "w")
+        .replace(
+            "spellcheck=\"false\">",
+            &format!("spellcheck=\"false\" {marker}>"),
+        )
+        .into();
+    db.renderer_transactions_for(row, &request, next).unwrap();
+    assert_eq!(db.get(row).unwrap().body, "wo");
+}
