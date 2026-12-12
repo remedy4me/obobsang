@@ -3,7 +3,7 @@
 **2026-12-12，从 0.2.0 恢复开发。** 仓库保留原版思源前端、Rust 内核和早期回退程序。检查点范围见 [0.2.0 说明](v0.2.0.md)，开发约定见 [AGENTS.md](../AGENTS.md)。
 
 - R05：原版编辑器从保存的滚动位置恢复首屏时，使用当前 Protyle 的独立会话绑定文档修订号。普通滚动查询不因此获得新会话。`node renderer/editor-session.test.cjs` 和 `cargo test --locked --no-default-features --features server --test renderer_split` 已通过；Linux 原版桌面版构建和 10 项宿主测试已通过。
-- 云开发环境不允许创建 Xvfb、D-Bus 和单实例测试所需的套接字。新增独立桌面 CI 运行四组真窗回归，并保留无界面检查工作流。未将工件构建或宿主测试计为真窗验收。
+- [Linux CI 48980895011](https://github.com/remedy4me/obobsang/actions/runs/48980895011) 的无界面与桌面作业均通过。同窗双 Protyle 验证了已提交内容不被过时输入覆盖，切页并重启后可从恢复界面复制未保存的输入。未覆盖两个操作系统窗口、输入法、磁盘满及 Windows/macOS。
 
 ## 先做什么
 
@@ -17,9 +17,9 @@ git diff --cached --stat
 git branch --list main 'native-*'
 ```
 
-2. 依照[构建与回归](renderer.md)准备上游源码，启动 `obobsang-siyuan`，使用新建的临时配置。先运行[恢复脚本](renderer-recovery.md)的三组测试，保留这条已知可用的基线。版本号取自 Cargo.toml 和两份 Tauri 配置。思源的 3.9.0-beta.11 是前端基准版本。
-3. 从 [R05](roadmap.md) 的剩余场景开始。在两个真实 Protyle 编辑器中打开同篇合成文档，先保存一份，随即在另一份输入并切页。检查过期操作没有覆盖新版本，输入可以找回，重启能核对两边的内容。已有测试只在第二个数据库连接中提升修订号。
-4. 再核对 R06 的图形导入、切换自动重启与失败回滚，R12 的筛选后追加行、撤销和重做。先检查下文独立副本是否存在，避免重复开发。每一步完成后把结论写回[功能清单](roadmap.md)和本页。
+2. 依照[构建与回归](renderer.md)准备上游源码，在隔离显示器运行 `obobsang-siyuan`。保留[恢复脚本](renderer-recovery.md)四组 Linux 真窗基线。版本号取自 Cargo.toml 和两份 Tauri 配置；思源前端基准为 3.9.0-beta.11。
+3. 接着核对 R06 的图形导入、切换自动重启与失败回滚。R05 的同窗双编辑器与重启验收已通过，其他缺口见下文。
+4. 之后核对 R12 的筛选后追加行、撤销和重做。先检查下文独立副本是否存在，避免重复开发。每一步完成后把结论写回[功能清单](roadmap.md)和本页。
 
 ## 目前能复现的结果
 

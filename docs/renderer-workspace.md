@@ -38,3 +38,15 @@ node renderer/workspace.test.cjs
 ```
 
 最后一条需已准备原版源码及依赖，也可传入本地 `app/` 目录。桌面验证请使用临时 `OBOBSANG_PROFILE` 和合成工作空间，观察导入取消、导入统计、拒绝重名、文本编辑后切换、重启显示目标本、切回后编辑内容保留、带命令行导入时不自动重启。不要使用真实笔记做破坏性测试。
+
+Linux CI 在两个独立的显示和 D-Bus 会话中执行 [图形导入与重启](../tests/renderer_workspace_desktop.py)和 [失败回滚](../tests/renderer_workspace_rollback_desktop.py)。本机复测也应使用独立 Xvfb，并传入原版桌面二进制；不要让测试操作日常桌面。
+
+```sh
+for script in renderer_workspace_desktop.py renderer_workspace_rollback_desktop.py; do
+  dbus-run-session -- xvfb-run -a -s "-screen 0 1366x850x24 -nolisten tcp" \
+    sh -c 'python3 -B "tests/$1" --binary "$2" --private-display "$DISPLAY"' \
+    sh "$script" "${CARGO_TARGET_DIR:-target}/debug/obobsang-siyuan" || exit 1
+done
+```
+
+这两组检查不代替备份、导出后用原版重读或其他系统的桌面验收。
