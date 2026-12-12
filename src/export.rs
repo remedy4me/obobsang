@@ -229,7 +229,7 @@ impl Store {
                 self.write_book(id, &folder, output, &mut moved, &mut sorts)?;
                 roots.insert(folder);
             }
-            let retained = crate::assets::retained(&tx, book, Some(workspace))?;
+            let retained = crate::assets::retained(tx, book, Some(workspace))?;
             let mut q = crate::pdf::select(
                 tx,
                 "SELECT r.path,coalesce(r.edited,r.data),p.payload,r.id
