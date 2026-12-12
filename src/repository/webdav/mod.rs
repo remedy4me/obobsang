@@ -214,15 +214,21 @@ impl Remote {
     /// Download and verify the latest snapshot into a new encrypted repository.
     /// Restoring a plaintext workspace is a separate, explicit operation.
     pub fn pull(&self, output: &Path, secret: &str) -> Result<Head> {
-        self.pull_inner(output, secret, None)
+        self.pull_inner(output, secret, None, None)
     }
 
     /// Require the same revision the user reviewed before downloading.
     pub fn pull_checked(&self, output: &Path, secret: &str, expected: &str) -> Result<Head> {
-        self.pull_inner(output, secret, Some(expected))
+        self.pull_inner(output, secret, Some(expected), None)
     }
 
-    fn pull_inner(&self, output: &Path, secret: &str, expected: Option<&str>) -> Result<Head> {
+    pub(super) fn pull_inner(
+        &self,
+        output: &Path,
+        secret: &str,
+        expected: Option<&str>,
+        limits: Option<(usize, u64)>,
+    ) -> Result<Head> {
         if !cfg!(target_os = "linux") {
             return Err(Error::Invalid("此平台暂不支持无覆盖原子发布仓库目录"));
         }
@@ -264,8 +270,12 @@ impl Remote {
         let name = format!("indexes/{id}");
         let packed = dav.required(&name, INDEX_MAX)?.data;
         let snapshot = graph::index(&cipher, id, &packed)?;
+        if limits.is_some_and(|(files, bytes)| snapshot.count > files || snapshot.size > bytes) {
+            return Err(Error::Invalid("远端超出自动备份容量限制，请改用手动传输"));
+        }
         save(&stage.path().join(&name), &packed)?;
         graph::verify(&snapshot, &cipher, |id| {
+            self.checkpoint()?;
             let path = graph::remote_object(id);
             let data = dav.required(&path, OBJECT_MAX)?.data;
             save(&stage.path().join(path), &data)?;
@@ -289,7 +299,7 @@ impl Remote {
 
     pub fn review_upload(&self, repo: &Path, secret: &str, expected: &str) -> Result<UploadReview> {
         let cipher = key(secret)?;
-        let local = Source::read(repo, &cipher)?;
+        let local = Source::read(repo, &cipher, self)?;
         let remote = self.review_base(&self.session(), expected, &local, &cipher)?;
         Ok(UploadReview {
             local: local.index.id.clone(),
@@ -354,14 +364,18 @@ impl Remote {
         confirmation: Option<&str>,
     ) -> Result<Published> {
         let cipher = key(secret)?;
-        let local = Source::read(repo, &cipher)?;
+        let local = Source::read(repo, &cipher, self)?;
         if confirmation.is_some_and(|value| value != self.confirmation(&local, expected)) {
             return Err(Error::Invalid("已预览的仓库发生变化，请核对后重试"));
         }
+        self.checkpoint()?;
         let dav = self.session();
         self.review_base(&dav, expected, &local, &cipher)?;
+        self.checkpoint()?;
         dav.prepare()?;
+        self.checkpoint()?;
         dav.probe()?;
+        self.checkpoint()?;
         let mut lease = dav.acquire()?;
         let published = local.publish(&dav, &mut lease, &cipher, expected);
         let released = lease.release(&dav).is_ok();
@@ -408,11 +422,14 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn read(root: &'a Path, cipher: &Aes256Gcm) -> Result<Self> {
+    fn read(root: &'a Path, cipher: &Aes256Gcm, remote: &Remote) -> Result<Self> {
         let id = graph::local_head(root)?;
         let packed = graph::local_index(root, &id)?;
         let index = graph::index(cipher, &id, &packed)?;
-        let objects = graph::verify(&index, cipher, |id| graph::local_object(root, id))?;
+        let objects = graph::verify(&index, cipher, |id| {
+            remote.checkpoint()?;
+            graph::local_object(root, id)
+        })?;
         Ok(Self {
             root,
             index,
@@ -443,10 +460,12 @@ impl<'a> Source<'a> {
         let mut uploaded = 0usize;
         let mut folders = HashSet::new();
         for name in ["refs", "indexes", "objects"] {
+            dav.remote.checkpoint()?;
             lease.tick(dav, false)?;
             dav.mkdir(name)?;
         }
         for obj in &self.objects {
+            dav.remote.checkpoint()?;
             lease.tick(dav, false)?;
             let key = graph::remote_object(&obj.id);
             if let Some(found) = dav.get(&key, OBJECT_MAX)? {
@@ -470,6 +489,7 @@ impl<'a> Source<'a> {
                 return Err(INVALID);
             }
         }
+        dav.remote.checkpoint()?;
         lease.tick(dav, false)?;
         let name = format!("indexes/{id}");
         match dav.get(&name, INDEX_MAX)? {
@@ -498,6 +518,7 @@ impl<'a> Source<'a> {
             self.verify_base(dav, base, cipher)?;
         }
         lease.tick(dav, true)?;
+        dav.remote.checkpoint()?;
         if state.head.latest.as_ref() != Some(id) {
             let guard = condition(state.reference.as_ref())?;
             if let Err(e) = dav.put(LATEST, id.as_bytes(), guard) {

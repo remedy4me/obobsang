@@ -1,7 +1,7 @@
 //! Explicit one-shot transfers. Work runs on a blocking task without a Store
 //! handle. Credentials are never part of the profile, result, or launch args.
 #[cfg(target_os = "linux")]
-use obobsang::repository::merge;
+use obobsang::repository::{automatic, merge};
 use obobsang::{Error, Result, repository::webdav::Remote};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -71,6 +71,48 @@ impl Site {
             )
             .map(Into::into),
         }
+    }
+}
+
+/// The only long-lived transfer owns a separate read-only database connection.
+/// The WebView never receives credentials back from an active worker.
+#[cfg(target_os = "linux")]
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Automatic {
+    Status,
+    Preview {
+        site: Site,
+        key: Secret,
+        expected: String,
+        book: i64,
+        minutes: u64,
+    },
+    Control {
+        control: automatic::Control,
+    },
+}
+
+#[cfg(target_os = "linux")]
+impl Automatic {
+    pub fn execute(self, service: &automatic::Service) -> Result<Value> {
+        Ok(json!(match self {
+            Self::Status => service.status(),
+            Self::Control { control } => service.control(control)?,
+            Self::Preview {
+                site,
+                mut key,
+                expected,
+                book,
+                minutes,
+            } => service.preview(
+                book,
+                minutes,
+                site.connect()?,
+                zeroize::Zeroizing::new(std::mem::take(&mut key.0)),
+                expected,
+            )?,
+        }))
     }
 }
 
@@ -178,7 +220,7 @@ pub fn execute(request: Request, _profile: &Path) -> Result<Value> {
     static BUSY: Mutex<()> = Mutex::new(());
     if matches!(request, Request::Supported) {
         return Ok(
-            json!({"encrypted_editor":cfg!(target_os="linux"),"notebooks":cfg!(target_os="linux"), "downloads":cfg!(target_os="linux"), "merge":cfg!(target_os="linux")}),
+            json!({"automatic": cfg!(target_os="linux"),"encrypted_editor":cfg!(target_os="linux"),"notebooks":cfg!(target_os="linux"), "downloads":cfg!(target_os="linux"), "merge":cfg!(target_os="linux")}),
         );
     }
     let _guard = BUSY

@@ -25,6 +25,7 @@ pub struct Remote {
     auth: Auth,
     folders: Vec<String>,
     pub(super) base: String,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 enum Auth {
@@ -125,6 +126,7 @@ impl Remote {
         STANDARD.encode_string(creds.as_bytes(), &mut auth);
         Ok(Self {
             agent: Self::agent(),
+            cancel: None,
             auth: Auth::Basic(auth),
             folders,
             base: url.to_string(),
@@ -134,6 +136,7 @@ impl Remote {
     pub(super) fn s3(signer: Signer) -> Self {
         Self {
             agent: Self::agent(),
+            cancel: None,
             folders: Vec::new(),
             base: format!("{}repo", signer.root),
             auth: Auth::Signed(Box::new(signer)),
@@ -145,6 +148,31 @@ impl Remote {
             Auth::Signed(signer) => Some(signer),
             Auth::Basic(_) => None,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(in crate::repository) fn track(
+        &mut self,
+        cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> String {
+        self.cancel = Some(cancel);
+        match self.signer() {
+            Some(s) => format!("S3 {} · {} · {}", self.base, s.bucket, s.region),
+            None => format!("WebDAV {}", self.base),
+        }
+    }
+
+    // Never abort lease cleanup or post-commit catalog and sequence updates.
+    // Call only at safe, pre-commit boundaries, not inside request().
+    pub(super) fn checkpoint(&self) -> Result<()> {
+        if self
+            .cancel
+            .as_ref()
+            .is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed))
+        {
+            return Err(Error::Invalid("备份已取消"));
+        }
+        Ok(())
     }
 
     fn agent() -> Agent {

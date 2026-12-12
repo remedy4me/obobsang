@@ -1,3 +1,4 @@
+import {openAutomaticBackup} from "./automatic-backup.js";
 import {openTransfer} from "./transfers.js";
 import {openMerge} from "./snapshot-merge.js";
 
@@ -39,18 +40,21 @@ export function openRepository(api, book, bookName) {
     const restore = button("repoRestore", "恢复到新目录");
     const dav = button("repoWebdav", "WebDAV");
     const s3 = button("repoS3", "S3");
+    const automatic = button("repoAutomatic", "自动备份");
+    automatic.hidden = true;
     const notebook = button("repoNotebook", "笔记本转换");
     const merge = button("repoMerge", "合并快照");
     const editor = button("repoEncryptedEditor", "临时编辑加密本");
     editor.title = "在独立窗口解锁思源加密笔记本，编辑后另存为新加密副本";
     editor.hidden = true;
     merge.hidden = notebook.hidden = s3.hidden = dav.hidden = true;
-    modes.append(create, restore, dav, s3, merge, notebook, editor);
+    modes.append(create, restore, dav, s3, merge, automatic, notebook, editor);
     api("transfer", {request:{kind:"supported"}}).then(support => {
         s3.hidden = dav.hidden = false;
         notebook.hidden = !support.notebooks;
         merge.hidden = !support.merge;
         editor.hidden = !support.encrypted_editor;
+        automatic.hidden = !support.automatic;
         editor.onclick = async () => {
             if (busy || !panel.open) return;
             clearSecrets();
@@ -66,11 +70,12 @@ export function openRepository(api, book, bookName) {
                 lock(false);
             }
         };
-        for (const item of [dav, s3, notebook, merge]) item.onclick = () => {
+        for (const item of [dav, s3, notebook, merge, automatic]) item.onclick = () => {
             if (busy || !panel.open) return;
             clearSecrets();
             panel.close();
-            if (item === merge) openMerge(api);
+            if (item === automatic) openAutomaticBackup(api, book, bookName);
+            else if (item === merge) openMerge(api);
             else openTransfer(api, item === notebook, support.downloads, item === s3);
         };
     }).catch(() => {});
@@ -160,7 +165,7 @@ export function openRepository(api, book, bookName) {
     function lock(active) {
         busy = active;
         panel.setAttribute("aria-busy", String(active));
-        editor.disabled = merge.disabled = s3.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
+        automatic.disabled = editor.disabled = merge.disabled = s3.disabled = dav.disabled = notebook.disabled = close.disabled = restore.disabled = active;
         create.disabled = active || !book;
         submit.disabled = secret.input.disabled = active;
         previous.input.disabled = active || !creating;

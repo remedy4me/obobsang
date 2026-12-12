@@ -331,3 +331,79 @@ impl Edges {
         Ok(edges)
     }
 }
+
+// One snapshot, scanned with the same scoped dependency extraction as the
+// three-way merger. Do not send document bodies or reference text to the UI.
+#[derive(Default)]
+pub(in crate::repository) struct Audit {
+    scanner: Scanner,
+    paths: HashMap<String, Links>,
+    blocks: std::collections::HashSet<String>,
+    unresolved: BTreeSet<[u8; 32]>,
+}
+
+impl Audit {
+    pub(in crate::repository) fn add(&mut self, file: &Entry, bytes: &[u8]) -> Result<()> {
+        let prior = self.scanner.unscanned;
+        let links = self
+            .scanner
+            .scan(file, || Ok(Zeroizing::new(bytes.to_vec())))?;
+        if self.scanner.unscanned != prior {
+            let mut id = Sha256::new();
+            id.update(b"unscanned\0");
+            id.update(file.path.as_bytes());
+            id.update([0]);
+            id.update(bytes);
+            self.unresolved.insert(id.finalize().into());
+        }
+        if document(&file.path).is_some() {
+            for id in &links.blocks {
+                if !self.blocks.insert(id.clone()) {
+                    return Err(crate::Error::Invalid(
+                        "存在重复的文档或块 ID，已停止自动备份",
+                    ));
+                }
+            }
+        }
+        self.paths.insert(file.path.clone(), links);
+        Ok(())
+    }
+
+    pub(in crate::repository) fn finish(mut self) -> (usize, usize, BTreeSet<[u8; 32]>) {
+        let mut refs = 0;
+        for (path, links) in &self.paths {
+            let book = path[1..].split('/').next().unwrap_or_default();
+            let mut require = |kind: &str, target: &str, ok: bool| {
+                refs += 1;
+                if !ok {
+                    self.unresolved.insert(
+                        Sha256::digest(format!("{kind}\0{path}\0{target}").as_bytes()).into(),
+                    );
+                }
+            };
+            for id in &links.references {
+                require("block", id, self.blocks.contains(id));
+            }
+            for view in &links.views {
+                require(
+                    "av",
+                    view,
+                    self.paths
+                        .contains_key(&format!("/{book}/storage/av/{view}.json"))
+                        || self.paths.contains_key(&format!("/storage/av/{view}.json")),
+                );
+            }
+            for asset in &links.assets {
+                require(
+                    "asset",
+                    asset,
+                    self.paths
+                        .contains_key(&format!("{}/{asset}", path.trim_end_matches(".sy")))
+                        || self.paths.contains_key(&format!("/{book}/{asset}"))
+                        || self.paths.contains_key(&format!("/{asset}")),
+                );
+            }
+        }
+        (refs, self.scanner.unscanned, self.unresolved)
+    }
+}

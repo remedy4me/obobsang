@@ -2,7 +2,7 @@
 //! The result is another encrypted repository. No input is ever checked out.
 mod compare;
 mod files;
-mod links;
+pub(super) mod links;
 mod plan;
 
 use super::{Error, Result, Snapshot, key};

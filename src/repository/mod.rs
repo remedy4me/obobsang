@@ -1,4 +1,6 @@
 //! SiYuan DejaVu snapshots. Local operations never update an existing workspace or repository.
+#[cfg(target_os = "linux")]
+pub mod automatic;
 mod codec;
 mod history;
 #[cfg(target_os = "linux")]

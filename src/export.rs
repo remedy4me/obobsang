@@ -1,7 +1,7 @@
 use crate::{Error, Result, Store};
 use rusqlite::params;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Write,
     path::Path,
@@ -21,13 +21,35 @@ pub(crate) fn write_file(output: &Path, rel: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+// Automatic snapshots use the same projection as manual export, but stream
+// to the encryptor instead of writing any plaintext into a temporary tree.
+pub(crate) enum Target<'a> {
+    Directory(&'a Path),
+    #[cfg(target_os = "linux")]
+    Stream(&'a mut dyn FnMut(&str, &[u8]) -> Result<()>),
+}
+
+impl Target<'_> {
+    fn write(&mut self, path: &str, bytes: &[u8]) -> Result<()> {
+        match self {
+            Self::Directory(dir) => write_file(dir, path, bytes),
+            #[cfg(target_os = "linux")]
+            Self::Stream(write) => write(path, bytes),
+        }
+    }
+    fn readonly(&self) -> bool {
+        !matches!(self, Self::Directory(_))
+    }
+}
+
 struct Document {
+    plain: bool,
     parent: Option<i64>,
     key: String,
     source: Option<String>,
     revision: i64,
 }
-fn destination(id: i64, docs: &HashMap<i64, Document>, book: &str) -> Result<String> {
+fn destination(id: i64, docs: &BTreeMap<i64, Document>, book: &str) -> Result<String> {
     let mut parts = vec![];
     let mut next = Some(id);
     while let Some(row) = next {
@@ -69,7 +91,7 @@ impl Store {
         &self,
         book: i64,
         dir: &str,
-        output: &Path,
+        output: &mut Target<'_>,
         moved: &mut HashMap<String, String>,
         sorts: &mut HashSet<String>,
     ) -> Result<()> {
@@ -78,10 +100,10 @@ impl Store {
             [book],
             |r| r.get(0),
         )?;
-        let mut docs = HashMap::new();
+        let mut docs = BTreeMap::new();
         let mut q = self.0.prepare(
             "SELECT n.id,n.revision,p.id,n.source_path,
-          CASE WHEN n.structure IS NULL THEN n.source_id ELSE json_extract(ltrim(n.structure,char(65279)),'$.ID') END
+          CASE WHEN n.structure IS NULL THEN n.source_id ELSE json_extract(ltrim(n.structure,char(65279)),'$.ID') END,n.structure IS NULL
    FROM main.notes n LEFT JOIN main.notes p ON p.id=n.parent AND p.trash=0
    WHERE n.book=? AND n.trash=0",
         )?;
@@ -93,12 +115,14 @@ impl Store {
                     r.get(2)?,
                     r.get(3)?,
                     r.get::<_, Option<String>>(4)?,
+                    r.get::<_, bool>(5)?,
                 ))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        for (id, revision, parent, source, key) in entries {
+        for (id, revision, parent, source, key, plain) in entries {
             let key = match key {
                 Some(key) => key,
+                None if output.readonly() => stable_id(dir, id, 0),
                 None if closed => crate::blocks::new_id(&self.0, &crate::blocks::stamp(&self.0)?)?,
                 None => self.document(id, revision)?["ID"]
                     .as_str()
@@ -111,6 +135,7 @@ impl Store {
             docs.insert(
                 id,
                 Document {
+                    plain,
                     parent,
                     key,
                     source,
@@ -123,18 +148,21 @@ impl Store {
             if let Some(src) = doc.source.as_ref().and_then(|s| s.strip_suffix(".sy")) {
                 moved.insert(src.to_owned(), target.clone());
             }
-            let (key, payload) =
-                self.sy_bytes_inner(id, doc.revision, closed.then_some(doc.key.as_str()))?;
+            let (key, payload) = if output.readonly() && doc.plain {
+                (doc.key.clone(), self.project_plain(dir, id, &doc.key)?)
+            } else {
+                self.sy_bytes_inner(id, doc.revision, closed.then_some(doc.key.as_str()))?
+            };
             if key != doc.key {
                 return Err(Error::Invalid("导出文档 ID 不一致"));
             }
-            write_file(output, &format!("{target}.sy"), &payload)?;
+            output.write(&format!("{target}.sy"), &payload)?;
         }
         let path = format!("{dir}/.siyuan/sort.json");
         if let Some(data) = crate::duplicate::order(&self.0, book, &path, |id| {
             docs.get(&id).map(|doc| doc.key.as_str())
         })? {
-            write_file(output, &path, &data)?;
+            output.write(&path, &data)?;
             sorts.insert(path);
         }
         let mut assets = crate::pdf::select(
@@ -146,25 +174,37 @@ impl Store {
         let mut rows = assets.query([book])?;
         while let Some(row) = rows.next()? {
             let path: String = row.get(0)?;
-            write_file(output, &format!("{dir}/{path}"), &row.get::<_, Vec<u8>>(1)?)?;
+            output.write(&format!("{dir}/{path}"), &row.get::<_, Vec<u8>>(1)?)?;
             if let Some(data) = row.get::<_, Option<Vec<u8>>>(2)? {
-                write_file(output, &format!("{dir}/{path}.sya"), &data)?;
+                output.write(&format!("{dir}/{path}.sya"), &data)?;
             }
         }
         Ok(())
     }
     pub fn export_current(&self, book: i64, output: &Path) -> Result<()> {
         let tx = self.0.unchecked_transaction()?;
+        self.export_contents(book, &mut Target::Directory(output))?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Caller owns one consistent SQLite transaction throughout enumeration.
+    pub(crate) fn export_contents(&self, book: i64, output: &mut Target<'_>) -> Result<()> {
+        let tx = &self.0;
         let (workspace, dir): (Option<i64>, Option<String>) = tx.query_row(
             "SELECT workspace,source_path FROM available_books WHERE id=?",
             [book],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        fs::create_dir(output)?;
+        match output {
+            Target::Directory(dir) => fs::create_dir(dir)?,
+            #[cfg(target_os = "linux")]
+            Target::Stream(_) => (),
+        }
         let mut moved = HashMap::new();
         let mut sorts = HashSet::new();
-        let order = crate::tags::order::overlay(&tx, book)?;
-        let ocr = crate::ocr::export(&tx, workspace, book)?;
+        let order = crate::tags::order::overlay(tx, book)?;
+        let ocr = crate::ocr::export(tx, workspace, book)?;
         if let Some(workspace) = workspace {
             let mut stmt =
                 tx.prepare("SELECT id,source_path FROM available_books WHERE workspace=?")?;
@@ -181,7 +221,7 @@ impl Store {
                 roots.insert(folder);
             }
             let mut q = crate::pdf::select(
-                &tx,
+                tx,
                 "SELECT r.path,coalesce(r.edited,r.data),p.payload
                 FROM current_resources r LEFT JOIN pdf_annotations p ON p.asset=r.id
                 WHERE r.workspace=? AND NOT EXISTS(
@@ -228,9 +268,9 @@ impl Store {
                 {
                     dest = format!("storage/av/{suffix}");
                 }
-                write_file(output, &dest, &r.get::<_, Vec<u8>>(1)?)?;
+                output.write(&dest, &r.get::<_, Vec<u8>>(1)?)?;
                 if let Some(data) = r.get::<_, Option<Vec<u8>>>(2)? {
-                    write_file(output, &format!("{dest}.sya"), &data)?;
+                    output.write(&format!("{dest}.sya"), &data)?;
                 }
             }
         } else {
@@ -241,6 +281,8 @@ impl Store {
             )?;
             let folder = if let Some(path) = dir {
                 path
+            } else if output.readonly() {
+                return Err(Error::Invalid("缺少稳定的笔记本目录 ID"));
             } else {
                 let path:String=tx.query_row("SELECT strftime('%Y%m%d%H%M%S','now','localtime')||'-'||lower(substr(hex(randomblob(5)),1,7))",[],|r|r.get(0))?;
                 tx.execute(
@@ -258,19 +300,64 @@ impl Store {
                 )?
                 .1;
             }
-            write_file(output, &format!("{folder}/.siyuan/conf.json"), &config)?;
+            output.write(&format!("{folder}/.siyuan/conf.json"), &config)?;
             self.write_book(book, &folder, output, &mut moved, &mut sorts)?;
-            if let Some(meta) = crate::notebook_document::local_metadata(&tx, book, &folder)? {
-                write_file(output, &format!("{folder}/.siyuan/boxDoc.json"), &meta)?;
+            if let Some(meta) = crate::notebook_document::local_metadata(tx, book, &folder)? {
+                output.write(&format!("{folder}/.siyuan/boxDoc.json"), &meta)?;
             }
         }
         if let Some(bytes) = order {
-            write_file(output, crate::tags::order::PATH, &bytes)?;
+            output.write(crate::tags::order::PATH, &bytes)?;
         }
         if let Some(cache) = ocr {
-            write_file(output, "assets/ocr-texts.json", &cache)?;
+            output.write("assets/ocr-texts.json", &cache)?;
         }
-        tx.commit()?;
         Ok(())
     }
+
+    // Normal export materializes a plain draft in the user's profile. A
+    // read-only backup must never do this. Stable IDs keep successive
+    // snapshots comparable while the source remains unstructured.
+    fn project_plain(&self, folder: &str, id: i64, key: &str) -> Result<Vec<u8>> {
+        use serde_json::json;
+        let (title, body, stamp): (String, String, String) = self.0.query_row(
+            "SELECT title,body,strftime('%Y%m%d%H%M%S',updated,'unixepoch','localtime')
+             FROM main.notes WHERE id=? AND structure IS NULL AND trash=0",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let mut paragraphs = vec![];
+        for (i, text) in body.split("\n\n").enumerate() {
+            if i >= 50000 {
+                return Err(Error::Invalid("段落过多"));
+            }
+            let block = stable_id(folder, id, i + 1);
+            paragraphs.push(json!({"ID":block,"Type":"NodeParagraph",
+                "Properties":{"id":block,"updated":stamp},"Children":[{"Type":"NodeText","Data":text}]}));
+        }
+        let mut root = json!({"ID":key,"Type":"NodeDocument","Spec":"2",
+            "Properties":{"id":key,"type":"doc","updated":stamp},"Children":paragraphs});
+        crate::siyuan::write_title(&mut root, &title)?;
+        let bytes = serde_json::to_vec(&root).map_err(|_| Error::Invalid("无法序列化文档"))?;
+        crate::siyuan::check_size(bytes.len())?;
+        Ok(bytes)
+    }
+}
+
+fn stable_id(folder: &str, note: i64, part: usize) -> String {
+    let seed = uuid::Uuid::new_v5(
+        &uuid::Uuid::NAMESPACE_OID,
+        format!("obobsang-plain-v1/{folder}/{note}/{part}").as_bytes(),
+    );
+    let stamp = folder
+        .get(..14)
+        .filter(|s| s.bytes().all(|c| c.is_ascii_digit()))
+        .unwrap_or("20000101000000");
+    let mut n = seed.as_u128();
+    let mut key = format!("{stamp}-");
+    for _ in 0..7 {
+        key.push(b"0123456789abcdefghijklmnopqrstuvwxyz"[(n % 36) as usize] as char);
+        n /= 36;
+    }
+    key
 }

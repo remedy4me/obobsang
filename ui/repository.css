@@ -69,3 +69,19 @@
 @media(max-width:680px){#mergeDialog .mergeColumns{grid-template-columns:1fr}}
 @media(prefers-color-scheme:dark){#mergeError{color:#f8a193}}
 #transferStyle{display:block;width:100%;margin-top:5px}
+#autoDialog{width:min(93vw,620px);max-height:92vh;overflow:auto}
+#autoDialog h3{margin:8px 0}
+#autoDialog p{line-height:1.55;overflow-wrap:anywhere;margin:9px 0;unicode-bidi:plaintext}
+#autoDialog p:empty{display:none}
+#autoDialog .autoNotice{font-size:13px;color:var(--muted);border-left:3px solid #bc783e;padding-left:10px}
+#autoDialog label{display:block;margin:12px 0;font-weight:500}
+#autoDialog select{margin:0 6px;background:var(--side)}
+#autoDialog input:not([type=checkbox]){display:block;width:100%;margin-top:6px;border:1px solid var(--line);background:var(--paper)}
+#autoDialog #autoConsent{margin-right:8px;accent-color:var(--accent)}
+#autoAccept,#autoReview{padding:6px 14px;border-radius:9px;background:var(--side);margin:10px 0}
+#autoReview pre{max-height:22vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;unicode-bidi:plaintext}
+#autoControls{flex-wrap:wrap}
+#autoPreview,#autoConfirm{background:var(--accent);color:white;padding:10px}
+#autoPreview{width:100%}
+#autoError{color:#b04530}
+@media(prefers-color-scheme:dark){#autoError{color:#f8a193}}

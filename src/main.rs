@@ -413,6 +413,10 @@ enum Action {
         path: std::path::PathBuf,
         token: String,
     },
+    #[cfg(target_os = "linux")]
+    AutoBackup {
+        request: Box<desktop_transfer::Automatic>,
+    },
     Transfer {
         request: Box<desktop_transfer::Request>,
     },
@@ -803,6 +807,13 @@ fn run(
             let result = request.run()?;
             return Ok(json!(lock()?.finish_plugin(result)?));
         }
+        #[cfg(target_os = "linux")]
+        Action::AutoBackup { request } => {
+            if window != "main" {
+                return Err("请在主窗口设置自动备份".into());
+            }
+            return Ok(request.execute(&app.state::<obobsang::repository::automatic::Service>())?);
+        }
         Action::Transfer { request } => {
             return Ok(desktop_transfer::execute(*request, &profile(app))?);
         }
@@ -1085,6 +1096,8 @@ fn run(
             store.ocr_save(id, asset, &version, &text)?;
             Value::Null
         }
+        #[cfg(target_os = "linux")]
+        Action::AutoBackup { .. } => unreachable!(),
         Action::ImportNativeHistory { .. }
         | Action::PdfPage { .. }
         | Action::PdfImpact { .. }
@@ -1833,6 +1846,18 @@ fn main() {
                         .unwrap();
                     return;
                 }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_AUTOMATIC") {
+                    if window.label() == "main" {
+                        let source = fs::read_to_string(path).unwrap();
+                        window
+                            .eval(format!("window.automaticJSON={};", json!(source)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/automatic_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_S3") {
                     let source = fs::read_to_string(path).unwrap();
                     window
@@ -2066,6 +2091,12 @@ fn main() {
             #[cfg(not(target_os = "linux"))]
             let space = Space::startup(&base, target, automatic)?;
             let store = space.open_store()?;
+            #[cfg(target_os = "linux")]
+            app.manage(obobsang::repository::automatic::Service::new(
+                space.directory(),
+                space.current.name.clone(),
+                space.current.id.clone(),
+            ));
             app.manage(space);
             app.manage(Mutex::new(store));
             #[cfg(target_os = "linux")]
@@ -2073,6 +2104,14 @@ fn main() {
             desktop_spaces::announce();
             Ok(())
         })
-        .run(context)
-        .expect("无法启动 obobsang");
+        .build(context)
+        .expect("无法启动 obobsang")
+        .run(|_app, _event| {
+            #[cfg(target_os = "linux")]
+            if matches!(_event, tauri::RunEvent::Exit)
+                && let Some(service) = _app.try_state::<obobsang::repository::automatic::Service>()
+            {
+                service.shutdown();
+            }
+        });
 }
