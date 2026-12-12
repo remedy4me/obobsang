@@ -45,6 +45,37 @@ def picker():
                 return xid
 
 
+def accept_folder(display, xid, source):
+    # In GTK's SelectFolder mode Return can open a row instead of accepting
+    # the dialog. Use the real bookmark shortcut, then the actual action
+    # button. Never submit the chooser until it has read the fixture.
+    libc = C.CDLL(None)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    check(fd >= 0, "Cannot monitor the synthetic workspace")
+    try:
+        access = 0x00000001  # IN_ACCESS
+        check(libc.inotify_add_watch(fd, os.fsencode(source), access) >= 0,
+              "Cannot watch the synthetic workspace")
+        display.key("Alt_L", "1")
+        check(select.select([fd], [], [], 8)[0], "GTK did not browse the fixture bookmark")
+    finally:
+        os.close(fd)
+
+    time.sleep(.4)  # Let the file list finish loading before the click.
+    check(picker() == xid, "GTK chooser changed during navigation")
+    geometry = subprocess.check_output(["xwininfo", "-id", str(xid)], text=True, timeout=3)
+
+    def field(key):
+        match = re.search(rf"(?m)^\s*{key}:\s*(-?\d+)", geometry)
+        check(match, "Missing chooser geometry: " + key)
+        return int(match[1])
+
+    x = field("Absolute upper-left X") + field("Width") - 56
+    y = field("Absolute upper-left Y") + field("Height") - 26
+    print(f"GTK opened the fixture; clicking Import at ({x}, {y})", flush=True)
+    display.click(x, y)
+
+
 def choose(display, source=None):
     display.key("Return")  # Submit the name in the original input dialog.
     xid = wait_for(picker, "The native GTK folder chooser did not appear")
@@ -55,17 +86,7 @@ def choose(display, source=None):
     if source is None:
         display.key("Escape")
     else:
-        display.key("Control_L", "l")
-        time.sleep(.3)
-        display.key("Control_L", "a")
-        # Private /tmp directory names use lowercase ASCII, digits and '_'.
-        for char in str(source) + "/":
-            if char == "_":
-                display.key("Shift_L", "minus")
-            else:
-                display.key("slash" if char == "/" else char)
-        time.sleep(.4)
-        display.key("Return")
+        accept_folder(display, xid, source)
     wait_for(lambda: not picker(), "The native GTK folder chooser did not close")
     display.focus()
 
@@ -118,6 +139,15 @@ class WorkspaceRun(Run):
         source = self.root / "source"
         document = seed(source)
         initial = snapshot(source)
+        # Run.start sets XDG_CONFIG_HOME to this test's temporary config.
+        # Keep Cancel/Import at the bottom right, independent of system
+        # header-bar preferences. The bookmark is local to this X session.
+        gtk = self.root / "config/gtk-3.0"
+        gtk.mkdir(parents=True)
+        (gtk / "bookmarks").write_text(source.as_uri() + "\n", encoding="utf-8")
+        (gtk / "settings.ini").write_text(
+            "[Settings]\ngtk-dialogs-use-header=false\ngtk-alternative-button-order=false\n",
+            encoding="utf-8")
         self.start()
         check(self.window_pid() == self.p.pid, "Expected the initial renderer window")
         check(not any(folder.iterdir()), "Expected an empty workspace catalog")
@@ -195,7 +225,7 @@ def main():
     display = Display(args.private_display)
     with tempfile.TemporaryDirectory(prefix="obobsang", dir="/tmp") as root:
         os.environ.update(HOME=root, XDG_STATE_HOME=root + "/state",
-                          GTK_USE_PORTAL="0", GSETTINGS_BACKEND="memory")
+                          GTK_USE_PORTAL="0", GTK_CSD="0", GSETTINGS_BACKEND="memory")
         os.environ.pop("APPIMAGE", None)
         app = WorkspaceRun(display, Path(root), args.binary.resolve(), None, "workspace")
         try:
