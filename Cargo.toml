@@ -11,6 +11,7 @@ default = ["desktop"]
 desktop = ["dep:tauri","dep:tauri-build","tauri/custom-protocol"]
 
 [dependencies]
+base64 = "0.23"
 tempfile = "3"
 tauri = { version = "2", optional = true, default-features = false, features = ["wry", "x11"] }
 rusqlite = { version = "0.37", features = ["bundled","backup"] }

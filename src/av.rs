@@ -1,4 +1,4 @@
-use crate::{Error, Result, Store};
+use crate::{Error, Result, Store, blocks};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ pub struct Table {
     pub name: String,
     pub columns: Vec<Column>,
     pub rows: Vec<Row>,
+    pub can_add_row: bool,
 }
 #[derive(Deserialize)]
 pub struct CellEdit {
@@ -52,7 +53,11 @@ fn content(v: &Value) -> String {
     }
 }
 fn is_editable(cell: &Value) -> bool {
-    match text(&cell["type"]) {
+    let kind = text(&cell["type"]);
+    if !cell[kind]["rich"].is_null() || !text(&cell[kind]["richBlockDOM"]).is_empty() {
+        return false;
+    }
+    match kind {
         "block" => cell["isDetached"] == true && cell["block"]["content"].is_string(),
         "number" => cell["number"].is_object(),
         "text" | "url" | "email" | "phone" => cell[text(&cell["type"])]["content"].is_string(),
@@ -95,6 +100,52 @@ fn cell_text(key: &Value, value: &Value, labels: &Labels) -> String {
         .into(),
         _ => content(&value[kind]["content"]),
     }
+}
+
+fn row_order(view: &Value) -> &[Value] {
+    if !array(&view["itemIds"]).is_empty() {
+        return array(&view["itemIds"]);
+    }
+    match text(&view["type"]) {
+        "gallery" => array(&view["gallery"]["cardIds"]),
+        _ => array(&view["table"]["rowIds"]),
+    }
+}
+
+// Only handle layouts where appending a detached item needs no group or filter defaults.
+fn can_add_row(doc: &Value) -> bool {
+    let mut primary = 0;
+    let mut keys = std::collections::HashSet::new();
+    for field in array(&doc["keyValues"]) {
+        let key = &field["key"];
+        let id = text(&key["id"]);
+        if id.is_empty()
+            || !keys.insert(id)
+            || key["date"]["autoFillNow"] == true
+            || (!field["values"].is_null() && !field["values"].is_array())
+        {
+            return false;
+        }
+        primary += usize::from(key["type"] == "block");
+    }
+    let views = array(&doc["views"]);
+    primary == 1
+        && matches!(doc["spec"].as_u64(), Some(1..=17))
+        && views.iter().any(|v| v["type"] == "table")
+        && views.iter().all(|v| {
+            let kind = text(&v["type"]);
+            matches!(kind, "table" | "gallery")
+                && v[kind].is_object()
+                && v["group"].is_null()
+                && array(&v["groups"]).is_empty()
+                && array(&v[kind]["filters"]).is_empty()
+                && array(&v["filters"]).iter().all(|f| {
+                    f["column"] == ""
+                        && f["operator"] == ""
+                        && f["value"].is_null()
+                        && array(&f["filters"]).is_empty()
+                })
+        })
 }
 
 impl Store {
@@ -150,7 +201,7 @@ impl Store {
         let mut order = Vec::new();
         let mut seen = std::collections::HashSet::new();
         if let Some(table) = array(&doc["views"]).iter().find(|v| v["type"] == "table") {
-            for row in array(&table["table"]["rowIds"]) {
+            for row in row_order(table) {
                 if row.is_string() && seen.insert(text(row)) {
                     order.push(text(row))
                 }
@@ -213,6 +264,7 @@ impl Store {
             name: text(&doc["name"]).into(),
             columns,
             rows,
+            can_add_row: can_add_row(&doc),
             revision,
         })
     }
@@ -271,7 +323,94 @@ impl Store {
                 }
             }
         }
-        let bytes = serde_json::to_vec_pretty(&doc).map_err(|_| invalid())?;
+        self.write_table(id, revision, &doc)
+    }
+    pub fn add_table_row(&self, id: i64, revision: i64, title: &str) -> Result<String> {
+        let (_, current, mut doc) = self.av(id)?;
+        if current != revision {
+            return Err(Error::Conflict);
+        }
+        let title = title.trim();
+        if title.is_empty() || title.len() > 4096 || title.contains(['\0', '\r', '\n']) {
+            return Err(Error::Invalid("请填写有效的行标题"));
+        }
+        if !can_add_row(&doc) {
+            return Err(Error::Invalid("此视图暂不支持添加独立行"));
+        }
+        let stamp = blocks::stamp(&self.0)?;
+        let row = blocks::new_id(&self.0, &stamp)?;
+        let now: i64 = self.0.query_row(
+            "SELECT CAST(unixepoch('subsec')*1000 AS INTEGER)",
+            [],
+            |r| r.get(0),
+        )?;
+        let spec = doc["spec"].as_u64().ok_or_else(invalid)?;
+        let mut order = Vec::new();
+        for field in doc["keyValues"].as_array_mut().ok_or_else(invalid)? {
+            let key = &field["key"];
+            let kind = text(&key["type"]);
+            let value = match kind {
+                "block" => {
+                    let mut block = json!({"content":title,"created":now,"updated":now});
+                    for item in array(&field["values"]) {
+                        let existing = text(&item["blockID"]);
+                        if existing.is_empty() || existing == row {
+                            return Err(invalid());
+                        }
+                        order.push(json!(existing));
+                        // Legacy detached values may mirror the row ID into block.id.
+                        if spec < 4 && item["isDetached"] == true && item["block"]["id"] == existing
+                        {
+                            block["id"] = json!(row);
+                        }
+                    }
+                    block
+                }
+                "number" => {
+                    json!({"content":0,"isNotEmpty":false,"format":text(&key["numberFormat"]),"formattedContent":""})
+                }
+                "text" | "url" | "email" | "phone" => json!({"content":""}),
+                _ => continue,
+            };
+            let mut cell = json!({"id":blocks::new_id(&self.0,&stamp)?,"keyID":key["id"],"blockID":row,
+                "type":kind,"createdAt":now,"updatedAt":now,(kind):value});
+            if kind == "block" {
+                cell["isDetached"] = json!(true);
+            }
+            if field["values"].is_null() {
+                field["values"] = json!([]);
+            }
+            field["values"]
+                .as_array_mut()
+                .ok_or_else(invalid)?
+                .push(cell);
+        }
+        for view in doc["views"].as_array_mut().ok_or_else(invalid)? {
+            let (layout, legacy) = if view["type"] == "table" {
+                ("table", "rowIds")
+            } else {
+                ("gallery", "cardIds")
+            };
+            let mut ids = row_order(view).to_vec();
+            if ids.is_empty() {
+                ids.clone_from(&order);
+            }
+            if ids.iter().any(|v| !v.is_string() || v == &row) {
+                return Err(invalid());
+            }
+            ids.push(json!(row));
+            if spec < 3 || view[layout][legacy].is_array() {
+                view[layout][legacy] = json!(ids);
+            }
+            if spec >= 3 || view["itemIds"].is_array() {
+                view["itemIds"] = Value::Array(ids);
+            }
+        }
+        self.write_table(id, revision, &doc)?;
+        Ok(row)
+    }
+    fn write_table(&self, id: i64, revision: i64, doc: &Value) -> Result<()> {
+        let bytes = serde_json::to_vec_pretty(doc).map_err(|_| invalid())?;
         if self.0.execute(
             "UPDATE resources SET edited=?, revision=revision+1 WHERE id=? AND revision=?",
             params![bytes, id, revision],

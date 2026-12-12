@@ -10,6 +10,21 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 enum Action {
     Books,
     Backup,
+    Templates {
+        book: i64,
+    },
+    RenderTemplate {
+        book: i64,
+        resource: i64,
+    },
+    Graph {
+        id: i64,
+    },
+    AddTableRow {
+        id: i64,
+        revision: i64,
+        title: String,
+    },
     Daily {
         book: i64,
         date: String,
@@ -121,6 +136,14 @@ fn run(
     app: &tauri::AppHandle,
 ) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(match action {
+        Action::Templates { book } => json!(store.templates(book)?),
+        Action::RenderTemplate { book, resource } => json!(store.render_template(book, resource)?),
+        Action::Graph { id } => json!(store.graph(id)?),
+        Action::AddTableRow {
+            id,
+            revision,
+            title,
+        } => json!(store.add_table_row(id, revision, &title)?),
         Action::Backup => {
             let dir = profile(app)?.join("backups");
             fs::create_dir_all(&dir)?;
@@ -240,11 +263,10 @@ fn run(
             version,
         } => json!(store.restore(id, revision, version)?),
         Action::Export { id, original } => {
-            let note = store.get(id)?;
             let (ext, content) = if original {
                 ("sy", store.original(id)?)
             } else {
-                ("md", format!("# {}\n\n{}", note.title, note.body))
+                ("md", store.markdown(id)?)
             };
             let dir = app.path().download_dir()?.join("obobsang");
             fs::create_dir_all(&dir)?;
@@ -373,6 +395,11 @@ fn main() {
     let builder = builder
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_TEMPLATES") {
+                    window
+                        .eval(format!("window.testTemplates={};", json!(path)))
+                        .unwrap();
+                }
                 if let Ok(path) = std::env::var("OBOBSANG_TEST_GUIDE") {
                     window
                         .eval(format!("window.testGuide={};", json!(path)))

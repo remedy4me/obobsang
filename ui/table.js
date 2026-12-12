@@ -9,6 +9,7 @@ export async function openTable(api, file) {
     const collator = new Intl.Collator("zh-CN", {numeric: true});
     const nodes = table.rows.map(row => {
         const tr = document.createElement("tr");
+        tr.dataset.row = row.id;
         const values = row.cells.map(cell => cell.text);
         row.cells.forEach((cell, index) => {
             const td = tr.insertCell();
@@ -59,6 +60,42 @@ export async function openTable(api, file) {
     $("tableFilter").value = "";
     $("tableFilter").oninput = draw;
     $("tableError").textContent = "";
+    $("tableAddForm")?.remove();
+    if (table.can_add_row) {
+        const form = document.createElement("form");
+        form.id = "tableAddForm";
+        form.className = "row";
+        const title = document.createElement("input");
+        title.id = "tableNewTitle";
+        title.placeholder = "新增独立行的标题";
+        title.setAttribute("aria-label", title.placeholder);
+        title.required = true;
+        title.maxLength = 4096;
+        const add = document.createElement("button");
+        add.id = "tableAddRow";
+        add.textContent = "＋ 添加行";
+        add.style.whiteSpace = "nowrap";
+        form.append(title, add);
+        $("tableFilter").parentElement.after(form);
+        form.onsubmit = async event => {
+            event.preventDefault();
+            if (changes.size) {
+                $("tableError").textContent = "请先保存单元格修改，再添加新行。";
+                return;
+            }
+            dialog.inert = true;
+            try {
+                const row = await api("add_table_row", {id:file.id, revision:table.revision, title:title.value});
+                await openTable(api, file);
+                const inserted = [...$("tableRows").rows].find(tr => tr.dataset.row === row);
+                inserted?.scrollIntoView({block:"nearest"});
+            } catch (error) {
+                $("tableError").textContent = String(error);
+            } finally {
+                dialog.inert = false;
+            }
+        };
+    }
     $("tableSave").disabled = true;
     $("tableSave").onclick = async () => {
         dialog.inert = true;
@@ -79,5 +116,5 @@ export async function openTable(api, file) {
         $("tableClose").click();
     };
     draw();
-    dialog.showModal();
+    if (!dialog.open) dialog.showModal();
 }

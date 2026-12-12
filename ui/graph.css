@@ -1,0 +1,20 @@
+#graphDialog{width:min(96vw,1050px);padding:14px 22px}
+#graphDialog h3{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#graphDialog button{flex-shrink:0}
+#graphDialog button:disabled{opacity:.5;cursor:default}
+#graphDialog input{flex:2;border:1px solid var(--line)}
+#graphDialog .graph-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(185px,28%);height:clamp(200px,54vh,490px);gap:12px;margin:14px 0}
+#graphDialog nav{display:flex}
+#graphDialog .graph-open{width:100%;padding:9px 10px}
+#graphDialog p,#graphDialog [role=status]{font-size:13px;color:var(--muted)}
+#graphDialog svg{width:100%;height:100%;background:var(--side);border-radius:12px}
+#graphDialog line{stroke:var(--muted);opacity:.7}
+#graphDialog marker path{fill:var(--muted)}
+#graphDialog .graph-node{cursor:pointer}
+#graphDialog rect{fill:var(--paper);stroke:var(--line)}
+#graphDialog text{fill:var(--ink);font:14px system-ui,sans-serif}
+#graphDialog .graph-center rect{fill:var(--accent)}
+#graphDialog .graph-center text{fill:white;font-weight:bold}
+#graphDialog line.highlight{opacity:1;stroke:#bc783e}
+#graphDialog .highlight rect{stroke:#bc783e;fill:var(--active)}
+#graphDialog .graph-open.highlight{background:var(--active)}

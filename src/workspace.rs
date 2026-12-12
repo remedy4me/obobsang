@@ -300,6 +300,10 @@ impl Store {
                 return Err(Error::Invalid("没有发现思源笔记本"));
             }
             loader.extras(&root)?;
+            let templates = root.join("templates");
+            if directory(&templates)? {
+                loader.resources(&templates, 0)?;
+            }
         }
         let report = loader.report;
         tx.commit()?;
@@ -322,8 +326,22 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn resources(&self, book: i64) -> Result<Vec<Resource>> {
-        let mut q=self.0.prepare("SELECT r.id,r.path,length(r.data) FROM resources r JOIN books b ON r.workspace=b.workspace
-   WHERE b.id=? AND (instr(r.path,b.source_path||'/')=1 OR r.path LIKE 'assets/%' OR r.path LIKE 'storage/av/%') ORDER BY r.path")?;
+        // Document assets follow the owning note in the UI, but report their
+        // original paths to keep the imported snapshot traceable.
+        let mut q = self.0.prepare(
+            "WITH files AS (
+                 SELECT r.id,r.path,length(r.data) AS bytes,b.source_path,
+                        instr(r.path,'/assets/') AS marker
+                 FROM resources r JOIN books b ON r.workspace=b.workspace WHERE b.id=?1
+             )
+             SELECT f.id,f.path,f.bytes FROM files f
+             LEFT JOIN notes n ON f.marker>0
+                 AND n.source_path=substr(f.path,1,f.marker-1)||'.sy'
+             WHERE CASE WHEN n.id IS NOT NULL THEN n.book=?1
+                        ELSE instr(f.path,f.source_path||'/')=1
+                             OR f.path LIKE 'assets/%' OR f.path LIKE 'storage/av/%' END
+             ORDER BY f.path",
+        )?;
         Ok(q.query_map([book], |r| {
             Ok(Resource {
                 id: r.get(0)?,
@@ -354,6 +372,74 @@ impl Store {
     }
 }
 
+// Source paths identify the imported snapshot and document-local files. They stay
+// fixed even when current hierarchy or notebook changes. Only notebook-scoped
+// dependencies can change resolution within one workspace.
+fn check_scoped_resources(db: &Connection, root: i64, from: i64, to: i64) -> Result<()> {
+    let (same, imported): (bool, bool) = db.query_row(
+        "SELECT a.workspace IS b.workspace, a.workspace IS NOT NULL
+         FROM books a JOIN books b ON b.id=? WHERE a.id=?",
+        params![to, from],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if !same {
+        return Err(Error::Invalid("不能跨工作空间移动文档"));
+    }
+    if !imported {
+        return Ok(());
+    }
+
+    // A history restore must not silently resolve an old link to different
+    // bytes. Include trashed descendants and old revisions in the same check.
+    let mut scoped = db.prepare(
+        "WITH RECURSIVE branch(id) AS (
+             SELECT ?1 UNION SELECT n.id FROM notes n JOIN branch b ON b.id=n.parent
+         ), versions(id,body,structure) AS (
+             SELECT id,body,structure FROM notes WHERE id IN branch
+             UNION ALL SELECT note,body,structure FROM history WHERE note IN branch
+         ), refs(id,key,value) AS MATERIALIZED (
+             SELECT id,'body',body FROM versions WHERE instr(body,'assets/')>0
+             UNION ALL
+             SELECT v.id,j.key,j.atom FROM versions v,json_tree(ltrim(v.structure,char(65279))) j
+             WHERE j.type='text' AND (j.key='AttributeViewID' OR instr(j.atom,'assets/')>0
+                   OR (j.key IN ('TextMarkAHref','Data') AND instr(j.atom,'%')>0))
+         ), changed(path) AS (
+             SELECT DISTINCT substr(r.path,length(b.source_path)+2)
+             FROM books b JOIN resources r ON r.workspace=b.workspace
+             JOIN books other ON other.id IN (?2,?3) AND other.id<>b.id
+             LEFT JOIN resources alt ON alt.workspace=r.workspace
+                  AND alt.path=other.source_path||substr(r.path,length(b.source_path)+1)
+             WHERE b.id IN (?2,?3) AND instr(r.path,b.source_path||'/assets/')=1
+                   AND alt.data IS NOT r.data
+         )
+         SELECT EXISTS (
+             SELECT 1 FROM branch JOIN attachments a ON branch.id=a.note
+             JOIN books b ON b.id=?3
+             JOIN resources r ON r.workspace=b.workspace AND r.path=b.source_path||'/'||a.path
+         ) OR EXISTS (
+             SELECT 1 FROM refs v JOIN notes n ON n.id=v.id JOIN books b ON b.id=n.book
+             JOIN changed c
+             WHERE (instr(v.value,c.path)>0 OR instr(v.value,'%')>0)
+             AND NOT EXISTS (
+                 SELECT 1 FROM resources r WHERE r.workspace=b.workspace
+                 AND r.path=substr(n.source_path,1,length(n.source_path)-3)||'/'||c.path
+             )
+             AND NOT EXISTS (SELECT 1 FROM attachments a WHERE a.note=v.id AND a.path=c.path)
+         ) OR EXISTS (
+             SELECT 1 FROM refs j
+             JOIN books b ON b.id IN (?2,?3) JOIN resources r ON r.workspace=b.workspace
+             WHERE j.key='AttributeViewID' AND instr(r.path,b.source_path||'/')=1
+             AND r.path LIKE '%/storage/av/'||j.value||'.json'
+         )",
+    )?;
+    if scoped.query_row(params![root, from, to], |r| r.get::<_, bool>(0))? {
+        return Err(Error::Invalid(
+            "文档或历史版本依赖笔记本专属附件或数据库，移动可能导致引用失效",
+        ));
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn move_note(
         &mut self,
@@ -365,30 +451,57 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let note_book: i64 =
-            tx.query_row("SELECT book FROM notes WHERE id=? AND trash=0", [id], |r| {
-                r.get(0)
-            })?;
-        if let Some(p) = parent {
-            let valid: bool = tx.query_row(
+        let (note_book, current): (i64, i64) = tx.query_row(
+            "SELECT book,revision FROM notes WHERE id=? AND trash=0",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if current != revision {
+            return Err(Error::Conflict);
+        }
+        let depth: i64 = if let Some(p) = parent {
+            let (cycle, depth): (bool, i64) = tx.query_row(
                 "WITH RECURSIVE parents(id,parent) AS (
-      SELECT id,parent FROM notes WHERE id=?1 AND book=?2 AND trash=0
-      UNION SELECT n.id,n.parent FROM notes n JOIN parents a ON a.parent=n.id
-    ) SELECT EXISTS(SELECT 1 FROM parents) AND NOT EXISTS(SELECT 1 FROM parents WHERE id=?3)",
+                    SELECT id,parent FROM notes WHERE id=?1 AND book=?2 AND trash=0
+                    UNION SELECT n.id,n.parent FROM notes n JOIN parents a ON a.parent=n.id
+                ) SELECT EXISTS(SELECT 1 FROM parents WHERE id=?3), count(*) FROM parents",
                 params![p, book, id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
-            if !valid {
+            if cycle || depth == 0 {
                 return Err(Error::Invalid("父文档不存在或会产生循环"));
             }
+            depth
+        } else {
+            0
+        };
+        let valid: bool = tx.query_row(
+            "WITH RECURSIVE branch(id,book,depth) AS (
+                SELECT id,book,?2 FROM notes WHERE id=?1
+                UNION ALL SELECT n.id,n.book,b.depth+1 FROM notes n JOIN branch b ON b.id=n.parent
+                WHERE b.depth<=128
+            ) SELECT NOT EXISTS(SELECT 1 FROM branch WHERE depth>128 OR book<>?3)",
+            params![id, depth, note_book],
+            |r| r.get(0),
+        )?;
+        if !valid {
+            return Err(Error::Invalid("文档层级超过上限或子树异常"));
         }
         if note_book != book {
-            return Err(Error::Invalid("跨笔记本移动需先迁移关联资源"));
+            check_scoped_resources(&tx, id, note_book, book)?;
+            tx.execute(
+                "WITH RECURSIVE children(id) AS (
+                    SELECT id FROM notes WHERE parent=?1
+                    UNION SELECT n.id FROM notes n JOIN children c ON n.parent=c.id
+                ) UPDATE notes SET book=?2,revision=revision+1,updated=unixepoch()
+                  WHERE id IN children",
+                params![id, book],
+            )?;
         }
         let count = tx.execute(
-            "UPDATE notes SET parent=?,position=0,revision=revision+1,updated=unixepoch()
-      WHERE id=? AND revision=?",
-            params![parent, id, revision],
+            "UPDATE notes SET book=?,parent=?,position=0,revision=revision+1,updated=unixepoch()
+             WHERE id=? AND revision=?",
+            params![book, parent, id, revision],
         )?;
         if count != 1 {
             return Err(Error::Conflict);

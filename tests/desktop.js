@@ -75,6 +75,14 @@
             el("files").files = files.files;
             el("files").dispatchEvent(new Event("change"));
             await wait("import", () => el("body").value === "目标段落");
+            el("graph").click();
+            await wait("graph", () => document.querySelector("#graphDialog .graph-open"));
+            document.querySelector("#graphDialog .graph-open").click();
+            await wait("graph jump", () => el("title").value === "test-a");
+            el("graph").click();
+            await wait("graph reopened", () => document.querySelector("#graphDialog[open] .graph-open"));
+            document.querySelector("#graphDialog .graph-open").click();
+            await wait("graph return", () => el("title").value === "test-b");
             el("links").click();
             await wait("backlinks", () => el("versions").innerText.includes("test-a"));
             el("versions").firstElementChild.click();
@@ -147,6 +155,34 @@
             await wait("jump", () => !el("dialog").open && el("reader").querySelector("mark"));
             el("backup").click();
             await wait("backup", () => el("message").innerText.includes(".sqlite"));
+            el("add").click();
+            input("name","新笔记本");
+            el("confirm").click();
+            await wait("new book", () => el("book").value === "2" && el("editor").hidden);
+            el("book").value = "1";
+            el("book").dispatchEvent(new Event("change"));
+            await wait("return to book", () => !el("editor").hidden && !el("move").disabled);
+            el("daily").click();
+            await wait("reopen day", () => el("title").value === "2024-02-29" && !el("editor").inert);
+            el("move").click();
+            await wait("choose target book", () => el("dialog").open && el("moveBook")?.options.length === 2);
+            el("moveBook").value = "2";
+            el("moveBook").dispatchEvent(new Event("change"));
+            await wait("empty destination", () => el("versions").querySelector(".tree")?.children.length === 0);
+            el("versions").querySelector("button").click();
+            await wait("cross book", () => el("book").value === "2" && el("items").innerText.includes("2024-02-29") && el("reader").querySelector("strong"));
+            if (window.testTemplates) {
+                el("workspace").click();
+                input("name", window.testTemplates);
+                el("confirm").click();
+                await wait("template workspace", () => !el("dialog").open && !el("templates").hidden);
+                el("templates").click();
+                await wait("template list", () => el("dialog").open && el("versions").innerText.includes("会议.md"));
+                el("versions").querySelector("button").click();
+                await wait("template preview", () => document.querySelector(".template-preview")?.innerText.includes("讨论事项"));
+                el("versions").querySelector("button").click();
+                await wait("template creation", () => el("title").value === "会议" && el("body").value.includes("讨论事项"));
+            }
             if (window.testGuide) {
                 el("workspace").click();
                 el("name").value = window.testGuide;
@@ -168,6 +204,10 @@
                 authors().click();
                 await wait("reopen", () => el("database").open &&
                     [...el("tableRows").querySelectorAll("input")].some(i => i.value === "桌面端验证"));
+                input("tableNewTitle","新增作家");
+                el("tableAddRow").click();
+                await wait("detached row", () => el("tableRows").children.length === 3 &&
+                    [...el("tableRows").querySelectorAll("input")].some(i => i.value === "新增作家"));
                 el("tableClose").click();
                 el("cancel").click();
                 const icons = [...el("items").querySelectorAll("button")].find(b => b.textContent === "图标");

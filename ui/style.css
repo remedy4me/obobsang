@@ -90,3 +90,5 @@ button:disabled{opacity:.45;cursor:default}
 #day,#docBookmark,#blockBookmark,#tag{flex:1;background:var(--paper);border:1px solid var(--line)}
 #tag{width:100%;margin:6px 0;flex:none}
 #bookmarks,#tags{flex:1;background:var(--active)}
+#moveBook{width:100%;background:var(--side)}
+.template-preview{white-space:pre-wrap;overflow-wrap:anywhere}

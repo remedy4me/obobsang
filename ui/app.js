@@ -1,3 +1,4 @@
+import {openGraph} from "./graph.js";
 import {reader} from "./reader.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
@@ -7,7 +8,7 @@ const changes = new BroadcastChannel("obobsang-local");
 const mutations = new Set(["daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
-    if (mutations.has(op)) changes.postMessage({id:args.id, books:op === "workspace" || op === "add_book"});
+    if (mutations.has(op)) changes.postMessage({id:args.id, subtree:op === "move", books:op === "workspace" || op === "add_book"});
     return result;
 }
 function updateWindowTitle() {
@@ -80,6 +81,7 @@ function updateCount() {
 
 function item(title, detail, action) {
     const button = document.createElement("button");
+    button.type = "button";
     const label = document.createElement("b");
     const sub = document.createElement("small");
     label.textContent = title || "无标题";
@@ -144,7 +146,7 @@ async function show(id) {
     $("flatten").hidden = note.trash || !note.structured;
     $("original").hidden = !note.imported;
     $("blocks").hidden = $("attach").hidden = note.trash;
-    $("history").hidden = note.trash;
+    $("graph").hidden = $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
     $("meta").textContent = books.find(b => b.id === note.book)?.name +
         (note.structured ? "　/　块文档" : "　/　Markdown");
@@ -154,6 +156,7 @@ async function show(id) {
 async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
     const selected = books.find(book => book.id === params.book);
+    $("templates").hidden = !selected?.workspace || trash;
     $("tools").hidden = !selected || trash;
     $("resources").textContent = selected?.workspace ? "资源与导出" : "导出";
     $("move").disabled = !note || note.book !== params.book;
@@ -351,7 +354,7 @@ for (const key of ["original", "export"]) {
     });
 }
 document.addEventListener("keydown", event => {
-    if ((!event.ctrlKey && !event.metaKey) || $("dialog").open || $("blockEditor").open || $("database").open) return;
+    if ((!event.ctrlKey && !event.metaKey) || document.querySelector("dialog[open]")) return;
     const key = event.key.toLowerCase();
     if (!["n","s","k"].includes(key)) return;
     event.preventDefault();
@@ -403,6 +406,7 @@ function tree(rows, select) {
             container.append(entry);
             if (children.has(row.id)) {
                 const toggle = document.createElement("button");
+                toggle.type = "button";
                 const branch = document.createElement("div");
                 branch.className = "branch";
                 const update = () => {
@@ -443,21 +447,71 @@ $("outline").onclick = () => transition(async () => {
     await refresh();
 });
 $("move").onclick = () => transition(async () => {
-    const rows = await api("tree", {book: note.book});
-    dialog(true);
-    $("heading").textContent = "选择父文档";
-    const move = row => {
-        $("dialog").close();
-        transition(async () => {
-            await api("move", {...identity(), book: note.book, parent: row?.id ?? null});
-            treeMode = true;
-            collapsed.clear();
-            $("search").value = "";
-            await show(note.id);
-            await refresh();
-        });
+    const source = books.find(b => b.id === note.book);
+    const picker = document.createElement("select");
+    picker.id = "moveBook";
+    picker.setAttribute("aria-label","目标笔记本");
+    for (const b of books.filter(b => b.workspace === source.workspace)) {
+        picker.add(new Option(b.name, b.id));
+    }
+    picker.value = source.id;
+    const targets = document.createElement("div");
+    const render = async () => {
+        targets.replaceChildren();
+        const book = Number(picker.value);
+        const rows = await api("tree", {book});
+        if (book !== Number(picker.value)) return;
+        const move = row => {
+            $("dialog").close();
+            transition(async () => {
+                await api("move", {...identity(), book, parent: row?.id ?? null});
+                treeMode = true;
+                collapsed.clear();
+                resetView();
+                $("book").value = book;
+                await show(note.id);
+                await refresh();
+            });
+        };
+        targets.append(item("笔记本根目录", "", () => move(null)), tree(rows, move));
     };
-    $("versions").append(item("笔记本根目录", "", () => move(null)), tree(rows, move));
+    picker.onchange = () => queue(render);
+    await render();
+    dialog(true);
+    $("heading").textContent = "移动文档及其子文档";
+    $("versions").append(picker, targets);
+});
+$("graph").onclick = () => transition(() => openGraph(api, note.id, id => transition(async () => {
+    resetView();
+    $("book").value = "";
+    await show(id);
+    await refresh();
+})));
+$("templates").onclick = () => transition(async () => {
+    const book = selectedBook();
+    const files = await api("templates", {book});
+    if (!files.length) return notify("此工作空间未导入 Markdown 模板");
+    dialog(true);
+    $("heading").textContent = "选择模板";
+    for (const file of files) {
+        $("versions").append(item(file.path.slice(10), "预览模板", () => queue(async () => {
+            const body = await api("render_template", {book,resource:file.id});
+            const title = file.path.split("/").pop().replace(/\.md$/i,"");
+            const preview = document.createElement("pre");
+            preview.className = "template-preview";
+            preview.textContent = body;
+            $("heading").textContent = "模板预览";
+            $("versions").replaceChildren(item("新建笔记", title, () => {
+                $("dialog").close();
+                transition(async () => {
+                    const id = await api("create",{book,draft:{title,body}});
+                    resetView();
+                    await show(id);
+                    await refresh();
+                });
+            }),preview);
+        })));
+    }
 });
 $("resources").onclick = () => transition(async () => {
     const book = selectedBook();
@@ -525,7 +579,7 @@ $("attachment").onchange = () => {
 $("pop").onclick = () => transition(() => window.__TAURI__.core.invoke("open_note", {id:note.id}));
 changes.onmessage = event => queue(async () => {
     if (event.data.books) await loadBooks(selectedBook());
-    if (note && note.id === event.data.id) {
+    if (note && (note.id === event.data.id || event.data.subtree)) {
         const current = await api("get", {id:note.id});
         if (current.revision !== note.revision) {
             if (dirty || $("blockEditor").open || $("dialog").open || $("database").open) {
@@ -533,6 +587,7 @@ changes.onmessage = event => queue(async () => {
             } else {
                 $("editor").inert = true;
                 try {
+                    if (selectedBook() && current.book !== note.book) $("book").value = current.book;
                     await show(current.id);
                     trash = current.trash;
                 } finally {

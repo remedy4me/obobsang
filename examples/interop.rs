@@ -28,6 +28,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             text: "obobsang-author".into(),
                         }],
                     )?;
+                    db.add_table_row(file.id, t.revision + 1, "obobsang-new-author")?;
                 }
             }
         }
