@@ -25,8 +25,8 @@ const current = "profile";
 const list = {current,restart:true,entries:[
     {id:"ten",name:"本10"}, {id:"two",name:"本2"}, {id:current,name:"我的笔记"}
 ]};
-const requests = [], messages = [];
-let input, confirm, cancel = true;
+const requests = [], messages = [], hidden = [];
+let input, confirm, cancel = true, cancelExport = false;
 global.window = {
     siyuan:{languages:{createWorkspace:"新建工作空间", workspaceList:"工作空间", confirm:"确定"}},
     __TAURI__:{core:{invoke:async (cmd,{request})=>{
@@ -36,13 +36,13 @@ global.window = {
         if (request.action==="import" && cancel) return null;
         if (request.action==="switch") return null;
         if (request.action==="backup") return {name:"notes-backup-test.sqlite"};
-        if (request.action==="export") return {name:"obobsang-export-test"};
+        if (request.action==="export") return cancelExport ? null : {name:"obobsang-export-test"};
         return {id:"new", name:request.name, books:1, notes:4};
     }}}
 };
 const ui = {
     openInputDialog:opts=>input=opts, confirmDialog:opts=>confirm=opts,
-    showMessage:text=>messages.push(text), hideMessage:()=>{}, escapeHtml:text=>text.replaceAll("<","&lt;")
+    showMessage:text=>messages.push(text), hideMessage:id=>hidden.push(id), escapeHtml:text=>text.replaceAll("<","&lt;")
 };
 (async()=>{
     const data = await workspaceList(ui.showMessage);
@@ -87,5 +87,10 @@ const ui = {
     assert(flushed);
     assert.deepEqual(requests.at(-1),{action:"export"});
     assert.match(messages.at(-1),/obobsang-export-test/);
+    assert.equal(messages[hidden.at(-1)-1],"正在导出思源数据…");
+    cancelExport=true;
+    await confirm.confirm();
+    assert.equal(messages.at(-1),"正在导出思源数据…");
+    assert.equal(hidden.at(-1),messages.length);
     console.log("Workspace menu, guarded import, cancellation, creation and switch passed");
 })().catch(error=>{console.error(error);process.exitCode=1;});

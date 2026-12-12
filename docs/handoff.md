@@ -6,6 +6,7 @@
 - [Linux CI 48980895011](https://github.com/remedy4me/obobsang/actions/runs/48980895011) 的无界面与桌面作业均通过。同窗双 Protyle 验证了已提交内容不被过时输入覆盖，切页并重启后可从恢复界面复制未保存的输入。未覆盖两个操作系统窗口、输入法、磁盘满及 Windows/macOS。
 - [Linux CI 48984051148](https://github.com/remedy4me/obobsang/actions/runs/48984051148) 实测取消、导入合成副本、两次切换重启和隔离写入。列表并发变更会阻止切换；已选数据库缺失时回退且不重建缺失文件。原导入文件未改动。
 - [Linux CI 48985488301](https://github.com/remedy4me/obobsang/actions/runs/48985488301) 实测菜单发起 SQLite 备份：取消无输出、备份保留最新编辑和完整数据库，之后的编辑不改变备份文件。
+- [Linux CI 48986334940](https://github.com/remedy4me/obobsang/actions/runs/48986334940) 通过原版菜单导出合成资料，使用从固定源码编译的思源内核离线读取，核对了笔记本、文档和最后一次编辑。未覆盖多导入组、压缩包导入和 Windows/macOS。
 
 ## 先做什么
 

@@ -87,11 +87,17 @@ exports.workspaceItems = (list, {openInputDialog, confirmDialog, showMessage, hi
                 "先保存当前编辑，再选择目录生成 SQLite 备份。此备份不包含设置和未确认的编辑。",
             confirmLabel:"选择保存目录",
             confirm:async()=>{
+                let progress;
                 try {
-                    const result=await window.obobsangWithSaved(()=>invoke({action:exporting?"export":"backup"}));
+                    const result=await window.obobsangWithSaved(async()=>{
+                        progress=showMessage(exporting?"正在导出思源数据…":"正在备份笔记库…",-1);
+                        return invoke({action:exporting?"export":"backup"});
+                    });
                     if(result)showMessage((exporting?"已导出思源数据：":"已保存笔记库备份：")+escapeHtml(result.name));
                 } catch(error) {
                     return failure(error instanceof Error?error.message:error);
+                } finally {
+                    if(progress)hideMessage(progress);
                 }
             }
         });

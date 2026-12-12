@@ -18,6 +18,7 @@ fn choose(
     window: &WebviewWindow,
     title: &'static str,
     accept: &'static str,
+    create_folders: bool,
 ) -> Result<Option<PathBuf>, String> {
     use gtk::prelude::*;
     let (tx, rx) = std::sync::mpsc::sync_channel(1);
@@ -36,7 +37,7 @@ fn choose(
                 Some("取消"),
             );
             picker.set_modal(true);
-            picker.set_create_folders(false);
+            picker.set_create_folders(create_folders);
             picker.set_local_only(true);
             picker.set_select_multiple(false);
             let selected = if picker.run() == gtk::ResponseType::Accept {
@@ -52,7 +53,12 @@ fn choose(
 }
 
 #[cfg(not(target_os = "linux"))]
-fn choose(_: &WebviewWindow, _: &'static str, _: &'static str) -> Result<Option<PathBuf>, String> {
+fn choose(
+    _: &WebviewWindow,
+    _: &'static str,
+    _: &'static str,
+    _: bool,
+) -> Result<Option<PathBuf>, String> {
     Err("本平台尚未提供原生目录选择器".into())
 }
 
@@ -75,6 +81,7 @@ pub(super) async fn renderer_workspace(
                     &window,
                     "选择思源工作空间或笔记本目录 · 只读导入为独立副本",
                     "导入副本",
+                    false,
                 )
             }),
             action @ (Request::Backup {} | Request::Export {}) => {
@@ -87,7 +94,7 @@ pub(super) async fn renderer_workspace(
                         } else {
                             ("选择笔记库备份的保存目录", "保存备份")
                         };
-                        let Some(parent) = choose(&window, title, accept)? else {
+                        let Some(parent) = choose(&window, title, accept, exporting)? else {
                             return Ok(Value::Null);
                         };
                         let state = window.state::<std::sync::Mutex<super::Kernel>>();
