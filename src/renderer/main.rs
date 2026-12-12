@@ -124,13 +124,13 @@ async fn renderer_request(
 #[tauri::command]
 fn renderer_report(text: String) {
     #[cfg(debug_assertions)]
-    if std::env::var_os("OBOBSANG_RENDERER_TRACE").is_some() {
-        if matches!(
+    if std::env::var_os("OBOBSANG_RENDERER_TRACE").is_some()
+        && matches!(
             text.as_str(),
             "bridge" | "DOM" | "session" | "error" | "rejection" | "resource" | "ready"
-        ) {
-            eprintln!("WEB {text}");
-        }
+        )
+    {
+        eprintln!("WEB {text}");
     }
     let _ = text;
 }
