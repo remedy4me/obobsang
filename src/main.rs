@@ -3,7 +3,7 @@ use obobsang::{Draft, Store};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{fs, io::Write, sync::Mutex};
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -240,6 +240,37 @@ fn run(
 }
 
 #[tauri::command]
+async fn open_note(app: tauri::AppHandle, id: i64) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    tauri::async_runtime::spawn_blocking(move || {
+        let state: State<'_, Mutex<Store>> = app.state();
+        let note = state
+            .lock()
+            .map_err(|_| "数据库已锁定")?
+            .get(id)
+            .map_err(|e| e.to_string())?;
+        let label = format!("note-{id}-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let title = note
+            .title
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(90)
+            .collect::<String>();
+        WebviewWindowBuilder::new(&app, label, WebviewUrl::App("index.html".into()))
+            .title(format!("{title} · obobsang"))
+            .inner_size(980., 700.)
+            .min_inner_size(760., 480.)
+            .disable_drag_drop_handler()
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 async fn attach(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<i64, String> {
     let header = |key: &str| {
         request
@@ -317,9 +348,12 @@ fn main() {
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }
         })
-        .invoke_handler(tauri::generate_handler![dispatch, attach, asset, finish]);
+        .invoke_handler(tauri::generate_handler![
+            open_note, dispatch, attach, asset, finish
+        ]);
     #[cfg(not(feature = "smoke"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![dispatch, attach, asset]);
+    let builder =
+        builder.invoke_handler(tauri::generate_handler![open_note, dispatch, attach, asset]);
     builder
         .setup(|app| {
             let dir = app.path().app_local_data_dir()?;

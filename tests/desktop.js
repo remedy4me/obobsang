@@ -14,12 +14,35 @@
     const finish = error => window.__TAURI__.core.invoke("finish", {error});
     try {
         await wait("bootstrap", () => el("book").options.length > 1 && el("status").innerText !== "正在读取…");
+        const win = window.__TAURI__.window.getCurrentWindow();
+        const channel = new BroadcastChannel("desktop-test");
+        if (win.label !== "main") {
+            if (el("title").value === "冲突测试") {
+                const start = new Promise(resolve => channel.onmessage = resolve);
+                channel.postMessage("ready");
+                await start;
+                input("body", "最新版本");
+                document.dispatchEvent(new KeyboardEvent("keydown", {key: "s", ctrlKey: true}));
+                await wait("conflicting save", () => el("items").innerText.includes("最新版本"));
+                await win.destroy();
+                return;
+            }
+            await wait("second window", () => el("body").value === "Rust 保存到磁盘");
+            input("body", "第二窗口已修改");
+            await wait("secondary save", () => el("items").innerText.includes("第二窗口已修改"));
+            await win.destroy();
+            return;
+        }
         if (el("editor").hidden) {
             el("new").click();
             await wait("created", () => !el("editor").hidden && !el("editor").inert);
             input("title", "测试笔记");
             input("body", "Rust 保存到磁盘");
             await wait("saved", () => el("items").innerText.includes("测试笔记"));
+            el("pop").click();
+            await wait("second window refresh", () => el("body").value === "第二窗口已修改" && !el("editor").inert);
+            input("body", "Rust 保存到磁盘");
+            await wait("main updated", () => el("items").innerText.includes("Rust 保存到磁盘"));
             input("search", "无结果");
             await wait("empty", () => el("editor").hidden);
             input("search", "保存到");
@@ -81,6 +104,24 @@
             el("move").click();
             await wait("parents", () => el("versions").querySelector(".tree"));
             el("cancel").click();
+            el("outline").click();
+            await wait("recent mode", () => !el("items").querySelector(".tree"));
+            el("new").click();
+            await wait("new for conflict", () => el("title").value === "" && !el("editor").inert);
+            input("title", "冲突测试");
+            input("body", "原文");
+            await wait("seed for conflict", () => el("items").innerText.includes("冲突测试"));
+            let ready = false;
+            channel.onmessage = () => ready = true;
+            el("pop").click();
+            await wait("open for conflict", () => ready);
+            input("body", "本地未保存草稿");
+            channel.postMessage("write");
+            await wait("conflict warning", () => !el("copy").hidden && el("items").innerText.includes("最新版本"));
+            if (el("body").value !== "本地未保存草稿") throw Error("lost local draft");
+            el("copy").click();
+            await wait("copy", () => el("title").value.includes("副本") && el("items").innerText.includes("最新版本")
+                && el("items").innerText.includes("本地未保存草稿"));
             if (window.testGuide) {
                 el("workspace").click();
                 el("name").value = window.testGuide;

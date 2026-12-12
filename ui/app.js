@@ -2,7 +2,17 @@ import {reader} from "./reader.js";
 import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
-const api = (op, args = {}) => window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
+const win = window.__TAURI__.window.getCurrentWindow();
+const changes = new BroadcastChannel("obobsang-local");
+const mutations = new Set(["edit","move","restore","save","trash","create","workspace","import","add_book"]);
+async function api(op, args = {}) {
+    const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
+    if (mutations.has(op)) changes.postMessage({id:args.id, books:op === "workspace" || op === "add_book"});
+    return result;
+}
+function updateWindowTitle() {
+    win.setTitle(note ? (note.title || "无标题").slice(0,90) + " · obobsang" : "obobsang").catch(console.error);
+}
 const date = time => new Date(time * 1000).toLocaleString("zh-CN");
 const draft = () => ({title: $("title").value, body: $("body").value});
 let note = null, books = [], trash = false, dirty = false, limit = 100;
@@ -42,6 +52,7 @@ async function save() {
         note.revision = await api("save", {...identity(), draft: snapshot});
         if (note.body !== snapshot.body) note.structured = false;
         Object.assign(note, snapshot);
+        updateWindowTitle();
         dirty = note.title !== $("title").value || note.body !== $("body").value;
         if (!dirty) {
             $("status").textContent = "已保存到本机";
@@ -107,6 +118,7 @@ const pages = reader($("reader"), $("headings"), targetId => transition(async ()
 
 async function show(id) {
     note = id ? await api("get", {id}) : null;
+    updateWindowTitle();
     pages.reset();
     $("body").hidden = false;
     $("empty").hidden = !!note;
@@ -347,12 +359,13 @@ document.addEventListener("keydown", event => {
     const key = event.key.toLowerCase();
     if (!["n","s","k"].includes(key)) return;
     event.preventDefault();
-    if (key === "n") create();
+    if (key === "n" && event.shiftKey && note) $("pop").click();
+    else if (key === "n") create();
     if (key === "s") queue(async () => {await save(); await refresh();});
     if (key === "k") $("search").focus();
 });
 queue(async () => {
-    const win = window.__TAURI__.window.getCurrentWindow();
+
     await win.onCloseRequested(event => {
         event.preventDefault();
         if ($("database").open) {
@@ -366,7 +379,12 @@ queue(async () => {
         transition(() => win.destroy());
     });
     await loadBooks(null);
-    await refresh(true);
+    const opened = /^note-(\d+)-/.exec(win.label);
+    if (opened) {
+        await show(Number(opened[1]));
+        trash = note.trash;
+    }
+    await refresh(!opened);
 });
 
 function tree(rows, select) {
@@ -501,8 +519,31 @@ $("attachment").onchange = () => {
             "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
         const headers = {"x-note":String(id), "x-revision":String(note.revision), "x-name":name};
         await window.__TAURI__.core.invoke("attach", new Uint8Array(await file.arrayBuffer()), {headers});
+        changes.postMessage({id});
         await show(id);
         await refresh();
         $("reader").scrollTop = $("reader").scrollHeight;
     });
 };
+
+$("pop").onclick = () => transition(() => window.__TAURI__.core.invoke("open_note", {id:note.id}));
+changes.onmessage = event => queue(async () => {
+    if (event.data.books) await loadBooks(selectedBook());
+    if (note && note.id === event.data.id) {
+        const current = await api("get", {id:note.id});
+        if (current.revision !== note.revision) {
+            if (dirty || $("blockEditor").open || $("dialog").open || $("database").open) {
+                notify("其他窗口已更新当前笔记。未保存的编辑已保留。");
+            } else {
+                $("editor").inert = true;
+                try {
+                    await show(current.id);
+                    trash = current.trash;
+                } finally {
+                    $("editor").inert = false;
+                }
+            }
+        }
+    }
+    await refresh();
+});
