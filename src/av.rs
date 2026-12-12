@@ -10,6 +10,11 @@ mod groups;
 pub use groups::{Group, Grouping};
 #[path = "av_choices.rs"]
 mod choices;
+#[path = "av_option_refs.rs"]
+mod option_refs;
+#[path = "av_options.rs"]
+mod options;
+pub use options::{ChoiceOption, OptionEdit, OptionField};
 #[path = "av_date.rs"]
 mod date;
 pub use date::DateCell;
@@ -20,12 +25,13 @@ use filter::has_filters;
 mod filter_write;
 #[path = "av_group_write.rs"]
 mod group_write;
+#[path = "av_links.rs"]
+mod links;
 use crate::{Error, Result, Store, blocks};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
-type Labels = HashMap<(String, String), String>;
 
 #[derive(Serialize, Debug)]
 pub struct Column {
@@ -80,6 +86,7 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub option_fields: Vec<OptionField>,
     pub total_rows: usize,
     pub filter_error: Option<String>,
     pub filters: Value,
@@ -135,21 +142,13 @@ fn is_editable(cell: &Value) -> bool {
         _ => false,
     }
 }
-fn cell_text(key: &Value, value: &Value, labels: &Labels) -> String {
+fn cell_text(key: &Value, value: &Value, links: &links::Links) -> String {
     let kind = text(&key["type"]);
     match kind {
         "date" => date::display(key, value),
         "relation" => array(&value["relation"]["blockIDs"])
             .iter()
-            .map(|id| {
-                labels
-                    .get(&(
-                        text(&key["relation"]["avID"]).to_owned(),
-                        text(id).to_owned(),
-                    ))
-                    .map(String::as_str)
-                    .unwrap_or(text(id))
-            })
+            .map(|id| links.label(text(&key["relation"]["avID"]), text(id)))
             .collect::<Vec<_>>()
             .join("、"),
         "select" | "mSelect" | "mAsset" => array(
@@ -485,39 +484,6 @@ impl Store {
         validate_addresses(&doc)?;
         Ok((workspace, revision, doc))
     }
-    fn linked_labels(&self, workspace: i64, doc: &Value) -> Result<Labels> {
-        let mut labels = Labels::new();
-        let mut q=self.0.prepare("SELECT id FROM resources WHERE workspace=? AND ('/'||path) LIKE '%/storage/av/%.json' AND path LIKE ?")?;
-        for field in array(&doc["keyValues"]) {
-            let target = text(&field["key"]["relation"]["avID"]);
-            if target.is_empty()
-                || !target
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-            {
-                continue;
-            }
-            let ids = q.query_map(params![workspace, format!("%/{target}.json")], |r| r.get(0))?;
-            for id in ids {
-                let (_, _, linked) = self.av(id?)?;
-                if text(&linked["id"]) != target {
-                    continue;
-                }
-                for f in array(&linked["keyValues"])
-                    .iter()
-                    .filter(|f| f["key"]["type"] == "block")
-                {
-                    for entry in array(&f["values"]) {
-                        labels.insert(
-                            (target.to_owned(), text(&entry["blockID"]).into()),
-                            text(&entry["block"]["content"]).into(),
-                        );
-                    }
-                }
-            }
-        }
-        Ok(labels)
-    }
     pub fn table(&self, id: i64) -> Result<Table> {
         self.table_view(id, "")
     }
@@ -530,6 +496,9 @@ impl Store {
         self.read_view(id, view, true)
     }
     fn read_view(&self, id: i64, view: &str, gallery: bool) -> Result<Table> {
+        // Option changes may update both sides of a relation. A single
+        // snapshot prevents mixing pre-edit filters and post-edit values.
+        let _read = self.0.unchecked_transaction()?;
         let (workspace, revision, doc) = self.av(id)?;
         let layouts = array(&doc["views"]);
         let list = |accept: fn(&Value) -> bool| {
@@ -572,7 +541,6 @@ impl Store {
             None
         };
         let fields = array(&doc["keyValues"]);
-        let labels = self.linked_labels(workspace, &doc)?;
         let mut columns = Vec::new();
         let mut cells = HashMap::new();
         let mut order = Vec::new();
@@ -675,6 +643,7 @@ impl Store {
                 ordered.push(field);
             }
         }
+        let links = self.view_links(workspace, &doc, &ordered)?;
         for field in &ordered {
             let key = &field["key"];
             columns.push(Column::from_key(key));
@@ -703,12 +672,9 @@ impl Store {
                             && key["rollup"]["calc"]["operator"] == "Count all"
                         {
                             let relation = cells.get(&(text(&key["rollup"]["relationKeyID"]), row));
-                            relation
-                                .map(|v| array(&v["relation"]["blockIDs"]).len())
-                                .unwrap_or(0)
-                                .to_string()
+                            links.count(key, relation.copied())
                         } else {
-                            cell_text(key, cell, &labels)
+                            cell_text(key, cell, &links)
                         };
                         let date = if key["type"] == "date" {
                             date::read(key, cell).map(Box::new)
@@ -770,6 +736,7 @@ impl Store {
             vec![]
         };
         Ok(Table {
+            option_fields: options::fields(&doc),
             total_rows,
             filters,
             filter_fields,

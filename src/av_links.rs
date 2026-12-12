@@ -1,0 +1,134 @@
+//! Load each linked AV once per view. A rollup's conditions are evaluated on
+//! the linked records, independently of view filters and relation candidates.
+use super::{Store, array, filter, has_filters, text};
+use crate::Result;
+use rusqlite::params;
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+#[derive(Default)]
+pub(super) struct Links {
+    labels: HashMap<String, HashMap<String, String>>,
+    matches: HashMap<String, HashSet<String>>,
+}
+
+impl Links {
+    pub(super) fn label<'a>(&'a self, target: &str, id: &'a str) -> &'a str {
+        self.labels
+            .get(target)
+            .and_then(|rows| rows.get(id))
+            .map(String::as_str)
+            .unwrap_or(id)
+    }
+
+    pub(super) fn count(&self, key: &Value, relation: Option<&Value>) -> String {
+        let ids = relation
+            .map(|v| array(&v["relation"]["blockIDs"]))
+            .unwrap_or_default();
+        if !has_filters(&key["rollup"]) {
+            return ids.len().to_string();
+        }
+        // Showing the unfiltered total when the target or rule is not
+        // available would present a plausibly correct but misleading value.
+        let Some(matched) = self.matches.get(text(&key["id"])) else {
+            return "无法计算".into();
+        };
+        ids.iter()
+            .filter(|id| matched.contains(text(id)))
+            .count()
+            .to_string()
+    }
+}
+
+impl Store {
+    pub(super) fn view_links(
+        &self,
+        workspace: i64,
+        doc: &Value,
+        columns: &[&Value],
+    ) -> Result<Links> {
+        let relations: HashMap<_, _> = array(&doc["keyValues"])
+            .iter()
+            .map(|field| &field["key"])
+            .filter(|key| key["type"] == "relation")
+            .map(|key| (text(&key["id"]), text(&key["relation"]["avID"])))
+            .collect();
+        // A hidden relation may still supply a visible Count all column.
+        let mut targets: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+        let mut show_labels = HashSet::new();
+        for column in columns {
+            let key = &column["key"];
+            let rollup = &key["rollup"];
+            if key["type"] == "relation" {
+                let target = text(&key["relation"]["avID"]);
+                show_labels.insert(target);
+                targets.entry(target).or_default();
+            } else if key["type"] == "rollup"
+                && rollup["calc"]["operator"] == "Count all"
+                && has_filters(rollup)
+                && let Some(target) = relations.get(text(&rollup["relationKeyID"]))
+            {
+                targets.entry(target).or_default().push(key);
+            }
+        }
+        let mut links = Links::default();
+        if targets.is_empty() {
+            return Ok(links);
+        }
+        let mut query = self.0.prepare(
+            "SELECT id FROM resources WHERE workspace=?1 AND path IN
+                (SELECT ?2 UNION ALL SELECT source_path||'/'||?2 FROM books WHERE workspace=?1)
+                LIMIT 2",
+        )?;
+        let mut remaining = 1_000_000usize;
+        for (target, rollups) in targets {
+            if target.is_empty()
+                || !target
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            {
+                continue;
+            }
+            let mut files = query.query(params![workspace, format!("storage/av/{target}.json")])?;
+            let Some(row) = files.next()? else { continue };
+            let file = row.get(0)?;
+            if files.next()?.is_some() {
+                continue;
+            }
+            let linked = match self.av(file) {
+                Ok((_, _, linked)) if linked["id"] == target => linked,
+                Ok(_) | Err(crate::Error::Invalid(_)) => continue,
+                Err(e) => return Err(e),
+            };
+            let mut rows = 0;
+            let mut labels = HashMap::new();
+            for field in array(&linked["keyValues"])
+                .iter()
+                .filter(|f| f["key"]["type"] == "block")
+            {
+                rows += array(&field["values"]).len();
+                if !show_labels.contains(target) {
+                    continue;
+                }
+                for entry in array(&field["values"]) {
+                    labels.insert(
+                        text(&entry["blockID"]).into(),
+                        text(&entry["block"]["content"]).into(),
+                    );
+                }
+            }
+            // Bound the total number of target rows evaluated across rollups.
+            for key in rollups {
+                let Some(left) = remaining.checked_sub(rows.max(1)) else {
+                    continue;
+                };
+                remaining = left;
+                if let Ok(matched) = filter::evaluate(&linked, &key["rollup"]) {
+                    links.matches.insert(text(&key["id"]).to_owned(), matched);
+                }
+            }
+            links.labels.insert(target.to_owned(), labels);
+        }
+        Ok(links)
+    }
+}

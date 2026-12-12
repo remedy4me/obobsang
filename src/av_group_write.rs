@@ -165,9 +165,9 @@ pub(super) fn check_rule(doc: &Value, view: &Value) -> Result<()> {
 
 // A refresh keeps every unknown field. Replacing/removing a rule discards
 // its derived views, so only discard recognized native cache structures.
-fn removable(view: &Value, field: &Value) -> Result<()> {
+fn removable(view: &Value, field: &Value, groups: &[Value]) -> Result<()> {
     let layout = text(&view["type"]);
-    for group in array(&view["groups"]) {
+    for group in groups {
         if !known(
             group,
             &[
@@ -275,6 +275,7 @@ fn rebuild(
     doc: &mut Value,
     i: usize,
     previous: Vec<Value>,
+    preserve_hidden: bool,
     remaining: &mut usize,
 ) -> Result<()> {
     let view = &doc["views"][i];
@@ -282,7 +283,7 @@ fn rebuild(
     // A filter changes automatic visibility, never the persisted group
     // membership or its manual row order. Evaluating once per view also
     // covers rows that appear in more than one multi-select group.
-    let matches = if view["group"]["hideEmpty"] == true && has_filters(view) {
+    let matches = if !preserve_hidden && view["group"]["hideEmpty"] == true && has_filters(view) {
         Some(filter::evaluate(doc, view).map_err(|_| FILTERED)?)
     } else {
         None
@@ -312,7 +313,18 @@ fn rebuild(
         used.insert(text(&g["id"]).to_owned());
         used.insert(text(&g[kind]["id"]).to_owned());
     }
-    let base = layout(view);
+    let mut inherited = layout(view);
+    // Option transactions use av.NewLayoutGallery before the renderer
+    // projects the parent's card settings onto each derived gallery.
+    let native_gallery = preserve_hidden && kind == "gallery";
+    let base = if native_gallery {
+        json!({"spec":0,"showIcon":true,"wrapField":false,"fields":null,
+            "cardAspectRatio":0,"cardAspectRatioValue":(16.0/9.0),"cardLayout":0,
+            "cardSize":1,"cardWidth":260,"coverFrom":1,"displayEmptyFields":false,
+            "displayFieldName":false,"fitImage":false})
+    } else {
+        inherited.take()
+    };
     // Native groupKey is a full copy, including the options list. Guard
     // against quadratic growth before cloning it for each newly seen option.
     let cost = serde_json::to_vec_pretty(&(field, &base))
@@ -343,7 +355,7 @@ fn rebuild(
             let mut created = json!({
                 "conditionalColors":null,"name":"","icon":"","desc":"","hideAttrViewName":false,"pageSize":50,
                 "type":kind,"filters":[{"column":"","operator":"","value":null,"combination":"and"}],
-                "groupCreated":0,"groupKey":field,"groupVal":value,"groupSort":next,"groupFolded":false
+                "groupCreated":0,"groupHidden":1,"groupKey":field,"groupVal":value,"groupSort":next,"groupFolded":false
             });
             if let Some(g) = shared.get(label) {
                 for k in ["id", "groupFolded", "groupHidden", kind] {
@@ -361,7 +373,16 @@ fn rebuild(
             next += 1;
             (next, created)
         };
-        if saved["groupHidden"] != 2 {
+        // Only reset a plain copy. A custom child layout may contain
+        // independent settings or metadata that regeneration would discard.
+        if native_gallery && !text(&saved[kind]["id"]).is_empty() {
+            inherited["id"] = saved[kind]["id"].clone();
+            if saved[kind] == inherited {
+                saved[kind] = base.clone();
+                saved[kind]["id"] = inherited["id"].clone();
+            }
+        }
+        if !preserve_hidden && saved["groupHidden"] != 2 {
             let empty = match &matches {
                 Some(ids) => !group.rows.iter().any(|id| ids.contains(id)),
                 None => group.rows.is_empty(),
@@ -408,8 +429,148 @@ pub(super) fn refresh(db: &Connection, doc: &mut Value, changed: &HashSet<String
             view["group"]["hideEmpty"] == true && filter_affected(filter::rules(view), changed);
         if changed.contains(field) || visibility_changed {
             writable_view_index(doc, text(&view["id"]))?;
-            rebuild(db, doc, i, Vec::new(), &mut remaining)?;
+            rebuild(db, doc, i, Vec::new(), false, &mut remaining)?;
         }
+    }
+    Ok(())
+}
+
+// A groupKey is a snapshot of the field, not a reference. Match options by
+// name, retaining cache-only extension fields without carrying stale colors.
+fn sync_key(cache: &mut Value, key: &Value, old: Option<&str>, new: Option<&str>) -> Result<()> {
+    if cache.is_null() {
+        *cache = key.clone();
+        return Ok(());
+    }
+    let mut prior = HashMap::new();
+    let mut removed = false;
+    if !cache["options"].is_null() {
+        for value in cache["options"].as_array().ok_or(EXTRA)? {
+            let name = value["name"].as_str().ok_or(EXTRA)?;
+            if Some(name) == old && new.is_none() {
+                if removed {
+                    return Err(EXTRA);
+                }
+                removed = true;
+                continue;
+            }
+            if old != new && Some(name) == new {
+                return Err(RULE);
+            }
+            let name = if Some(name) == old {
+                new.ok_or(RULE)?
+            } else {
+                name
+            };
+            if prior.insert(name, value).is_some() {
+                return Err(RULE);
+            }
+        }
+    }
+    let mut result = key["options"].clone();
+    for option in result.as_array_mut().ok_or(RULE)? {
+        if let Some(existing) = prior.remove(text(&option["name"])) {
+            for (k, v) in existing.as_object().ok_or(EXTRA)? {
+                if k == "resolvedColor"
+                    && option["color"] == existing["color"]
+                    && option.get(k).is_none()
+                {
+                    option[k] = v.clone();
+                } else if !matches!(k.as_str(), "name" | "color" | "desc" | "resolvedColor") {
+                    if option.get(k).is_some_and(|current| current != v) {
+                        return Err(EXTRA);
+                    }
+                    option[k] = v.clone();
+                }
+            }
+        }
+    }
+    if !prior.is_empty() {
+        return Err(EXTRA);
+    }
+    cache["options"] = result;
+    Ok(())
+}
+
+// The caller has already staged the new field, values and filters. Rename
+// cached labels before rebuilding so group IDs, user state and row ranks
+// follow the option rather than being discarded and regenerated.
+pub(super) fn option_changed(
+    db: &Connection,
+    doc: &mut Value,
+    field: &str,
+    old: Option<&str>,
+    new: Option<&str>,
+    affected: &HashSet<String>,
+) -> Result<()> {
+    let mut remaining = CACHE_LIMIT;
+    let mut definition = None;
+    for i in 0..array(&doc["views"]).len() {
+        let view = &doc["views"][i];
+        let grouped = view["group"]["field"] == field;
+        if !grouped && !(view["group"]["hideEmpty"] == true && affected.contains(text(&view["id"])))
+        {
+            if array(&view["groups"])
+                .iter()
+                .any(|g| g["groupKey"]["id"] == field)
+            {
+                return Err(RULE);
+            }
+            continue;
+        }
+        writable_view_index(doc, text(&view["id"]))?;
+        if grouped {
+            if definition.is_none() {
+                let key = key(doc, field).map_err(|_| {
+                    Error::Invalid("无法安全更新分组选项，删除最后一个选项前请取消分组")
+                })?;
+                let cost = serde_json::to_vec_pretty(key).map_err(|_| invalid())?.len();
+                definition = Some((key.clone(), cost));
+            }
+            let (key, cost) = definition.as_ref().ok_or(RULE)?;
+            check_rule(doc, view)?;
+            let option = new
+                .map(|name| {
+                    array(&key["options"])
+                        .iter()
+                        .find(|o| o["name"] == name)
+                        .ok_or(RULE)
+                })
+                .transpose()?;
+            let mut kept = Vec::new();
+            for saved in array(&view["groups"]) {
+                let name = groups::label(saved)?;
+                if old != new && Some(name) == new {
+                    return Err(RULE);
+                }
+                remaining = remaining.checked_sub(*cost).ok_or(LARGE)?;
+                let mut group = saved.clone();
+                sync_key(&mut group["groupKey"], key, old, new)?;
+                if Some(name) == old {
+                    let Some(option) = option else {
+                        removable(view, key, std::slice::from_ref(&group))?;
+                        continue;
+                    };
+                    let value = &mut group["groupVal"];
+                    if value["type"] == "text" {
+                        value["text"]["content"] = option["name"].clone();
+                    } else {
+                        let item = &mut value["mSelect"][0];
+                        item["content"] = option["name"].clone();
+                        if item["color"] != text(&option["color"]) {
+                            item["color"] = json!(text(&option["color"]));
+                            item.as_object_mut().ok_or(RULE)?.remove("resolvedColor");
+                        }
+                    }
+                }
+                kept.push(group);
+            }
+            doc["views"][i]["groups"] = Value::Array(kept);
+        }
+        // Native option edits restore every previous groupHidden value and
+        // start new groups at 1. Automatic hiding is resolved when rendering.
+        // Other fields affected only through deleted filters need fresh counts.
+        rebuild(db, doc, i, Vec::new(), grouped, &mut remaining)?;
     }
     Ok(())
 }
@@ -438,7 +599,7 @@ impl Store {
         if let Some(old) = old
             && Some(old) != field
         {
-            removable(selected, key(&doc, old)?)?;
+            removable(selected, key(&doc, old)?, array(&selected["groups"]))?;
             let v = doc["views"][i].as_object_mut().ok_or_else(invalid)?;
             v.remove("group");
             previous = v
@@ -456,7 +617,7 @@ impl Store {
                 v["group"]["hideEmpty"] = json!(hide_empty);
             }
             let mut remaining = CACHE_LIMIT;
-            rebuild(&self.0, &mut doc, i, previous, &mut remaining)?;
+            rebuild(&self.0, &mut doc, i, previous, false, &mut remaining)?;
         }
         self.write_table(id, revision, &doc)
     }
@@ -532,5 +693,149 @@ mod tests {
         refresh(&db, &mut doc, &changed).unwrap();
         expected[1]["groupHidden"] = json!(1);
         assert_eq!(doc["views"][0]["groups"], expected);
+    }
+
+    fn options_fixture(db: &Connection) -> Value {
+        let mut doc = json!({
+            "spec":8, "keyValues":[
+                {"key":{"id":"title","type":"block"},"values":[
+                    {"blockID":"a","type":"block","block":{}},
+                    {"blockID":"b","type":"block","block":{}}
+                ]},
+                {"key":{"id":"tags","type":"mSelect","options":[{"name":"A","color":"1"},{"name":"B","color":"2"}]},"values":[
+                    {"blockID":"a","type":"mSelect","mSelect":[{"content":"A","color":"1"}]},
+                    {"blockID":"b","type":"mSelect","mSelect":[{"content":"A","color":"1"},{"content":"B","color":"2"}]}
+                ]},
+                {"key":{"id":"state","type":"select","options":[{"name":"A","color":"1"}]},"values":[]}
+            ],
+            "views":[
+                {"id":"t","type":"table","table":{},"group":{"field":"tags","order":2,"hideEmpty":true}},
+                {"id":"g","type":"gallery","gallery":{},"group":{"field":"tags","order":3,"hideEmpty":true}},
+                {"id":"x","type":"table","table":{},"group":{"field":"state","order":3,"hideEmpty":true}}
+            ]
+        });
+        refresh(
+            db,
+            &mut doc,
+            &HashSet::from(["tags".into(), "state".into()]),
+        )
+        .unwrap();
+        doc
+    }
+
+    fn named<'a>(view: &'a Value, name: &str) -> &'a Value {
+        array(&view["groups"])
+            .iter()
+            .find(|g| groups::label(g).unwrap() == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn rename_and_recolor_follow_group_identity_across_views() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut doc = options_fixture(&db);
+        let group = &mut doc["views"][0]["groups"][0];
+        group["groupItemIds"] = json!(["b", "a"]);
+        group["groupFolded"] = json!(true);
+        group["groupHidden"] = json!(2);
+        group["extra"] = json!(12);
+        group["groupKey"]["options"][0]["custom"] = json!("keep");
+        group["groupVal"]["mSelect"][0]["extra"] = json!(1);
+        doc["views"][1]["groups"][0]["gallery"]["extra"] = json!("keep");
+        let before = doc["views"].clone();
+        for (old, new, color) in [("A", "改名", "1"), ("改名", "改名", "4")] {
+            doc["keyValues"][1]["key"]["options"][0] = json!({"name":new,"color":color});
+            for v in doc["keyValues"][1]["values"].as_array_mut().unwrap() {
+                v["mSelect"][0] = json!({"content":new,"color":color});
+            }
+            option_changed(&db, &mut doc, "tags", Some(old), Some(new), &HashSet::new()).unwrap();
+            for i in 0..2 {
+                let g = named(&doc["views"][i], new);
+                let prior = named(&before[i], "A");
+                for key in [
+                    "id",
+                    "groupSort",
+                    "groupFolded",
+                    "groupHidden",
+                    "groupItemIds",
+                    "extra",
+                    "table",
+                    "gallery",
+                ] {
+                    assert_eq!(g[key], prior[key], "{key}");
+                }
+                assert_eq!(g["groupVal"]["mSelect"][0]["color"], color);
+                assert_eq!(
+                    named(&doc["views"][i], groups::DEFAULT)["groupKey"]["options"][0]["name"],
+                    new
+                );
+            }
+            let first = named(&doc["views"][0], new);
+            assert_eq!(first["groupKey"]["options"][0]["custom"], "keep");
+            assert_eq!(first["groupVal"]["mSelect"][0]["extra"], 1);
+            assert_eq!(doc["views"][2], before[2]);
+        }
+    }
+
+    #[test]
+    fn option_add_and_delete_rebuild_members_and_affected_filter_visibility() {
+        let db = Connection::open_in_memory().unwrap();
+        let mut doc = options_fixture(&db);
+        doc["views"][0]["group"]["hideEmpty"] = json!(false);
+        doc["views"][0]["groups"][0]["groupKey"]["options"][0]["extension"] = json!(12);
+        doc["keyValues"][1]["key"]["options"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"name":"C","color":"3"}));
+        option_changed(&db, &mut doc, "tags", None, Some("C"), &HashSet::new()).unwrap();
+        let group = named(&doc["views"][0], "C");
+        let id = group["id"].clone();
+        assert_ne!(id, named(&doc["views"][1], "C")["id"]);
+        assert_eq!(named(&doc["views"][1], "C")["gallery"]["cardWidth"], 260);
+        assert_eq!(group["groupHidden"], 1);
+        assert_eq!(group["groupSort"], 3);
+        assert_eq!(group["id"], doc["views"][0]["groups"][3]["id"]);
+        doc["views"][2]["groups"][1]["groupHidden"] = json!(1);
+        doc["keyValues"][1]["key"]["options"]
+            .as_array_mut()
+            .unwrap()
+            .remove(0);
+        for v in doc["keyValues"][1]["values"].as_array_mut().unwrap() {
+            v["mSelect"].as_array_mut().unwrap().remove(0);
+        }
+        let mut unsafe_doc = doc.clone();
+        unsafe_doc["views"][0]["groups"][0]["custom"] = json!("keep");
+        assert!(
+            option_changed(
+                &db,
+                &mut unsafe_doc,
+                "tags",
+                Some("A"),
+                None,
+                &HashSet::new()
+            )
+            .is_err()
+        );
+        option_changed(
+            &db,
+            &mut doc,
+            "tags",
+            Some("A"),
+            None,
+            &HashSet::from(["x".into()]),
+        )
+        .unwrap();
+        for view in &array(&doc["views"])[..2] {
+            assert_eq!(array(&view["groups"]).len(), 3);
+            assert_eq!(named(view, "B")["groupItemIds"], json!(["b"]));
+            assert_eq!(named(view, "B")["groupSort"], 1);
+            assert_eq!(named(view, "C")["groupHidden"], 1);
+            assert_eq!(named(view, groups::DEFAULT)["groupItemIds"], json!(["a"]));
+            assert_eq!(named(view, "C")["groupKey"], doc["keyValues"][1]["key"]);
+        }
+        assert_eq!(named(&doc["views"][0], "C")["id"], id);
+        assert_eq!(named(&doc["views"][2], groups::DEFAULT)["groupHidden"], 0);
+        doc["keyValues"][2]["key"]["options"] = json!([]);
+        assert!(option_changed(&db, &mut doc, "state", Some("A"), None, &HashSet::new()).is_err());
     }
 }

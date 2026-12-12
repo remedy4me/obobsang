@@ -94,6 +94,12 @@ enum Action {
         id: i64,
         view: String,
     },
+    EditTableOption {
+        id: i64,
+        revision: i64,
+        field: String,
+        edit: obobsang::av::OptionEdit,
+    },
     SetTableFilters {
         id: i64,
         revision: i64,
@@ -484,6 +490,15 @@ fn run(
             duration_ms,
         } => json!(store.review_card(book, &card, &revision, &rating, duration_ms)?),
         Action::TableView { id, view } => json!(store.table_view(id, &view)?),
+        Action::EditTableOption {
+            id,
+            revision,
+            field,
+            edit,
+        } => {
+            store.edit_table_option(id, revision, &field, edit)?;
+            Value::Null
+        }
         Action::SetTableFilters {
             id,
             revision,
@@ -1046,6 +1061,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_date_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_option_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

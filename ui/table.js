@@ -3,6 +3,7 @@ import {dateEditor} from "./av-date.js";
 import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
 import {filterControls} from "./av-filters.js";
+import {optionControls} from "./av-options.js";
 const $ = id => document.getElementById(id);
 
 // The active view belongs to this window. Reopening a database should not
@@ -287,21 +288,24 @@ function renderTable(api, file, table, state = {}) {
         error.textContent = "";
         return true;
     }
-    filterControls(table, ready, async filters => {
+    async function saveSettings(operation, payload, label) {
         if (!ready()) throw Error(error.textContent || "请稍后重试。");
         dialog.inert = true;
         try {
-            await api("set_table_filters", {...identity, view:active, filters});
+            await api(operation, {...identity, ...payload});
             try {
                 await reload(active, viewState(flat));
             } catch (reason) {
                 $("tableFilterOpen").disabled = true;
-                error.textContent = "筛选已保存，请重新打开视图。" + String(reason);
+                $("tableOptionsOpen").disabled = true;
+                error.textContent = label + "已保存，请重新打开视图。" + String(reason);
             }
         } finally {
             dialog.inert = false;
         }
-    });
+    }
+    filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"));
+    optionControls(table, ready, (field,edit) => saveSettings("edit_table_option", {field,edit}, "选项"));
     function updateGroup(operation, args) {
         if (!ready()) return;
         if (!operation) {
