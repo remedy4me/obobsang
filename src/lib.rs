@@ -1,3 +1,4 @@
+pub mod av;
 pub mod blocks;
 mod export;
 mod siyuan;
@@ -86,7 +87,7 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1..=4 => (),
+            1..=5 => (),
             _ => return Err(Error::Invalid("数据库版本过新，请升级应用")),
         }
         if version < 2 {
@@ -97,6 +98,13 @@ impl Store {
         }
         if version < 4 {
             tx.execute_batch(include_str!("blocks.sql"))?;
+        }
+        if version < 5 {
+            tx.execute_batch(
+                "ALTER TABLE resources ADD COLUMN edited BLOB;
+                ALTER TABLE resources ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+                PRAGMA user_version=5;",
+            )?;
         }
         tx.commit()?;
         Ok(Self(db))

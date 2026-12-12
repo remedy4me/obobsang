@@ -65,6 +65,8 @@ def check(folder, guide):
                 for file in files:
                     av = post("av/getAttributeView", id=file.stem)
                     assert file.stem in json.dumps(av), file
+                    if file.stem == "20240208155809-en6nazm":
+                        assert "obobsang-author" in json.dumps(av)
             text = log.read_text(errors="replace")
             assert "parse attribute view" not in text
             print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading and reference passed")

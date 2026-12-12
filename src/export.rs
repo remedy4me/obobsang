@@ -113,7 +113,8 @@ impl Store {
                 self.write_book(id, &folder, output, &mut moved)?;
                 roots.insert(folder);
             }
-            let mut q = tx.prepare("SELECT path,data FROM resources WHERE workspace=?")?;
+            let mut q =
+                tx.prepare("SELECT path,coalesce(edited,data) FROM resources WHERE workspace=?")?;
             let mut rows = q.query([workspace])?;
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;

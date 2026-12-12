@@ -9,6 +9,14 @@ use tauri::{Manager, State};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Table {
+        id: i64,
+    },
+    SaveTable {
+        id: i64,
+        revision: i64,
+        edits: Vec<obobsang::av::CellEdit>,
+    },
     Document {
         id: i64,
         revision: i64,
@@ -149,6 +157,15 @@ fn run(
             out.sync_all()?;
             json!(path)
         }
+        Action::Table { id } => json!(store.table(id)?),
+        Action::SaveTable {
+            id,
+            revision,
+            edits,
+        } => {
+            store.save_table(id, revision, edits)?;
+            Value::Null
+        }
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),
         Action::List {
@@ -229,6 +246,11 @@ fn main() {
     let builder = builder
         .on_page_load(|window, event| {
             if event.event() == tauri::webview::PageLoadEvent::Finished {
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_GUIDE") {
+                    window
+                        .eval(format!("window.testGuide={};", json!(path)))
+                        .unwrap();
+                }
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }
         })

@@ -43,4 +43,11 @@
 <p role="alert" id="blockError"></p>
 <div class="row"><small>切换块或调整结构时会自动保存</small><button id="blockSave">保存并退出</button></div>
 </dialog>
+<dialog id="database">
+<div class="row"><h3 id="tableName"></h3><button id="tableClose">关闭</button></div>
+<div class="row"><input id="tableFilter" type="search" placeholder="筛选当前表格"><small id="tableCount"></small></div>
+<div class="tableScroll"><table><thead><tr id="tableHeads"></tr></thead><tbody id="tableRows"></tbody></table></div>
+<div class="row"><small>点击列名排序，浅色输入框可编辑</small><button id="tableSave">保存修改</button></div>
+<div id="tableError" role="alert"></div>
+</dialog>
 </body></html>

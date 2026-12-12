@@ -6,7 +6,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let guide = std::env::args_os().nth(2);
     let mut db = Store::open(":memory:")?;
     let book = if let Some(dir) = guide {
-        db.import_workspace(&std::fs::canonicalize(dir)?)?.books[0]
+        let books = db.import_workspace(&std::fs::canonicalize(dir)?)?.books;
+        let mut count = 0;
+        for &b in &books {
+            for file in db.resources(b)? {
+                if !file.path.contains("storage/av/") {
+                    continue;
+                }
+                let t = db.table(file.id)?;
+                count += 1;
+                if file.path.ends_with("20240208155809-en6nazm.json") {
+                    let row = t.rows.iter().find(|r| r.cells[0].text == "刘慈欣").unwrap();
+                    assert!(row.cells[1].text.contains("三体"));
+                    assert_eq!(row.cells[2].text, "2");
+                    db.save_table(
+                        file.id,
+                        t.revision,
+                        vec![obobsang::av::CellEdit {
+                            column: t.columns[0].id.clone(),
+                            row: row.id.clone(),
+                            text: "obobsang-author".into(),
+                        }],
+                    )?;
+                }
+            }
+        }
+        assert_eq!(count, 20);
+        books[0]
     } else {
         1
     };

@@ -61,3 +61,16 @@ dialog::backdrop{background:#101d1836}
 button:disabled{opacity:.45;cursor:default}
 .bar{flex-wrap:wrap}
 #meta{margin:12px 0}
+#database{width:min(94vw,1000px)}
+#database table{border-collapse:collapse;width:100%}
+.tableScroll{overflow:auto;max-height:58vh;margin:14px 0}
+#database thead{position:sticky;top:0;background:var(--side)}
+#database th{text-align:left}
+#database td{padding:6px;border-bottom:1px solid var(--line);min-width:125px;max-width:360px;overflow-wrap:anywhere}
+#database input{background:var(--side);width:100%}
+#database input.modified{outline:2px solid #b37945}
+#database [aria-sort=ascending] button::after{content:" ↑"}
+#database [aria-sort=descending] button::after{content:" ↓"}
+#database #tableFilter{width:240px}
+#tableSave{background:var(--accent);color:white;padding:9px 15px}
+#tableError{color:#b04530}

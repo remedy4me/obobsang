@@ -54,3 +54,9 @@ cargo run --locked --features smoke
 ```sh
 python3 tests/interop.py ../siyuanVIP/app /path/to/SiYuan-Kernel --port 6917
 ```
+
+## 数据库
+
+在导入的笔记本中选择「资源与导出」，打开 storage/av 下的数据库。表格显示原始字段和行，按列排序与关键词筛选仅影响当前窗口。可编辑已有的独立主键文本、数字、文本、网址、邮箱和电话单元格。「保存修改」会检查版本并一次写入全部修改。关联和部分计数汇总只读，复杂公式尚未求值。使用「导出当前版本」带出修改，原始快照保持不变。
+
+运行桌面测试前可设置 OBOBSANG_TEST_GUIDE 为原项目 app/guide/20210808180117-czj9bvb 的绝对路径以追加中文指南导入及数据库编辑检查。

@@ -75,6 +75,30 @@
             el("move").click();
             await wait("parents", () => el("versions").querySelector(".tree"));
             el("cancel").click();
+            if (window.testGuide) {
+                el("workspace").click();
+                el("name").value = window.testGuide;
+                el("confirm").click();
+                await wait("workspace", () => !el("dialog").open && el("book").value !== "1" && el("items").querySelector(".tree"));
+                el("resources").click();
+                const authors = () => [...el("versions").querySelectorAll("button")].find(b => b.textContent.includes("20240208155809-en6nazm"));
+                await wait("resources", authors);
+                authors().click();
+                await wait("table", () => el("database").open && el("tableRows").children.length === 2);
+                el("tableHeads").querySelector("button").click();
+                input("tableFilter", "刘慈欣");
+                await wait("filtered", () => el("tableRows").children.length === 1);
+                const cell = el("tableRows").querySelector("input");
+                cell.value = "桌面端验证";
+                cell.dispatchEvent(new Event("input"));
+                el("tableSave").click();
+                await wait("table saved", () => !el("database").open);
+                authors().click();
+                await wait("reopen", () => el("database").open &&
+                    [...el("tableRows").querySelectorAll("input")].some(i => i.value === "桌面端验证"));
+                el("tableClose").click();
+                el("cancel").click();
+            }
         }
         await finish("");
     } catch (e) {

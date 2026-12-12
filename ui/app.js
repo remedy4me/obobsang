@@ -1,3 +1,4 @@
+import {openTable} from "./table.js";
 import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const api = (op, args = {}) => window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
@@ -308,7 +309,7 @@ for (const key of ["original", "export"]) {
     });
 }
 document.addEventListener("keydown", event => {
-    if ((!event.ctrlKey && !event.metaKey) || $("dialog").open || $("blockEditor").open) return;
+    if ((!event.ctrlKey && !event.metaKey) || $("dialog").open || $("blockEditor").open || $("database").open) return;
     const key = event.key.toLowerCase();
     if (!["n","s","k"].includes(key)) return;
     event.preventDefault();
@@ -320,6 +321,10 @@ queue(async () => {
     const win = window.__TAURI__.window.getCurrentWindow();
     await win.onCloseRequested(event => {
         event.preventDefault();
+        if ($("database").open) {
+            $("tableError").textContent = "请先关闭数据库编辑器。";
+            return;
+        }
         if ($("blockEditor").open) {
             $("blockError").textContent = "请先保存并退出块编辑。";
             return;
@@ -420,7 +425,14 @@ $("resources").onclick = () => transition(async () => {
         $("dialog").close();
         queue(async () => notify("已导出至 " + await api("snapshot", {book, current: false})));
     }));
+    const views = files.filter(file => /(^|\/)storage\/av\/[^/]+\.json$/.test(file.path));
+    for (const file of views) {
+        $("versions").append(item("打开数据库 · " + file.path.split("/").at(-1), file.path, () => {
+            queue(() => openTable(api, file));
+        }));
+    }
     for (const file of files) {
+        if (views.includes(file)) continue;
         const line = document.createElement("p");
         line.textContent = file.path + " · " + file.bytes + " B";
         $("versions").append(line);
