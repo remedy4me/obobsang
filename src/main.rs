@@ -9,6 +9,24 @@ use tauri::{Manager, State};
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Action {
     Books,
+    Workspace {
+        path: std::path::PathBuf,
+    },
+    Snapshot {
+        book: i64,
+    },
+    Resources {
+        book: i64,
+    },
+    Tree {
+        book: i64,
+    },
+    Move {
+        id: i64,
+        revision: i64,
+        parent: Option<i64>,
+        book: i64,
+    },
     Links {
         id: i64,
     },
@@ -63,6 +81,28 @@ fn run(
 ) -> Result<Value, Box<dyn std::error::Error>> {
     Ok(match action {
         Action::Links { id } => json!(store.links(id)?),
+        Action::Workspace { path } => json!(store.import_workspace(&path)?),
+        Action::Snapshot { book } => {
+            let dir = app.path().download_dir()?.join("obobsang");
+            fs::create_dir_all(&dir)?;
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis();
+            let target = dir.join(format!("source-{stamp}"));
+            store.export_snapshot(book, &target)?;
+            json!(target)
+        }
+        Action::Tree { book } => json!(store.tree(book)?),
+        Action::Resources { book } => json!(store.resources(book)?),
+        Action::Move {
+            id,
+            revision,
+            parent,
+            book,
+        } => {
+            store.move_note(id, revision, parent, book)?;
+            Value::Null
+        }
         Action::Books => json!(store.books()?),
         Action::AddBook { name } => json!(store.add_book(&name)?),
         Action::List {

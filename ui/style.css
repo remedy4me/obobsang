@@ -39,3 +39,11 @@ dialog::backdrop{background:#101d1836}
 #versions button{width:100%}
 #confirm{margin-top:14px;width:100%}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--paper:#1b2120;--side:#151b1a;--line:#35403e;--ink:#e4ebe7;--muted:#a0aea7;--active:#28473d}}
+.tree .branch{margin-left:12px;border-left:1px solid var(--line)}
+.tree div:not(.branch){display:flex;align-items:center}
+.tree button,#versions .tree button{padding:7px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;text-align:left;width:auto}
+.tree button:last-child{flex:1}
+#tools button,footer button{font-size:12px;padding:6px}
+#versions p{overflow-wrap:anywhere}
+#versions:not(:empty){margin-bottom:12px}
+#dialogError{color:#b04530}

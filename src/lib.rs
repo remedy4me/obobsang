@@ -1,4 +1,5 @@
 mod siyuan;
+pub mod workspace;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -7,6 +8,10 @@ use std::path::Path;
 pub enum Error {
     #[error("数据库错误：{0}")]
     Db(#[from] rusqlite::Error),
+    #[error("文件读写失败：{0}")]
+    Io(#[from] std::io::Error),
+    #[error("导入失败：{0}")]
+    File(String),
     #[error("笔记已在其他窗口更改，请另存副本以保留当前编辑")]
     Conflict,
     #[error("{0}")]
@@ -26,6 +31,7 @@ pub struct Link {
 pub struct Book {
     pub id: i64,
     pub name: String,
+    pub workspace: Option<i64>,
 }
 #[derive(Serialize, Debug)]
 pub struct Note {
@@ -77,21 +83,27 @@ impl Store {
         let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))?;
         match version {
             0 => tx.execute_batch(include_str!("schema.sql"))?,
-            1 | 2 => (),
+            1..=3 => (),
             _ => return Err(Error::Invalid("数据库版本过新，请升级应用")),
         }
         if version < 2 {
             tx.execute_batch(include_str!("links.sql"))?;
         }
+        if version < 3 {
+            tx.execute_batch(include_str!("workspace.sql"))?;
+        }
         tx.commit()?;
         Ok(Self(db))
     }
     pub fn books(&self) -> Result<Vec<Book>> {
-        let mut q = self.0.prepare("SELECT id,name FROM books ORDER BY id")?;
+        let mut q = self
+            .0
+            .prepare("SELECT id,name,workspace FROM books ORDER BY id")?;
         Ok(q.query_map([], |r| {
             Ok(Book {
                 id: r.get(0)?,
                 name: r.get(1)?,
+                workspace: r.get(2)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?)

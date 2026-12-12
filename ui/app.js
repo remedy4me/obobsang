@@ -3,6 +3,7 @@ const api = (op, args = {}) => window.__TAURI__.core.invoke("dispatch", {action:
 const date = time => new Date(time * 1000).toLocaleString("zh-CN");
 const draft = () => ({title: $("title").value, body: $("body").value});
 let note = null, books = [], trash = false, dirty = false, limit = 100;
+let treeMode = false;
 let timer, searchTimer, noticeTimer;
 let work = Promise.resolve();
 const selectedBook = () => Number($("book").value) || null;
@@ -104,6 +105,22 @@ async function show(id) {
 
 async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
+    const selected = books.find(book => book.id === params.book);
+    $("tools").hidden = !selected || trash;
+    $("resources").hidden = !selected?.workspace;
+    $("move").disabled = !note || note.book !== params.book;
+    $("outline").textContent = treeMode ? "最近编辑" : "目录";
+    if (treeMode && selected && !trash && !params.query) {
+        const rows = await api("tree", {book: params.book});
+        if (reset) await show(rows.find(row => !row.parent)?.id);
+        $("move").disabled = !note;
+        $("items").replaceChildren(tree(rows, row => transition(async () => {
+            await show(row.id);
+            await refresh();
+        })));
+        $("trash").setAttribute("aria-current", "false");
+        return;
+    }
     const rows = [];
     for (let offset = 0; offset < limit; offset += 100) {
         const batch = await api("list", {...params, offset});
@@ -111,6 +128,7 @@ async function refresh(reset = false) {
         if (batch.length < 100) break;
     }
     if (reset) await show(rows[0]?.id);
+    $("move").disabled = !note || note.book !== params.book;
     const nodes = rows.map(row => {
         const button = item(row.title, row.preview.trim() || date(row.updated), () =>
             transition(async () => { await show(row.id); await refresh(); }));
@@ -190,6 +208,10 @@ function dialog(history) {
     $("heading").textContent = history ? "选择要恢复的版本" : "新建笔记本";
     $("name").hidden = $("confirm").hidden = history;
     $("name").value = "";
+    $("name").placeholder = "笔记本名称";
+    $("name").maxLength = 80;
+    $("confirm").textContent = "创建";
+    $("confirm").dataset.action = "book";
     $("versions").replaceChildren();
     $("dialogError").hidden = true;
     $("dialog").showModal();
@@ -197,6 +219,25 @@ function dialog(history) {
 $("add").onclick = () => dialog(false);
 $("confirm").onclick = event => {
     event.preventDefault();
+    if ($("confirm").dataset.action === "workspace") {
+        const path = $("name").value.trim();
+        if (!path || $("confirm").disabled) return;
+        $("confirm").disabled = true;
+        $("confirm").textContent = "正在导入…";
+        transition(async () => {
+            const stats = await api("workspace", {path});
+            $("dialog").close();
+            resetView();
+            treeMode = true;
+            await loadBooks(stats.books[0]);
+            await refresh(true);
+            notify(`已导入 ${stats.books.length} 个笔记本、${stats.notes} 份文档和 ${stats.files} 个资源文件`);
+        }).finally(() => {
+            $("confirm").disabled = false;
+            $("confirm").textContent = "导入副本";
+        });
+        return;
+    }
     const name = $("name").value;
     transition(async () => {
         const id = await api("add_book", {name});
@@ -278,4 +319,96 @@ queue(async () => {
     });
     await loadBooks(null);
     await refresh(true);
+});
+
+function tree(rows, select) {
+    const children = new Map();
+    for (const row of rows) {
+        if (!children.has(row.parent)) children.set(row.parent, []);
+        children.get(row.parent).push(row);
+    }
+    const list = document.createElement("div");
+    list.className = "tree";
+    function append(parent, container) {
+        for (const row of children.get(parent) || []) {
+            const entry = document.createElement("div");
+            const label = document.createElement("button");
+            label.textContent = row.title || "无标题";
+            label.title = label.textContent;
+            label.setAttribute("aria-current", String(note?.id === row.id));
+            label.onclick = () => select(row);
+            entry.append(label);
+            container.append(entry);
+            if (children.has(row.id)) {
+                const toggle = document.createElement("button");
+                const branch = document.createElement("div");
+                branch.className = "branch";
+                const update = () => {
+                    const closed = collapsed.has(row.id);
+                    toggle.textContent = closed ? "▸" : "▾";
+                    toggle.setAttribute("aria-expanded", String(!closed));
+                    branch.hidden = closed;
+                };
+                toggle.setAttribute("aria-label", "折叠或展开");
+                toggle.onclick = () => {
+                    if (collapsed.has(row.id)) collapsed.delete(row.id);
+                    else collapsed.add(row.id);
+                    update();
+                };
+                update();
+                entry.prepend(toggle);
+                container.append(branch);
+                append(row.id, branch);
+            }
+        }
+    }
+    append(null, list);
+    return list;
+}
+const collapsed = new Set();
+$("workspace").onclick = () => {
+    dialog(false);
+    $("heading").textContent = "导入思源工作空间或笔记本";
+    $("versions").textContent = "请输入可信的本地目录绝对路径。导入未加密文档、附件及视图数据的副本，不修改源目录。";
+    $("name").placeholder = "工作空间 / data / 笔记本目录";
+    $("name").maxLength = 4096;
+    $("confirm").textContent = "导入副本";
+    $("confirm").dataset.action = "workspace";
+};
+$("outline").onclick = () => transition(async () => {
+    treeMode = !treeMode;
+    $("search").value = "";
+    await refresh();
+});
+$("move").onclick = () => transition(async () => {
+    const rows = await api("tree", {book: note.book});
+    dialog(true);
+    $("heading").textContent = "选择父文档";
+    const move = row => {
+        $("dialog").close();
+        transition(async () => {
+            await api("move", {...identity(), book: note.book, parent: row?.id ?? null});
+            treeMode = true;
+            collapsed.clear();
+            $("search").value = "";
+            await show(note.id);
+            await refresh();
+        });
+    };
+    $("versions").append(item("笔记本根目录", "", () => move(null)), tree(rows, move));
+});
+$("resources").onclick = () => transition(async () => {
+    const book = selectedBook();
+    const files = await api("resources", {book});
+    dialog(true);
+    $("heading").textContent = "导入的资源 · " + files.length;
+    $("versions").append(item("导出该批次全部原始文件", "包含同批导入的其他笔记本及回收站原文", () => {
+        $("dialog").close();
+        queue(async () => notify("已导出至 " + await api("snapshot", {book})));
+    }));
+    for (const file of files) {
+        const line = document.createElement("p");
+        line.textContent = file.path + " · " + file.bytes + " B";
+        $("versions").append(line);
+    }
 });
