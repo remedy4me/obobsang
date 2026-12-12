@@ -10,6 +10,7 @@ pub mod book_state;
 pub mod cards;
 mod chunker;
 pub mod clipboard;
+pub mod duplicate;
 #[cfg(target_os = "linux")]
 pub mod encrypted_notebook;
 mod export;

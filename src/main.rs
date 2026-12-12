@@ -603,6 +603,17 @@ enum Action {
     TabHeads {
         ids: Vec<i64>,
     },
+    PreviewDuplicate {
+        id: i64,
+        revision: i64,
+        tree: bool,
+    },
+    Duplicate {
+        id: i64,
+        revision: i64,
+        tree: bool,
+        token: String,
+    },
     Get {
         id: i64,
     },
@@ -1367,6 +1378,15 @@ fn run(
             offset,
         } => json!(store.list(book, trash, &query, offset)?),
         Action::TabHeads { ids } => json!(store.tab_heads(&ids)?),
+        Action::PreviewDuplicate { id, revision, tree } => {
+            json!(store.preview_duplicate(id, revision, tree)?)
+        }
+        Action::Duplicate {
+            id,
+            revision,
+            tree,
+            token,
+        } => json!(store.duplicate(id, revision, tree, &token)?),
         Action::Get { id } => json!(store.get(id)?),
         Action::Create { book, draft } => json!(store.create(book, draft)?),
         Action::Save {
@@ -1689,6 +1709,17 @@ fn main() {
                     if window.label() == "main" {
                         window
                             .eval(include_str!("../tests/clipboard_system.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
+                if let Ok(path) = std::env::var("OBOBSANG_TEST_DUPLICATE") {
+                    if window.label() == "main" {
+                        window
+                            .eval(format!("window.duplicateFixture={};", json!(path)))
+                            .unwrap();
+                        window
+                            .eval(include_str!("../tests/duplicate_desktop.js"))
                             .unwrap();
                     }
                     return;

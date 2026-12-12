@@ -1,0 +1,12 @@
+#duplicateDialog{width:min(400px,calc(100vw - 64px));line-height:1.55}
+#duplicateDialog h2{font-size:18px;margin:10px 0 16px}
+.duplicateSource{background:var(--side);border-radius:10px;padding:12px 14px}
+.duplicateSource strong,.duplicateSource small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.duplicateSource small,.duplicateHint{color:var(--muted)}
+#duplicateDialog label{display:flex;align-items:center;gap:8px;margin-top:18px;font-weight:550}
+#duplicateDialog input{width:16px;height:16px;margin:0;accent-color:var(--accent)}
+#duplicateDialog p{font-size:13px;margin:7px 0 0;overflow-wrap:anywhere}
+#duplicateStatus{padding:10px 0 16px;min-height:3em}
+.duplicateError{color:var(--danger,#b34c34)}
+.duplicateButtons{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:16px}
+#duplicateConfirm{background:var(--accent);color:var(--paper);padding:7px 15px}

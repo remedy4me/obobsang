@@ -71,6 +71,7 @@ impl Store {
         dir: &str,
         output: &Path,
         moved: &mut HashMap<String, String>,
+        sorts: &mut HashSet<String>,
     ) -> Result<()> {
         let closed: bool = self.0.query_row(
             "SELECT closed FROM available_books WHERE id=?",
@@ -129,6 +130,13 @@ impl Store {
             }
             write_file(output, &format!("{target}.sy"), &payload)?;
         }
+        let path = format!("{dir}/.siyuan/sort.json");
+        if let Some(data) = crate::duplicate::order(&self.0, book, &path, |id| {
+            docs.get(&id).map(|doc| doc.key.as_str())
+        })? {
+            write_file(output, &path, &data)?;
+            sorts.insert(path);
+        }
         let mut assets = crate::pdf::select(
             &self.0,
             "SELECT a.path,a.data,p.payload FROM attachments a JOIN main.notes n ON a.note=n.id
@@ -154,6 +162,7 @@ impl Store {
         )?;
         fs::create_dir(output)?;
         let mut moved = HashMap::new();
+        let mut sorts = HashSet::new();
         let order = crate::tags::order::overlay(&tx, book)?;
         let ocr = crate::ocr::export(&tx, workspace, book)?;
         if let Some(workspace) = workspace {
@@ -168,7 +177,7 @@ impl Store {
             let removed=tx.prepare("SELECT b.source_path FROM main.books b JOIN book_flags f ON f.book=b.id WHERE b.workspace=? AND f.trashed=1")?
                 .query_map([workspace],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;
             for (id, folder) in books {
-                self.write_book(id, &folder, output, &mut moved)?;
+                self.write_book(id, &folder, output, &mut moved, &mut sorts)?;
                 roots.insert(folder);
             }
             let mut q = crate::pdf::select(
@@ -183,6 +192,9 @@ impl Store {
             let mut rows = q.query([workspace])?;
             while let Some(r) = rows.next()? {
                 let path: String = r.get(0)?;
+                if sorts.contains(&path) {
+                    continue;
+                }
                 if path == crate::tags::order::PATH && order.is_some() {
                     continue;
                 }
@@ -247,7 +259,7 @@ impl Store {
                 .1;
             }
             write_file(output, &format!("{folder}/.siyuan/conf.json"), &config)?;
-            self.write_book(book, &folder, output, &mut moved)?;
+            self.write_book(book, &folder, output, &mut moved, &mut sorts)?;
             if let Some(meta) = crate::notebook_document::local_metadata(&tx, book, &folder)? {
                 write_file(output, &format!("{folder}/.siyuan/boxDoc.json"), &meta)?;
             }

@@ -1,3 +1,4 @@
+import {duplicateDocument} from "./duplicate.js";
 import {documentDock} from "./dock.js";
 import {readingPosition,restartController,restoreReading} from "./reopen.js";
 import {manageBooks} from "./book-state.js";
@@ -39,7 +40,7 @@ if (space.current.id !== "default") {
 }
 $("switchSpace").onclick = () => transition(() => switchSpace(api,notify,restart));
 const bookChanges = new Set(["change_book","change_assets","workspace","import_package","add_book","add_workspace_book","rename_book"]);
-const mutations = new Set([...bookChanges,"apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
+const mutations = new Set([...bookChanges,"duplicate","apply_editor_command","edit_live","prepare_card_source","ensure_notebook_document","apply_tags","undo_tags","import_launch","set_database_view","insert_database","import_text","save_attributes","edit_title","pdf_save","ocr_save","daily","edit","move","restore","restore_native_history","save","trash","create","import"]);
 async function api(op, args = {}) {
     // Block undo/redo and history restoration both use restore.
     const rootTitle = note?.notebook_document && args.id === note.id &&
@@ -416,6 +417,7 @@ async function show(id, snapshot, route) {
     $("insertDatabase").hidden = note.trash || failed || books.find(b=>b.id===note.book)?.workspace==null;
     $("attributes").hidden = $("blocks").hidden = $("attach").hidden = note.trash;
     $("graph").hidden = $("history").hidden = note.trash;
+    $("duplicate").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
     $("remove").disabled = !!note.notebook_document && !note.trash;
     $("remove").title = $("remove").disabled ? "笔记本文档不能移到回收站" : "";
@@ -580,6 +582,16 @@ $("trash").onclick = () => transition(() => {
     $("search").value = "";
     limit = 100;
     return refresh(true);
+});
+$("duplicate").onclick = () => transition(async () => {
+    if (!note || note.trash) return;
+    const id = await duplicateDocument(api, identity(), note.notebook_document);
+    if (!id) return;
+    resetView();
+    await show(id);
+    $("book").value = note.book;
+    treeMode = true;
+    await refresh();
 });
 $("remove").onclick = () => transition(async () => {
     if (!note) return;

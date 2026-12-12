@@ -20,6 +20,7 @@ export const commands = [
     ["editorCommand","选区命令","Selection commands","插件"],
     ["insertDatabase","插入数据库","Insert database","表格 看板 新建 视图"],
     ["attach","添加附件","Add attachment","文件 图片 资源"],
+    ["duplicate","复制文档","Duplicate document","子树 克隆 副本"],
     ["move","移动文档","Move document","笔记本 位置"],
     ["outline","切换目录和最近编辑","Toggle document tree","列表 层级 大纲"],
     ["templates","从模板新建","New from template","插入 创建"],
