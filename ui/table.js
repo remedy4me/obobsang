@@ -1,3 +1,4 @@
+import {orderedViews,manageViews} from "./av-manage.js";
 import {renameDatabase} from "./av-create.js";
 import {drawVisual, visualControls} from "./av-visual.js";
 import {choiceEditor} from "./av-choices.js";
@@ -272,10 +273,39 @@ function renderTable(api, file, table, state = {}) {
     $("tableAddView").disabled = !table.can_add_view || !!gallery;
     const visible = file.mapping?.visible && new Set(file.mapping.visible);
     const shown = view => !visible || visible.has(view.id) || view.id === active;
-    chooser.replaceChildren(...table.views.filter(shown).map(v => new Option(v.name || "未命名视图", v.id)),
-        ...table.galleries.filter(shown).map(v => new Option((v.name || "未命名") + " · 画廊", v.id)),
-        ...table.boards.filter(shown).map(v => new Option((v.name || "未命名") + " · 看板", v.id)),
-        ...table.calendars.filter(shown).map(v => new Option((v.name || "未命名") + " · 日历", v.id)));
+    const views=orderedViews(table).filter(shown);
+    const suffix={table:"",gallery:" · 画廊",kanban:" · 看板",calendar:" · 日历"};
+    chooser.replaceChildren(...views.map(v=>new Option((v.name||"未命名视图")+suffix[v.type],v.id)));
+    const manage=$("manageViewOpen");
+    manage.hidden=!active || !table.can_add_view || !!file.mapping&&!file.remember;
+    manage.onclick=()=>{
+        if(!ready())return;
+        const context=file.context?{note:file.context.id,revision:file.context.revision,block:file.context.block}:null;
+        const request=action=>({view:active,context,action});
+        manageViews(views, active, !!context,
+            action=>api("preview_view_change",{...identity,request:request(action)}),
+            async (action,token)=>{
+                if(!ready())throw Error(error.textContent||"请稍后重试。");
+                dialog.inert=true;
+                try {
+                    const result=await api("apply_view_change",{...identity,request:request(action),token});
+                    try {
+                        if(result.mapping){
+                            Object.assign(file.mapping,result.mapping);
+                            if(result.impacts.some(item=>item.note===context.note))file.context.revision++;
+                        }
+                        const op=["kanban","calendar"].includes(result.next_layout)?"visual_view":
+                            result.next_layout==="gallery"?"gallery_view":"table_view";
+                        const updated=await api(op,{id:file.id,view:result.next});
+                        const state=result.next===active?viewState(flat):{calendars};
+                        renderTable(api,file,updated,state);
+                    } catch(reason){
+                        stale=true;
+                        error.textContent="视图已保存，请关闭后重新打开。"+String(reason);
+                    }
+                } finally { dialog.inert=false; }
+            });
+    };
     const remember = $("tableRemember");
     remember.hidden = !file.remember || !active;
     remember.disabled = Boolean(file.mapping?.explicit && active === file.mapping.view);

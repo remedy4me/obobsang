@@ -1,3 +1,6 @@
+#[path = "av_manage.rs"]
+mod manage;
+pub use manage::{ViewAction, ViewChange, ViewContext, ViewImpact, ViewPlan};
 #[path = "av_create.rs"]
 mod create;
 pub use create::{DatabaseCatalog, DatabaseEntry, DatabaseSource, InsertView, InsertedDatabase};
@@ -113,6 +116,7 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub view_order: Vec<String>,
     pub formulas: Vec<FormulaStatus>,
     pub visual: Option<Visual>,
     pub boards: Vec<TableView>,
@@ -848,6 +852,11 @@ impl Store {
             vec![]
         };
         Ok(Table {
+            view_order: layouts
+                .iter()
+                .filter(|v| supported_layout(v))
+                .map(|v| text(&v["id"]).to_owned())
+                .collect(),
             formulas: formulas.status,
             visual,
             boards,

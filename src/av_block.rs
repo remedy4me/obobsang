@@ -7,8 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-const VIEW: &str = "custom-sy-av-view";
-const VISIBLE: &str = "custom-sy-av-visible-views";
+pub(super) const VIEW: &str = "custom-sy-av-view";
+pub(super) const VISIBLE: &str = "custom-sy-av-visible-views";
 const INVALID: Error = Error::Invalid("数据库块、视图或资源缺失或不唯一");
 
 #[derive(Debug, Serialize)]
@@ -29,6 +29,24 @@ pub(super) fn safe_key(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+pub(super) fn validate_node(node: &Value, block: &str, protected: bool) -> Result<()> {
+    if !safe_key(block) || (!node["Properties"].is_null() && !node["Properties"].is_object()) {
+        return Err(INVALID);
+    }
+    if protected
+        || node["Type"] != "NodeAttributeView"
+        || node["Properties"].get("id").is_some_and(|val| val != block)
+        || node["Properties"].get(VIEW).is_some_and(|v| !v.is_string())
+        || node["Properties"]
+            .get(VISIBLE)
+            .is_some_and(|v| !v.is_string())
+        || !node["Children"].is_null() && !node["Children"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
 fn target<'a>(root: &'a mut Value, block: &str) -> Result<&'a mut Value> {
     if !safe_key(block) {
         return Err(INVALID);
@@ -40,18 +58,10 @@ fn target<'a>(root: &'a mut Value, block: &str) -> Result<&'a mut Value> {
             || node.get("TableCellRich").is_some()
             || node["Properties"]["custom-sy-table-rich"] == "1";
         if node["ID"] == block {
-            if protected
-                || found.is_some()
-                || node["Type"] != "NodeAttributeView"
-                || node["Properties"].get("id").is_some_and(|val| val != block)
-                || node["Properties"].get(VIEW).is_some_and(|v| !v.is_string())
-                || node["Properties"]
-                    .get(VISIBLE)
-                    .is_some_and(|v| !v.is_string())
-                || node["Children"].as_array().is_some_and(|v| !v.is_empty())
-            {
+            if found.is_some() {
                 return Err(INVALID);
             }
+            validate_node(node, block, protected)?;
             found = Some(node);
             continue;
         }

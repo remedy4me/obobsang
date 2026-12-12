@@ -1,0 +1,16 @@
+#manageViewDialog{width:min(510px,94vw);max-height:92vh;padding:20px 24px}
+#manageViewDialog form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+#manageViewDialog :is(h3,p){margin:0;line-height:1.55}
+#manageViewActive{font-weight:600;color:var(--ink);overflow-wrap:anywhere}
+#manageViewDialog label{display:flex;align-items:center;gap:12px}
+#manageViewDialog :is(input:not([type=checkbox]),select){background:var(--paper);padding:10px;border:1px solid var(--line);min-width:0;flex:1}
+#manageViewDialog p{font-size:13px;color:var(--muted)}
+#manageViewReview{max-height:28vh;overflow:auto;border-radius:8px;background:var(--side);padding:12px;gap:4px;overflow-wrap:anywhere}
+#manageViewReview p{color:var(--ink)}
+#manageViewDialog .row{justify-content:flex-end}
+#manageViewDialog :is(#manageViewPreview,#manageViewApply){background:var(--accent);color:#fff;padding:9px 16px}
+#manageViewDialog #manageViewApply.danger{background:#b13f34;color:#fff}
+#manageViewApply:disabled{opacity:.45}
+#manageViewConfirm{accent-color:#b13f34}
+#manageViewError{font-size:13px;overflow-wrap:anywhere;color:#be4a37}
+#manageViewError:empty{display:none}

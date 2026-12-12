@@ -95,6 +95,17 @@ enum Action {
         id: i64,
         revision: i64,
     },
+    PreviewViewChange {
+        id: i64,
+        revision: i64,
+        request: obobsang::av::ViewChange,
+    },
+    ApplyViewChange {
+        id: i64,
+        revision: i64,
+        request: obobsang::av::ViewChange,
+        token: [u8; 32],
+    },
     DatabaseSlotCount {
         id: i64,
         revision: i64,
@@ -1053,6 +1064,17 @@ fn run(
             note,
         } => json!(store.render_template_for(book, resource, note)?),
         Action::DynamicAnchors { id, revision } => json!(store.dynamic_anchors(id, revision)?),
+        Action::PreviewViewChange {
+            id,
+            revision,
+            request,
+        } => json!(store.preview_view_change(id, revision, request)?),
+        Action::ApplyViewChange {
+            id,
+            revision,
+            request,
+            token,
+        } => json!(store.apply_view_change(id, revision, request, token)?),
         Action::DatabaseSlotCount { id, revision } => {
             json!(store.database_slot_count(id, revision)?)
         }
@@ -1826,6 +1848,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_create_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_manage_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_formula_desktop.js"))

@@ -43,6 +43,22 @@ async function api(op, args = {}) {
     const rootTitle = note?.notebook_document && args.id === note.id &&
         (op === "edit_title" || op === "restore" || (op === "save" && args.draft.title !== note.title));
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
+    if (op==="apply_view_change" && result.impacts.length) {
+        for (const item of result.impacts) changes.postMessage({id:item.note});
+        const impact=result.impacts.find(item=>item.note===note?.id);
+        if (impact && note.revision===impact.revision && !dirty && !live.dirty && !live.composing) {
+            queue(async ()=>{
+                if (note?.id!==impact.note || note.revision!==impact.revision || dirty || live.dirty || live.composing) return;
+                const top=$("reader").scrollTop;
+                $("editor").inert=true;
+                try {
+                    await show(impact.note);
+                    $("reader").scrollTop=top;
+                    await refresh();
+                } finally { $("editor").inert=false; }
+            });
+        }
+    }
     if (mutations.has(op)) changes.postMessage({
         id:op === "rename_book" || op === "ensure_notebook_document" || op === "restore_native_history" ? result : args.id,
         subtree:["move","apply_tags","undo_tags"].includes(op), books:bookChanges.has(op) || !!rootTitle
@@ -249,7 +265,7 @@ async function openDatabaseBlock(block) {
         $("status").textContent = "已保存此块的默认视图";
         queue(() => refresh());
     };
-    return openTable(api, {id:mapping.file, mapping, remember});
+    return openTable(api, {id:mapping.file, mapping, remember, context:key});
 }
 
 const pages = reader($("reader"), $("headings"), targetId => transition(async () => {
