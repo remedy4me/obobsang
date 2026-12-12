@@ -122,6 +122,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/filetree/resolveDocPath" => {
                 json!({"notebook":book,"start":{"kind":"root"},"segments":["样本","子项"]})
             }
+            "/api/attr/batchGetBlockAttrs" => json!({"ids":[heading,block]}),
             "/api/block/getBlockDOM" | "/api/block/getBlockDOMWithEmbed" => json!({"id":heading}),
             "/api/block/getBlockDOMs" | "/api/block/getBlockDOMsWithEmbed" => {
                 json!({"ids":[heading, block]})

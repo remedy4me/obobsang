@@ -208,6 +208,8 @@ CASES = [
     *by_id("block/getBlockKramdown", P1, H2, CP),
     ("block/getBlockKramdowns", {"ids": [P1, H2, CP], "mode": "md"}),
     *by_id("attr/getBlockAttrs", H2),
+    ("attr/batchGetBlockAttrs", {"ids": [P1, H2, H2, P2, "?", MISSING]}),
+    ("attr/batchGetBlockAttrs", {"ids": []}),
 ]
 
 

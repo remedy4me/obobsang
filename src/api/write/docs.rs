@@ -68,7 +68,7 @@ fn by_path(db: &Connection, path: &str, book: Option<i64>) -> Result<Target> {
 
 // The importer turns HTML into plain text. Inspect only actual link destinations,
 // so code samples and text cannot be mistaken for an external link.
-fn check_links(node: &Value) -> Result<()> {
+pub(super) fn check_links(node: &Value) -> Result<()> {
     let url = if node["Type"] == "NodeLinkDest" {
         node["Data"].as_str()
     } else {

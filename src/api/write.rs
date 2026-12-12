@@ -7,9 +7,17 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::{Value, json};
 
 mod attrs;
+mod blocks;
 mod docs;
+mod markdown;
+mod replace;
+mod tags;
 
 pub const ROUTES: &[&str] = &[
+    "/api/block/updateBlock",
+    "/api/block/insertBlock",
+    "/api/block/appendBlock",
+    "/api/block/prependBlock",
     "/api/notebook/createNotebook",
     "/api/notebook/renameNotebook",
     "/api/notebook/openNotebook",
@@ -27,6 +35,13 @@ pub const ROUTES: &[&str] = &[
     "/api/attr/batchSetBlockAttrs",
     "/api/bookmark/renameBookmark",
     "/api/bookmark/removeBookmark",
+    "/api/tag/renameTag",
+    "/api/tag/removeTag",
+    "/api/tag/reorderTag",
+    "/api/tag/batchRemoveTag",
+    "/api/tag/previewTagRemoval",
+    "/api/tag/removeTagWithCollections",
+    "/api/search/findReplace",
 ];
 
 const MAX_BODY: usize = 65536;
@@ -180,10 +195,16 @@ impl Store {
                 return Err(BAD);
             }
             let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
-            let data = if path.starts_with("/api/notebook/") {
+            let data = if path.starts_with("/api/block/") {
+                blocks::write(self, &tx, path, body)?
+            } else if path.starts_with("/api/notebook/") {
                 self.write_notebook(&tx, path, body)?
             } else if path.starts_with("/api/filetree/") {
                 docs::write(self, &tx, path, body)?
+            } else if path == "/api/search/findReplace" {
+                replace::write(self, &tx, body)?
+            } else if path.starts_with("/api/tag/") {
+                tags::write(self, &tx, path, body)?
             } else {
                 attrs::write(self, &tx, path, body)?
             };

@@ -152,7 +152,7 @@ impl TagChange {
             )),
         }
     }
-    fn replacement(&self, label: &str) -> Option<String> {
+    pub(crate) fn replacement(&self, label: &str) -> Option<String> {
         match self {
             Self::Rename { old, new } => label
                 .strip_prefix(old)
@@ -215,7 +215,17 @@ fn digest_token(hash: Sha256) -> String {
     token
 }
 
+pub(crate) const NO_MATCH: &str = "当前范围没有匹配的标签，请刷新列表";
 fn plan(db: &Connection, book: Option<i64>, change: &TagChange) -> Result<TagPreview> {
+    plan_checked(db, book, change, |_, _| Ok(()))
+}
+
+pub(crate) fn plan_checked(
+    db: &Connection,
+    book: Option<i64>,
+    change: &TagChange,
+    mut check: impl FnMut(&TagNote, &str) -> Result<()>,
+) -> Result<TagPreview> {
     change.validate()?;
     let mut hash = Sha256::new();
     hash.update(serde_json::to_vec(&(book, change)).map_err(|_| STALE)?);
@@ -255,13 +265,15 @@ fn plan(db: &Connection, book: Option<i64>, change: &TagChange) -> Result<TagPre
             revision: row.get(4)?,
             count,
         };
+        drop(root);
+        check(&note, raw)?;
         hash.update(serde_json::to_vec(&note).map_err(|_| STALE)?);
         hash.update(Sha256::digest(raw.as_bytes()));
         total += count;
         notes.push(note);
     }
     if notes.is_empty() {
-        return Err(Error::Invalid("当前范围没有匹配的标签，请刷新列表"));
+        return Err(Error::Invalid(NO_MATCH));
     }
     order::bind(db, book, change, &mut affected, &mut hash)?;
     let token = digest_token(hash);
@@ -293,8 +305,19 @@ impl Store {
         if preview.token != token {
             return Err(STALE);
         }
+        let result = self.apply_tag_plan(&tx, change, preview)?;
+        tx.commit()?;
+        Ok(result)
+    }
+
+    pub(crate) fn apply_tag_plan(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        change: &TagChange,
+        preview: TagPreview,
+    ) -> Result<TagBatch> {
         let undo = uuid::Uuid::new_v4().to_string();
-        let now = blocks::stamp(&tx)?;
+        let now = blocks::stamp(tx)?;
         // Reopen one affected tree at a time under the same snapshot. A
         // large tag subtree must not retain every document in memory.
         for note in &preview.notes {
@@ -329,8 +352,7 @@ impl Store {
                 (note.id, &undo, revision),
             )?;
         }
-        order::apply(&tx, &undo, change, preview.affected)?;
-        tx.commit()?;
+        order::apply(tx, &undo, change, preview.affected)?;
         Ok(TagBatch {
             undo,
             documents: preview.notes.len(),

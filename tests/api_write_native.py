@@ -1,14 +1,18 @@
 """Go and CLI halves of tests/api_write.rs, in throwaway directories only."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from api_native import BOX, kernel_api, post
+from api_native import BOX, DOC, kernel_api, post
 from notebook_compat import ready
+from block_dom_compat import equivalent
+
+BLOCK = "20261027110200-blk0001"
 
 folder, cli = map(lambda s: Path(s).resolve(), sys.argv[1:3])
 mode = sys.argv[3]
@@ -31,6 +35,8 @@ with kernel_api(folder, Path(os.environ["OBOBSANG_WRITE_APP"]).resolve(),
     ready(base, BOX)
     if mode == "verify":
         box, parent, kept = json.loads(state.read_text())
+        assert post(base, "attr/getBlockAttrs", {"id": DOC})["data"]["tags"] == "Renamed"
+        assert post(base, "block/getRefText", {"id": BLOCK})["data"] == "DOM 更新 · Replaced text"
         ready(base, box)
         assert post(base, "filetree/getHPathByID", {"id": kept})["data"] == "/Parent/保留"
         result = post(base, "attr/getBlockAttrs", {"id": kept})["data"]
@@ -39,6 +45,14 @@ with kernel_api(folder, Path(os.environ["OBOBSANG_WRITE_APP"]).resolve(),
         assert post(base, "filetree/renameDocByID", {"id": kept, "title": "原版修改"})["code"] == 0
         assert post(base, "sqlite/flushTransaction", {})["code"] == 0
         assert post(base, "filetree/getHPathByID", {"id": kept})["data"] == "/Parent/原版修改"
+        # The Go kernel reopens the actual Rust export, then edits the
+        # same paragraph before the final Rust re-import.
+        tree = post(base, "block/getBlockDOM", {"id": DOC})["data"]["dom"]
+        assert all(v in tree for v in ("DOM 更新", "操作结束", "插入任务", "原生标签")), tree
+        changed = post(base, "block/updateBlock", {
+            "id": BLOCK, "dataType": "markdown", "data": "内核回写段落"})
+        assert changed["code"] == 0, changed
+        assert post(base, "sqlite/flushTransaction", {})["code"] == 0
         sys.exit()
 
     called = set()
@@ -87,6 +101,72 @@ with kernel_api(folder, Path(os.environ["OBOBSANG_WRITE_APP"]).resolve(),
         actual = metadata([b for b in local if b["id"] in {i[0] for i in expected}])
         assert expected == actual, (expected, actual)
 
+    def edit_block(action, content, kind="markdown", **address):
+        endpoint = "block/" + action + "Block"
+        called.add("/api/" + endpoint)
+        body = dict(address, data=content, dataType=kind)
+        left = post(base, endpoint, body)
+        right = rust("write", endpoint, replace(body))
+        assert left["code"] == right["code"] == 0, (endpoint, left, right)
+        native = left["data"][0]["doOperations"][0]
+        local = right["data"][0]["doOperations"][0]
+        # Map all freshly generated IDs, including nested lists, by
+        # structural order. Caller-provided DOM IDs must survive exactly.
+        pattern = r'data-node-id="([^"]+)"'
+        if kind == "markdown" and action != "update":
+            for a, b in zip(re.findall(pattern, native["data"]),
+                            re.findall(pattern, local["data"]), strict=True):
+                assert a not in ids and b not in ids.values()
+                ids[a] = b
+        native_dom, local_dom = native.pop("data"), local.pop("data")
+        assert replace(left) == right, (endpoint, left, right)
+        equivalent(local_dom, replace(native_dom), endpoint, True)
+        assert post(base, "sqlite/flushTransaction", {})["code"] == 0
+        # Compare all sibling IDs, content and metadata after each edit.
+        original = post(base, "block/getBlockDOM", {"id": DOC})["data"]["dom"]
+        current = rust("query", "block/getBlockDOM", {"id": DOC})["data"]["dom"]
+        def normalize_dates(tree):
+            # Keep each tag name and verify an actual Unix millisecond value.
+            return re.sub(r'(?<=&quot;:)\d{13}(?=&#125;|,|})', "DATE", tree)
+        equivalent(normalize_dates(current), normalize_dates(replace(original)),
+                   endpoint + " tree", True)
+        return native["id"]
+
+    seed_dom = post(base, "block/getBlockDOM", {"id": BLOCK})["data"]["dom"]
+    edit_block("update", seed_dom.replace("Seed text", "DOM 更新 · Seed text"), "dom", id=BLOCK)
+    first = edit_block("prepend", "## 文档头", parentID=DOC)
+    last = edit_block("append", "末尾", parentID=DOC)
+    edit_block("update", "### 操作结束", id=last)
+    edit_block("insert", f'**粗体** #原生标签# (({BLOCK} "静态"))', previousID=first, nextID=BLOCK)
+    edit_block("insert", "一段\n\n二段", nextID=last)
+    edit_block("insert", "父块定位", parentID=DOC)
+    task_list = edit_block("append", "- [ ] 插入任务\n- [X] 已完成", parentID=DOC)
+    tasks = post(base, "block/getBlockDOM", {"id": task_list})["data"]["dom"]
+    task_item = re.findall(r'data-node-id="([^"]+)"', tasks)[1]
+    edit_block("insert", "任务首行", parentID=task_item)
+    edit_block("append", "任务末行", parentID=task_item)
+    quote = edit_block("append", "> 原生引用", parentID=DOC)
+    edit_block("prepend", "引述开头", parentID=quote)
+    edit_block("append", "引述末尾", parentID=quote)
+    edit_block("append", "```rust\nlet x = 1;\n```", parentID=DOC)
+    edit_block("append", "$$\nx < 1\n$$", parentID=DOC)
+    for n, op in enumerate(("append", "prepend", "insert")):
+        assigned = f"2026102711100{n}-new000{n}"
+        dom = seed_dom.replace(BLOCK, assigned).replace("Seed text", f"DOM {op}")
+        edit_block(op, dom, "dom", **({"previousID": BLOCK} if op == "insert" else {"parentID": DOC}))
+
+    # Check rejection envelopes for a locked conversion, missing position,
+    # unsupported format and invalid ID without touching user data.
+    for endpoint, body in [
+        ("block/updateBlock", dict(id=BLOCK, dataType="markdown", data="# 不可转换", lockType=True)),
+        ("block/insertBlock", dict(dataType="markdown", data="无位置")),
+        ("block/appendBlock", dict(parentID=DOC, dataType="html", data="无效")),
+        ("block/prependBlock", dict(parentID="invalid", dataType="markdown", data="无效")),
+    ]:
+        native = post(base, endpoint, body)
+        local = rust("write", endpoint, replace(body))
+        assert native["code"] == -1 and replace(native) == local, (endpoint, native, local)
+
     # The sole notebook has live documents and a hidden same-ID notebook document.
     write("notebook/closeNotebook", notebook=BOX)
     check_books()
@@ -134,5 +214,15 @@ with kernel_api(folder, Path(os.environ["OBOBSANG_WRITE_APP"]).resolve(),
         else:
             write("filetree/removeDoc", notebook=BOX, path=f"/{deleted}.sy")
         compare("block/checkBlockExist", id=deleted)
+    write("tag/reorderTag", label="Delta", target="Alpha", position="before")
+    compare("tag/getTag", sort=6)
+    write("tag/renameTag", oldLabel="Alpha", newLabel="Renamed")
+    write("tag/previewTagRemoval", label="Beta")
+    write("tag/removeTag", label="Beta")
+    write("tag/removeTagWithCollections", label="Gamma", collections=[])
+    write("tag/batchRemoveTag", labels=["Delta", "Epsilon"], collections=[])
+    compare("tag/getTag", sort=6)
+    write("search/findReplace", ids=[BLOCK], method=0, k="SEED", r="Replaced", replaceTypes={"text": True})
+    compare("block/getRefText", id=BLOCK)
     assert called == set(json.loads(subprocess.check_output([cli, "write-routes"])))
     state.write_text(json.dumps(replace([dest, p, child])))

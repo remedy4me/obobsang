@@ -396,7 +396,9 @@ OBOBSANG_CARD_KERNEL=../.siyuan-dev/SiYuan-Kernel OBOBSANG_CARD_APP=../siyuanVIP
 
 ### 明确启用本机写入
 
-默认的 `query`、`serve` 与 MCP 只读。需要写入时，`obobsang-cli write-routes` 可列出 17 条已接入路径，`write` 执行单次操作，`serve-write` 在本机显式开启带令牌的读写服务。请先备份。详见 [写入接口及参数](docs/write-api.md)。
+可用 `updateBlock`、`insertBlock`、`appendBlock` 和 `prependBlock` 写入受支持的 Markdown 或 BlockDOM。另有[标签管理与单篇查找替换](docs/tag-api.md)。`findReplace` 的 `preview` 和 `ifRevision` 是本应用的扩展字段，**请勿把预览请求发给原版内核**，以免直接修改正文。
+
+默认的 `query`、`serve` 与 MCP 只读。需要写入时，`obobsang-cli write-routes` 可列出 28 条已接入路径，`write` 执行单次操作，`serve-write` 在本机显式开启带令牌的读写服务。请先备份。详见 [写入接口及参数](docs/write-api.md)。
 
 支持笔记本开关、创建、改名和排序，Markdown 建文档、移动、改名、将叶文档移入回收站，以及部分属性和书签操作。仅处理现有的本地库。单次请求不能跨工作空间写入。部分接口支持 `ifRevision` 检查文档版本。
 
@@ -410,12 +412,12 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 65 条只读路径。同一行的接口名共用第一列中的前缀。
+目前支持以下 66 条只读路径。同一行的接口名共用第一列中的前缀。
 
 | 前缀 | 接口名 |
 |---|---|
 | `/api/notebook/` | `lsNotebooks`、`getNotebookInfo`、`getNotebookConf` |
-| `/api/attr/` | `getBlockAttrs`、`getBookmarkLabels` |
+| `/api/attr/` | `getBlockAttrs`、`batchGetBlockAttrs`、`getBookmarkLabels` |
 | `/api/bookmark/` | `getBookmark` |
 | `/api/outline/` | `getDocOutline`、`getDocHeadingNumbers` |
 | `/api/tag/` | `getTag` |

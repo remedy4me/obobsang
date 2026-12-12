@@ -1,22 +1,29 @@
 //! Apply parsed DOM as a revisioned edit, never as a document import.
 //! Compare canonical projections but overlay only the edited payload on the
 //! stored tree. IDs, hidden metadata and block-level properties stay native.
-use super::{BAD_ID, INVALID, children, field, kind, parse, render, task};
+use super::{BAD_ID, INVALID, children, dates, field, kind, parse, render, task};
 use crate::{Error, Result, Store, blocks, rich_table, siyuan};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
-fn fresh(db: &Connection, nodes: &mut [Value], now: &str) -> Result<()> {
+pub(crate) fn fresh(db: &Connection, nodes: &mut [Value], now: &str) -> Result<()> {
     let mut stmt = db.prepare_cached(
         "SELECT 1 FROM main.source_blocks WHERE block=?1
-        UNION ALL SELECT 1 FROM main.notes WHERE source_id=?1 LIMIT 1",
+        UNION ALL SELECT 1 FROM main.notes WHERE source_id=?1
+        UNION ALL SELECT 1 FROM main.books WHERE source_path=?1 LIMIT 1",
     )?;
     let mut stack = nodes.iter_mut().collect::<Vec<_>>();
     while let Some(n) = stack.pop() {
         if let Some(id) = n["ID"].as_str() {
             if stmt.exists([id])? {
                 return Err(BAD_ID);
+            }
+            if n["Properties"].get(dates::KEY).is_some() {
+                return Err(INVALID);
+            }
+            if matches!(n["Type"].as_str(), Some("NodeHeading" | "NodeParagraph")) {
+                dates::refresh(n, Default::default())?;
             }
             blocks::touch(n, now)?;
         }
@@ -29,7 +36,7 @@ fn fresh(db: &Connection, nodes: &mut [Value], now: &str) -> Result<()> {
 
 // The index intentionally deduplicates repeated IDs within a note.
 // Reject such ambiguity on writes, even if one duplicate is nested.
-fn check_ids(db: &Connection, note: i64, root: &Value, incoming: &Value) -> Result<()> {
+pub(crate) fn check_ids(db: &Connection, note: i64, root: &Value, incoming: &Value) -> Result<()> {
     let mut targets = HashSet::new();
     let mut stack = vec![incoming];
     while let Some(n) = stack.pop() {
@@ -57,7 +64,7 @@ fn check_ids(db: &Connection, note: i64, root: &Value, incoming: &Value) -> Resu
     Ok(())
 }
 
-fn overlay(old: &mut Value, projection: &Value, new: &Value, now: &str) -> Result<()> {
+pub(crate) fn overlay(old: &mut Value, projection: &Value, new: &Value, now: &str) -> Result<()> {
     if projection == new {
         return Ok(());
     }
@@ -72,6 +79,7 @@ fn overlay(old: &mut Value, projection: &Value, new: &Value, now: &str) -> Resul
                 old["HeadingLevel"] = new["HeadingLevel"].clone();
             }
             if projection["Children"] != new["Children"] {
+                let before = dates::labels(old)?;
                 let mut parts = children(new)?.to_owned();
                 if let Some(marker) = children(old)?
                     .first()
@@ -80,6 +88,7 @@ fn overlay(old: &mut Value, projection: &Value, new: &Value, now: &str) -> Resul
                     parts.insert(0, marker.clone())
                 }
                 old["Children"] = Value::Array(parts);
+                dates::refresh(old, before)?;
             }
         }
         "NodeCodeBlock" => {

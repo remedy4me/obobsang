@@ -277,22 +277,33 @@ impl Store {
             return Err(STALE);
         }
         let tx = self.0.unchecked_transaction()?;
-        let mut current = view(&tx, book)?;
-        let key = current.key.ok_or(Error::Invalid(
-            "当前范围不支持排序，请选择笔记本或检查排序配置",
-        ))?;
-        if current.order.token != token {
-            return Err(STALE);
-        }
-        let siblings = current.visible.siblings(parent(label));
-        let changed =
-            order_file::move_tag(&mut current.groups, &siblings, label, target, position)?;
-        if changed {
-            save(&tx, key, Some(&order_file::encode(&current.groups)?))?;
-        }
+        let changed = reorder_in(&tx, book, label, target, position, Some(token))?;
         tx.commit()?;
         Ok(changed)
     }
+}
+
+pub(crate) fn reorder_in(
+    db: &Connection,
+    book: Option<i64>,
+    label: &str,
+    target: &str,
+    position: &str,
+    token: Option<&str>,
+) -> Result<bool> {
+    let mut current = view(db, book)?;
+    let key = current.key.ok_or(Error::Invalid(
+        "当前范围不支持排序，请选择笔记本或检查排序配置",
+    ))?;
+    if token.is_some_and(|t| current.order.token != t) {
+        return Err(STALE);
+    }
+    let siblings = current.visible.siblings(parent(label));
+    let changed = order_file::move_tag(&mut current.groups, &siblings, label, target, position)?;
+    if changed {
+        save(db, key, Some(&order_file::encode(&current.groups)?))?;
+    }
+    Ok(changed)
 }
 
 // Keep a workspace's saved slot if the same tag is still active in a

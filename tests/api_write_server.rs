@@ -90,7 +90,13 @@ fn default_is_read_only_and_explicit_writes_require_one_token_and_exact_host() {
     let store = setup(&path);
     let body = json!({"id":DOC,"attrs":{"memo":"new"}}).to_string();
     let ro = Server::start(&path, "serve");
-    assert_eq!(ro.post(SET, &ro.addr, &ro.auth, &body).0, 403);
+    for path in obobsang::api::write::ROUTES {
+        assert_eq!(ro.post(path, &ro.addr, &ro.auth, &body).0, 403, "{path}");
+    }
+    assert_eq!(
+        ro.call("/api/attr/batchGetBlockAttrs", json!({"ids":[DOC]}))["data"][DOC]["title"],
+        "Test"
+    );
     let service = Server::start(&path, "serve-write");
     let h = &service.addr;
     let a = &service.auth;
@@ -203,4 +209,60 @@ fn short_token_refused_before_opening_the_store() {
     assert!(!result.status.success() && result.stdout.is_empty() && !db.exists());
     let error = String::from_utf8(result.stderr).unwrap();
     assert!(error.contains("令牌") && !error.contains("short-token"));
+}
+
+#[test]
+fn block_api_requires_write_mode_and_serializes_revision_guarded_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("profile.sqlite");
+    let db = setup(&path);
+    let reader = Server::start(&path, "serve");
+    let servers = [
+        Server::start(&path, "serve-write"),
+        Server::start(&path, "serve-write"),
+    ];
+    let append = "/api/block/appendBlock";
+    let create = json!({"parentID":DOC,"dataType":"markdown","data":"初始","ifRevision":1});
+    assert_eq!(
+        reader
+            .post(append, &reader.addr, &reader.auth, &create.to_string())
+            .0,
+        403
+    );
+    assert_eq!(
+        servers[0]
+            .post(append, &servers[0].addr, "", &create.to_string())
+            .0,
+        401
+    );
+    assert_eq!(db.get(1).unwrap().revision, 1);
+    let created = servers[0].call(append, create);
+    let id = created["data"][0]["doOperations"][0]["id"]
+        .as_str()
+        .unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let responses = std::thread::scope(|scope| {
+        let tasks=servers.iter().enumerate().map(|(i,s)|{
+            let wait=&barrier;
+            scope.spawn(move || {
+                wait.wait();
+                s.call("/api/block/updateBlock",json!({"id":id,"dataType":"markdown","data":format!("提交{i}"),"ifRevision":2}))
+            })
+        }).collect::<Vec<_>>();
+        tasks
+            .into_iter()
+            .map(|task| task.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let winner = responses.iter().position(|r| r["code"] == 0).unwrap();
+    assert_eq!(responses[1 - winner]["code"], -1);
+    assert_eq!(db.history(1).unwrap().len(), 2);
+    assert_eq!(db.get(1).unwrap().revision, 3);
+    let html = reader.call("/api/block/getBlockDOM", json!({"id":id}));
+    assert!(
+        html["data"]["dom"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("提交{winner}"))
+    );
 }

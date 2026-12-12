@@ -1,7 +1,8 @@
 //! Safe, offline subset of Lute BlockDOM. This is an interchange format,
 //! not general HTML: no scripts, embedded queries, external loads or WebView.
+pub(crate) mod dates;
 mod read;
-mod write;
+pub(crate) mod write;
 
 use crate::{Error, Result, api, attributes, siyuan};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -57,7 +58,7 @@ fn attr(out: &mut String, k: &str, v: &str) -> Result<()> {
 fn property(k: &str) -> bool {
     matches!(
         k,
-        "updated" | "bookmark" | "fold" | "heading-fold" | "style"
+        "updated" | "bookmark" | "fold" | "heading-fold" | "style" | dates::KEY
     ) || attributes::editable(k)
 }
 fn css(s: &str) -> bool {
@@ -110,6 +111,12 @@ fn properties(n: &Value, out: &mut String) -> Result<()> {
             || matches!(k.as_str(), "heading-fold" | "fold") && !matches!(raw, "0" | "1")
         {
             return Err(INVALID);
+        }
+        if k == dates::KEY {
+            if !matches!(n["Type"].as_str(), Some("NodeHeading" | "NodeParagraph")) {
+                return Err(INVALID);
+            }
+            dates::read(raw)?;
         }
         if k == "heading-fold" || (k == "fold" && n["Properties"]["heading-fold"] == "1") {
             continue;

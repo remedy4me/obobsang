@@ -17,7 +17,7 @@
 
 `spinBlockDOM` 接收不超过 1 MiB 的已成形 BlockDOM，重建显示标记，给非空代码补齐末尾换行。单个纯文字段落中，一行不超过 8192 字节且首尾没有空白时，可识别常用 Markdown 标题、强调、删除线、链接、行内代码与数学、列表和引述，以及独占一行的 `#标签#`、`((id))`、`((id "静态"))` 和 `((id '动态'))`。转换会保留原块 ID，必要时生成新的子块 ID。多块和已有行内格式的内容仅规范化结构。复杂输入法光标、跨段重排、扩展 Markdown 和相邻标记合并没有复刻。此路由不修改数据库。
 
-原版 `html2BlockDOM` 可能涉及资源导入，此处没有开放。HTTP 写入、发布鉴权、加密笔记本解锁也不在本模块范围内。
+原版 `html2BlockDOM` 可能涉及资源导入，此处没有开放。HTTP 写入需显式启动 [serve-write](docs/write-api.md)，支持 updateBlock、insertBlock、appendBlock 和 prependBlock。发布鉴权和加密笔记本解锁不在本模块范围内。
 
 ## Rust 接口
 

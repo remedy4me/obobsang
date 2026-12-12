@@ -45,6 +45,10 @@ fn native_write_read_and_reopen() {
     let tmp = tempdir().unwrap();
     let root = tmp.path().join("seed");
     fixture(&root);
+    let seed = root.join(BOX).join(format!("{DOC}.sy"));
+    let mut doc: Value = serde_json::from_slice(&fs::read(&seed).unwrap()).unwrap();
+    doc["Properties"]["tags"] = json!("Alpha,Beta,Gamma,Delta,Epsilon");
+    fs::write(seed, doc.to_string()).unwrap();
     fs::write(
         root.join(BOX).join(".siyuan/boxDoc.json"),
         json!({"spec":1,"boxDocID":BOX}).to_string(),
@@ -78,6 +82,13 @@ fn native_write_read_and_reopen() {
         .import_workspace(&output.join("data"))
         .unwrap()
         .books;
+    let readback = reimport.api("/api/block/getBlockDOM", &json!({"id":BLOCK}));
+    assert!(
+        readback["data"]["dom"]
+            .as_str()
+            .unwrap()
+            .contains("内核回写段落")
+    );
     assert!(books.into_iter().any(|book| {
         reimport
             .tree(book)
@@ -109,7 +120,7 @@ fn raw_requests_and_untrusted_targets_fail_closed() {
     db.import_workspace(&root).unwrap();
     let reader = Store::read_only(&path).unwrap();
     let request = json!({"id":DOC,"title":"denied","attrs":{"memo":"unsafe"}});
-    assert_eq!(ROUTES.len(), 17);
+    assert_eq!(ROUTES.len(), 28);
     for path in ROUTES {
         assert!(include_str!("../docs/write-api.md").contains(path));
         assert_ne!(reader.api(path, &request)["code"], 0);
@@ -118,7 +129,7 @@ fn raw_requests_and_untrusted_targets_fail_closed() {
     }
     fail(&reader, RENAME, json!({"id":DOC,"title":"unsafe"}));
     for route in [
-        "/api/block/updateBlock",
+        "/api/block/deleteBlock",
         "/api/file/putFile",
         "/api/network/forwardProxy",
         "/api/system/exit",

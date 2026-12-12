@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::sync::LazyLock;
 
 mod address;
+mod attr;
 mod bookmarks;
 mod children;
 mod counts;
@@ -237,6 +238,7 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
         | "/api/lute/spinBlockDOM" => {
             return dom::query(db, path, body);
         }
+        "/api/attr/batchGetBlockAttrs" => return attr::batch(db, body),
         "/api/notebook/getNotebookConf" | "/api/notebook/getNotebookInfo" => {
             return notebook::query(db, path, body);
         }
@@ -357,17 +359,7 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     };
     let node = doc.find(id)?;
     match path {
-        ATTR => {
-            let mut attrs = properties(node);
-            if let Some(fields) = attrs.as_object_mut() {
-                for value in fields.values_mut() {
-                    if let Some(s) = value.as_str() {
-                        *value = Value::String(crate::attributes::decode(s));
-                    }
-                }
-            }
-            Ok(attrs)
-        }
+        ATTR => Ok(attr::decoded(node)),
         MD => Ok(json!({"id":id,"kramdown":kramdown(node)?})),
         HPATH | FULL => {
             let prefix = if path == FULL { &doc.book_name } else { "" };
