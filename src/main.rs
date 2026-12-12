@@ -27,6 +27,7 @@ enum Action {
     },
     Snapshot {
         book: i64,
+        current: bool,
     },
     Resources {
         book: i64,
@@ -95,14 +96,19 @@ fn run(
     Ok(match action {
         Action::Links { id } => json!(store.links(id)?),
         Action::Workspace { path } => json!(store.import_workspace(&path)?),
-        Action::Snapshot { book } => {
+        Action::Snapshot { book, current } => {
             let dir = app.path().download_dir()?.join("obobsang");
             fs::create_dir_all(&dir)?;
             let stamp = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_millis();
-            let target = dir.join(format!("source-{stamp}"));
-            store.export_snapshot(book, &target)?;
+            let prefix = if current { "current" } else { "source" };
+            let target = dir.join(format!("{prefix}-{stamp}"));
+            if current {
+                store.export_current(book, &target)?
+            } else {
+                store.export_snapshot(book, &target)?;
+            }
             json!(target)
         }
         Action::Tree { book } => json!(store.tree(book)?),

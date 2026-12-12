@@ -1,0 +1,77 @@
+"""用独立的临时工作空间验证原版思源内核对导出文件的读取。"""
+import argparse
+import json
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("app", type=Path)
+parser.add_argument("kernel", type=Path)
+parser.add_argument("--port", type=int, default=6917)
+args = parser.parse_args()
+app = args.app.resolve()
+kernel = args.kernel.resolve()
+base = f"http://127.0.0.1:{args.port}"
+
+def post(endpoint, **values):
+    request = urllib.request.Request(base + "/api/" + endpoint, json.dumps(values).encode(),
+                                     {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=5) as response:
+        payload = json.load(response)
+    assert payload["code"] == 0, payload
+    return payload["data"]
+
+def check(folder, guide):
+    home, workspace = folder / "home", folder / "workspace"
+    home.mkdir()
+    workspace.mkdir()
+    cmd = ["cargo", "run", "--locked", "--no-default-features", "--example", "interop",
+           "--", str(workspace / "data")]
+    if guide:
+        cmd.append(str(app / "guide"))
+    ids = json.loads(subprocess.check_output(cmd))
+    log = folder / "kernel.log"
+    with log.open("wb") as stream:
+        process = subprocess.Popen([str(kernel), "serve", "--mode=dev", "--fixed-port=false",
+                                    f"--port={args.port}", f"--home-dir={home}",
+                                    f"--workspace={workspace}", f"--wd={app}"],
+                                   cwd=app, stdout=stream, stderr=subprocess.STDOUT)
+        try:
+            for _ in range(180):
+                assert process.poll() is None, "内核启动失败"
+                try:
+                    if post("system/bootProgress")["progress"] == 100:
+                        break
+                except urllib.error.URLError:
+                    pass
+                time.sleep(0.5)
+            else:
+                raise TimeoutError("等待启动超时")
+            books = post("notebook/lsNotebooks")["notebooks"]
+            assert len(books) >= (5 if guide else 1)
+            info = post("block/getBlockInfo", id=ids["child"])
+            assert info["path"] == f'/{ids["parent"]}/{ids["child"]}.sy'
+            target = post("block/getBlockKramdown", id=ids["target"])["kramdown"]
+            assert "## obobsang-heading" in target
+            child = post("block/getBlockKramdown", id=ids["child"])["kramdown"]
+            assert "obobsang-body" in child and f'(({ids["target"]} "obobsang-anchor"))' in child
+            if guide:
+                files = sorted((workspace / "data/storage/av").glob("*.json"))
+                assert len(files) >= 20
+                for file in files:
+                    av = post("av/getAttributeView", id=file.stem)
+                    assert file.stem in json.dumps(av), file
+            text = log.read_text(errors="replace")
+            assert "parse attribute view" not in text
+            print(f"guide={guide}, kernel={post('system/version')}, books={len(books)}, hierarchy, heading and reference passed")
+        finally:
+            process.terminate()
+            process.wait(timeout=20)
+
+for include_guide in [False, True]:
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp), include_guide)

@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -348,16 +348,7 @@ impl Store {
         let mut rows = q.query([workspace])?;
         while let Some(row) = rows.next()? {
             let rel: String = row.get(0)?;
-            let mut file = output.to_owned();
-            for part in rel.split('/') {
-                if part.is_empty() || name(Path::new(part))? != part {
-                    return Err(Error::Invalid("无效的导出路径"));
-                }
-                file.push(part);
-            }
-            fs::create_dir_all(file.parent().ok_or(Error::Invalid("无效的导出目录"))?)?;
-            let mut out = fs::File::create_new(file)?;
-            out.write_all(&row.get::<_, Vec<u8>>(1)?)?;
+            crate::export::write_file(output, &rel, &row.get::<_, Vec<u8>>(1)?)?;
         }
         Ok(())
     }

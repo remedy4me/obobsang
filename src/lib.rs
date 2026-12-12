@@ -1,4 +1,5 @@
 pub mod blocks;
+mod export;
 mod siyuan;
 pub mod workspace;
 use rusqlite::{Connection, params};

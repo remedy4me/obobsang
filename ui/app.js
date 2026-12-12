@@ -112,7 +112,7 @@ async function refresh(reset = false) {
     const params = {book: selectedBook(), trash, query: $("search").value};
     const selected = books.find(book => book.id === params.book);
     $("tools").hidden = !selected || trash;
-    $("resources").hidden = !selected?.workspace;
+    $("resources").textContent = selected?.workspace ? "资源与导出" : "导出";
     $("move").disabled = !note || note.book !== params.book;
     $("outline").textContent = treeMode ? "最近编辑" : "目录";
     if (treeMode && selected && !trash && !params.query) {
@@ -411,9 +411,14 @@ $("resources").onclick = () => transition(async () => {
     const files = await api("resources", {book});
     dialog(true);
     $("heading").textContent = "导入的资源 · " + files.length;
-    $("versions").append(item("导出该批次全部原始文件", "包含同批导入的其他笔记本及回收站原文", () => {
+    const imported = books.find(b => b.id === book)?.workspace;
+    $("versions").append(item("导出当前版本", imported ? "包含同批全部笔记本，排除回收站" : "以思源格式导出所选笔记本", () => {
         $("dialog").close();
-        queue(async () => notify("已导出至 " + await api("snapshot", {book})));
+        queue(async () => notify("已导出至 " + await api("snapshot", {book, current: true})));
+    }));
+    if (imported) $("versions").append(item("导出该批次全部原始文件", "包含同批导入的其他笔记本及回收站原文", () => {
+        $("dialog").close();
+        queue(async () => notify("已导出至 " + await api("snapshot", {book, current: false})));
     }));
     for (const file of files) {
         const line = document.createElement("p");

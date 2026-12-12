@@ -91,3 +91,66 @@ fn symlinks_are_rejected() {
     assert!(db.import_workspace(root.path()).is_err());
     assert_eq!(db.books().unwrap().len(), 1);
 }
+
+#[test]
+fn edited_export_moves_assets_and_reopens() {
+    let root = fixture();
+    let mut s = Store::open(":memory:").unwrap();
+    let book = s.import_workspace(root.path()).unwrap().books[0];
+    let parent = s.tree(book).unwrap()[0].id;
+    let child = s.tree(book).unwrap()[1].id;
+    s.move_note(child, 1, None, book).unwrap();
+    s.move_note(parent, 1, Some(child), book).unwrap();
+    s.save(
+        parent,
+        2,
+        Draft {
+            title: "edited".into(),
+            body: "moved".into(),
+        },
+    )
+    .unwrap();
+    let deleted = s
+        .create(
+            book,
+            Draft {
+                title: "trashed".into(),
+                body: String::new(),
+            },
+        )
+        .unwrap();
+    s.trash(deleted, 1, true).unwrap();
+    let dest = root.path().join("changed");
+    s.export_current(book, &dest).unwrap();
+    assert!(dest.join("book/child/parent.sy").is_file());
+    assert_eq!(
+        fs::read(dest.join("book/child/parent/assets/demo.bin")).unwrap(),
+        [0, 1, 255]
+    );
+    let mut reopened = Store::open(":memory:").unwrap();
+    let r = reopened.import_workspace(&dest).unwrap();
+    assert_eq!(r.notes, 2);
+    let tree = reopened.tree(r.books[0]).unwrap();
+    let entry = tree.iter().find(|n| n.title == "edited").unwrap();
+    assert!(entry.parent.is_some());
+    assert_eq!(reopened.get(entry.id).unwrap().body, "moved");
+}
+#[test]
+fn native_book_export_reuses_ids() {
+    let root = tempdir().unwrap();
+    let s = Store::open(":memory:").unwrap();
+    s.create(
+        1,
+        Draft {
+            title: "new".into(),
+            body: "a\n\nb".into(),
+        },
+    )
+    .unwrap();
+    s.export_current(1, &root.path().join("first")).unwrap();
+    s.export_current(1, &root.path().join("second")).unwrap();
+    let mut other = Store::open(":memory:").unwrap();
+    let r = other.import_workspace(&root.path().join("first")).unwrap();
+    assert_eq!(r.notes, 1);
+    assert!(other.import_workspace(&root.path().join("second")).is_err());
+}
