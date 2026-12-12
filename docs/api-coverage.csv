@@ -1,0 +1,786 @@
+﻿模块,路径,原版方法,原版 router.go 行号,Rust 本地分派结果
+account,/api/account/checkActivationcode,POST,272,未接入
+account,/api/account/deactivate,POST,274,未接入
+account,/api/account/login,POST,271,未接入
+account,/api/account/startFreeTrial,POST,275,未接入
+account,/api/account/useActivationcode,POST,273,未接入
+ai,/api/ai/agent/browserCapabilityResult,POST,205,AI 功能不迁移
+ai,/api/ai/agent/chat,POST,200,AI 功能不迁移
+ai,/api/ai/agent/confirm,POST,201,AI 功能不迁移
+ai,/api/ai/agent/getInstructions,POST,224,AI 功能不迁移
+ai,/api/ai/agent/getSession,POST,209,AI 功能不迁移
+ai,/api/ai/agent/getSkill,POST,229,AI 功能不迁移
+ai,/api/ai/agent/lsBuiltinSkills,POST,228,AI 功能不迁移
+ai,/api/ai/agent/lsSessions,POST,208,AI 功能不迁移
+ai,/api/ai/agent/lsSkills,POST,212,AI 功能不迁移
+ai,/api/ai/agent/lsUserSkills,POST,227,AI 功能不迁移
+ai,/api/ai/agent/manageSkills,POST,226,AI 功能不迁移
+ai,/api/ai/agent/question,POST,204,AI 功能不迁移
+ai,/api/ai/agent/removeSession,POST,211,AI 功能不迁移
+ai,/api/ai/agent/removeSkill,POST,231,AI 功能不迁移
+ai,/api/ai/agent/renameSkill,POST,232,AI 功能不迁移
+ai,/api/ai/agent/saveSession,POST,210,AI 功能不迁移
+ai,/api/ai/agent/saveSkill,POST,230,AI 功能不迁移
+ai,/api/ai/agent/setInstructions,POST,225,AI 功能不迁移
+ai,/api/ai/agent/setPermission,POST,202,AI 功能不迁移
+ai,/api/ai/agent/setPinned,POST,203,AI 功能不迁移
+ai,/api/ai/agent/title,POST,207,AI 功能不迁移
+ai,/api/ai/builtin/authorizeMemory,POST,169,AI 功能不迁移
+ai,/api/ai/builtin/authorizeOCR,POST,168,AI 功能不迁移
+ai,/api/ai/builtin/cancelRequest,POST,171,AI 功能不迁移
+ai,/api/ai/builtin/getAccount,POST,161,AI 功能不迁移
+ai,/api/ai/builtin/getRecharge,POST,163,AI 功能不迁移
+ai,/api/ai/builtin/getRequest,POST,170,AI 功能不迁移
+ai,/api/ai/builtin/getUsage,POST,162,AI 功能不迁移
+ai,/api/ai/builtin/listGrantBills,POST,165,AI 功能不迁移
+ai,/api/ai/builtin/listRechargeBills,POST,164,AI 功能不迁移
+ai,/api/ai/builtin/prepareAppStoreRecharge,POST,166,AI 功能不迁移
+ai,/api/ai/builtin/stream,POST,167,AI 功能不迁移
+ai,/api/ai/chat,POST,173,AI 功能不迁移
+ai,/api/ai/chatWithAction,POST,174,AI 功能不迁移
+ai,/api/ai/chatgpt/accounts,POST,185,AI 功能不迁移
+ai,/api/ai/chatgpt/cancel,POST,188,AI 功能不迁移
+ai,/api/ai/chatgpt/export,POST,191,AI 功能不迁移
+ai,/api/ai/chatgpt/import,POST,192,AI 功能不迁移
+ai,/api/ai/chatgpt/logout,POST,189,AI 功能不迁移
+ai,/api/ai/chatgpt/remove,POST,190,AI 功能不迁移
+ai,/api/ai/chatgpt/start,POST,186,AI 功能不迁移
+ai,/api/ai/chatgpt/status,POST,187,AI 功能不迁移
+ai,/api/ai/editor/chat,POST,176,AI 功能不迁移
+ai,/api/ai/editor/lsActions,POST,177,AI 功能不迁移
+ai,/api/ai/editor/removeAction,POST,179,AI 功能不迁移
+ai,/api/ai/editor/saveAction,POST,178,AI 功能不迁移
+ai,/api/ai/embeddingStat,POST,193,AI 功能不迁移
+ai,/api/ai/listModels,POST,184,AI 功能不迁移
+ai,/api/ai/lsCapabilities,POST,206,AI 功能不迁移
+ai,/api/ai/mcp/oauth/callback/:flowID,GET,172,AI 功能不迁移
+ai,/api/ai/mcpEnvironmentVariables,POST,195,AI 功能不迁移
+ai,/api/ai/mcpOAuthAuthorize,POST,196,AI 功能不迁移
+ai,/api/ai/mcpOAuthDisconnect,POST,197,AI 功能不迁移
+ai,/api/ai/mcpStatus,POST,194,AI 功能不迁移
+ai,/api/ai/memory/cancel,POST,222,AI 功能不迁移
+ai,/api/ai/memory/capabilities,POST,223,AI 功能不迁移
+ai,/api/ai/memory/clear,POST,217,AI 功能不迁移
+ai,/api/ai/memory/forget,POST,216,AI 功能不迁移
+ai,/api/ai/memory/get,POST,214,AI 功能不迁移
+ai,/api/ai/memory/list,POST,213,AI 功能不迁移
+ai,/api/ai/memory/maintain,POST,220,AI 功能不迁移
+ai,/api/ai/memory/overview,POST,218,AI 功能不迁移
+ai,/api/ai/memory/save,POST,215,AI 功能不迁移
+ai,/api/ai/memory/task,POST,221,AI 功能不迁移
+ai,/api/ai/memory/translate,POST,219,AI 功能不迁移
+ai,/api/ai/ocr,POST,175,AI 功能不迁移
+ai,/api/ai/reindexEmbedding,POST,198,AI 功能不迁移
+ai,/api/ai/retryFailedEmbedding,POST,199,AI 功能不迁移
+ai,/api/ai/testDecisionModel,POST,183,AI 功能不迁移
+ai,/api/ai/testEmbeddingModel,POST,181,AI 功能不迁移
+ai,/api/ai/testModel,POST,180,AI 功能不迁移
+ai,/api/ai/testRerankModel,POST,182,AI 功能不迁移
+archive,/api/archive/unzip,POST,996,未接入
+archive,/api/archive/zip,POST,995,未接入
+asset,/api/asset/addAssetCleanupIgnore,POST,636,未接入
+asset,/api/asset/cancelLivePhotoPreview,POST,643,未接入
+asset,/api/asset/findAssetReferences,POST,646,样本通过，契约待核对
+asset,/api/asset/finishLivePhotoPreview,POST,641,未接入
+asset,/api/asset/fullReindexAssetContent,POST,654,未接入
+asset,/api/asset/getAssetCleanupIgnore,POST,634,样本通过，契约待核对
+asset,/api/asset/getDocAssets,POST,644,样本通过，契约待核对
+asset,/api/asset/getDocImageAssets,POST,637,样本通过，契约待核对
+asset,/api/asset/getDocPreviewImages,POST,638,样本通过，契约待核对
+asset,/api/asset/getFileAnnotation,POST,627,样本通过，契约待核对
+asset,/api/asset/getImageOCRText,POST,648,样本通过，契约待核对
+asset,/api/asset/getLivePhotoFrame,POST,640,未接入
+asset,/api/asset/getLivePhotoPreview,POST,642,未接入
+asset,/api/asset/getMissingAssets,POST,631,样本通过，契约待核对
+asset,/api/asset/getOCRConfig,POST,651,未接入
+asset,/api/asset/getUnusedAssets,POST,628,样本通过，契约待核对
+asset,/api/asset/getUnusedEncryptedBoxAssets,POST,629,未接入
+asset,/api/asset/importOCRModels,POST,653,未接入
+asset,/api/asset/insertCover,POST,623,未接入
+asset,/api/asset/insertLocalAssets,POST,622,未接入
+asset,/api/asset/ocr,POST,650,未接入
+asset,/api/asset/relinkAsset,POST,647,未接入
+asset,/api/asset/removeUnusedAsset,POST,632,未接入
+asset,/api/asset/removeUnusedAssets,POST,633,未接入
+asset,/api/asset/removeUnusedEncryptedBoxAssets,POST,630,未接入
+asset,/api/asset/renameAsset,POST,645,未接入
+asset,/api/asset/resolveAssetPath,POST,624,未接入
+asset,/api/asset/setAssetCleanupIgnore,POST,635,未接入
+asset,/api/asset/setFileAnnotation,POST,626,未接入
+asset,/api/asset/setImageOCRText,POST,649,未接入
+asset,/api/asset/setOCRConfig,POST,652,未接入
+asset,/api/asset/startLivePhotoPreview,POST,639,未接入
+asset,/api/asset/statAsset,POST,655,样本通过，契约待核对
+asset,/api/asset/upload,POST,625,未接入
+asset,/api/asset/uploadCloud,POST,620,未接入
+asset,/api/asset/uploadCloudByAssetsPaths,POST,621,未接入
+attr,/api/attr/batchGetBlockAttrs,POST,550,样本通过，契约待核对
+attr,/api/attr/batchSetBlockAttrs,POST,548,需显式开启写入，另有专项测试
+attr,/api/attr/getBlockAttrs,POST,549,样本通过，契约待核对
+attr,/api/attr/getBookmarkLabels,POST,546,样本通过，契约待核对
+attr,/api/attr/setBlockAttrs,POST,547,需显式开启写入，另有专项测试
+av,/api/av/addAttributeViewBlocks,POST,922,未接入
+av,/api/av/addAttributeViewKey,POST,918,未接入
+av,/api/av/appendAttributeViewDetachedBlocksWithValues,POST,931,未接入
+av,/api/av/batchReplaceAttributeViewBlocks,POST,935,未接入
+av,/api/av/batchSetAttributeViewBlockAttrs,POST,902,未接入
+av,/api/av/changeAttrViewLayout,POST,933,未接入
+av,/api/av/createAttributeViewItem,POST,940,未接入
+av,/api/av/createAttributeViewItemDocs,POST,943,未接入
+av,/api/av/createAttributeViewItemWithMarkdown,POST,942,未接入
+av,/api/av/createAttributeViewRelationItem,POST,941,未接入
+av,/api/av/duplicateAttributeViewBlock,POST,930,未接入
+av,/api/av/getAttributeView,POST,904,样本通过，契约待核对
+av,/api/av/getAttributeViewAddingBlockDefaultValues,POST,936,未接入
+av,/api/av/getAttributeViewBacklinks,POST,900,样本通过，契约待核对
+av,/api/av/getAttributeViewBoundBlockIDsByItemIDs,POST,937,样本通过，契约待核对
+av,/api/av/getAttributeViewCalendarUndated,POST,893,未接入
+av,/api/av/getAttributeViewFieldViews,POST,899,样本通过，契约待核对
+av,/api/av/getAttributeViewFilterSort,POST,913,样本通过，契约待核对
+av,/api/av/getAttributeViewItemIDsByBoundIDs,POST,938,样本通过，契约待核对
+av,/api/av/getAttributeViewItemStatuses,POST,894,样本通过，契约待核对
+av,/api/av/getAttributeViewKeys,POST,897,样本通过，契约待核对
+av,/api/av/getAttributeViewKeysByAvID,POST,928,样本通过，契约待核对
+av,/api/av/getAttributeViewKeysByID,POST,929,样本通过，契约待核对
+av,/api/av/getAttributeViewPasteRows,POST,910,未接入
+av,/api/av/getAttributeViewPrimaryKeyValues,POST,924,样本通过，契约待核对
+av,/api/av/getAttributeViewRelationCandidates,POST,925,未接入
+av,/api/av/getAttributeViewRowSort,POST,917,未接入
+av,/api/av/getAttributeViewSearchTarget,POST,898,样本通过，契约待核对
+av,/api/av/getCurrentAttrViewImages,POST,932,未接入
+av,/api/av/getMirrorDatabaseBlocks,POST,927,样本通过，契约待核对
+av,/api/av/getUnusedAttributeViews,POST,939,未接入
+av,/api/av/previewAttributeViewCollection,POST,905,未接入
+av,/api/av/previewAttributeViewTemplate,POST,908,未接入
+av,/api/av/previewCollectionRemoval,POST,907,未接入
+av,/api/av/removeAttributeViewBlocks,POST,923,未接入
+av,/api/av/removeAttributeViewKey,POST,919,未接入
+av,/api/av/removeUnusedAttributeView,POST,945,未接入
+av,/api/av/removeUnusedAttributeViews,POST,944,未接入
+av,/api/av/renderAttributeView,POST,892,样本通过，契约待核对
+av,/api/av/renderHistoryAttributeView,POST,895,未接入
+av,/api/av/renderSnapshotAttributeView,POST,896,未接入
+av,/api/av/reviewAttributeViewCollection,POST,906,未接入
+av,/api/av/runAttributeViewAutomation,POST,909,未接入
+av,/api/av/searchAttributeView,POST,903,样本通过，契约待核对
+av,/api/av/searchAttributeViewRelationKey,POST,911,样本通过，契约待核对
+av,/api/av/searchAttributeViewRollupDestKeys,POST,912,样本通过，契约待核对
+av,/api/av/setAttrViewContextFilter,POST,915,未接入
+av,/api/av/setAttrViewFilters,POST,914,未接入
+av,/api/av/setAttrViewGroup,POST,934,未接入
+av,/api/av/setAttrViewSorts,POST,916,未接入
+av,/api/av/setAttributeViewBlockAttr,POST,901,未接入
+av,/api/av/setDatabaseBlockView,POST,926,未接入
+av,/api/av/sortAttributeViewKey,POST,921,未接入
+av,/api/av/sortAttributeViewViewKey,POST,920,未接入
+bazaar,/api/bazaar/batchUpdatePackage,POST,818,未接入
+bazaar,/api/bazaar/getBazaarIcon,POST,797,未接入
+bazaar,/api/bazaar/getBazaarPackage,POST,811,未接入
+bazaar,/api/bazaar/getBazaarPackageREADME,POST,809,未接入
+bazaar,/api/bazaar/getBazaarPackageRating,POST,814,未接入
+bazaar,/api/bazaar/getBazaarPackageRatings,POST,812,未接入
+bazaar,/api/bazaar/getBazaarPackageUserRatings,POST,813,未接入
+bazaar,/api/bazaar/getBazaarPlugin,POST,789,未接入
+bazaar,/api/bazaar/getBazaarTemplate,POST,801,未接入
+bazaar,/api/bazaar/getBazaarTheme,POST,805,未接入
+bazaar,/api/bazaar/getBazaarWidget,POST,793,未接入
+bazaar,/api/bazaar/getInstalledIcon,POST,798,未接入
+bazaar,/api/bazaar/getInstalledPackageSize,POST,810,未接入
+bazaar,/api/bazaar/getInstalledPlugin,POST,790,未接入
+bazaar,/api/bazaar/getInstalledTemplate,POST,802,未接入
+bazaar,/api/bazaar/getInstalledTheme,POST,806,未接入
+bazaar,/api/bazaar/getInstalledWidget,POST,794,未接入
+bazaar,/api/bazaar/getUpdatedPackage,POST,816,未接入
+bazaar,/api/bazaar/installBazaarIcon,POST,799,未接入
+bazaar,/api/bazaar/installBazaarPlugin,POST,791,未接入
+bazaar,/api/bazaar/installBazaarTemplate,POST,803,未接入
+bazaar,/api/bazaar/installBazaarTheme,POST,807,未接入
+bazaar,/api/bazaar/installBazaarWidget,POST,795,未接入
+bazaar,/api/bazaar/installLocalBazaarPackage,POST,819,未接入
+bazaar,/api/bazaar/setBazaarPackageRating,POST,815,未接入
+bazaar,/api/bazaar/uninstallBazaarIcon,POST,800,未接入
+bazaar,/api/bazaar/uninstallBazaarPlugin,POST,792,未接入
+bazaar,/api/bazaar/uninstallBazaarTemplate,POST,804,未接入
+bazaar,/api/bazaar/uninstallBazaarTheme,POST,808,未接入
+bazaar,/api/bazaar/uninstallBazaarWidget,POST,796,未接入
+bazaar,/api/bazaar/updateBazaarPackage,POST,817,未接入
+block,/api/block/appendBlock,POST,489,需显式开启写入，另有专项测试
+block,/api/block/appendDailyNoteBlock,POST,491,未接入
+block,/api/block/appendHeadingChildren,POST,515,未接入
+block,/api/block/batchAppendBlock,POST,490,未接入
+block,/api/block/batchInsertBlock,POST,486,未接入
+block,/api/block/batchPrependBlock,POST,488,未接入
+block,/api/block/batchUpdateBlock,POST,495,未接入
+block,/api/block/batchUpdateTaskListItemMarker,POST,517,未接入
+block,/api/block/checkBlockExist,POST,481,样本通过，契约待核对
+block,/api/block/checkBlockFold,POST,484,样本通过，契约待核对
+block,/api/block/checkBlockRef,POST,514,样本通过，契约待核对
+block,/api/block/checkBlocksExist,POST,482,样本通过，契约待核对
+block,/api/block/deleteBlock,POST,496,未接入
+block,/api/block/foldBlock,POST,499,未接入
+block,/api/block/getBlockBreadcrumb,POST,464,样本通过，契约待核对
+block,/api/block/getBlockBreadcrumbChildren,POST,465,样本通过，契约待核对
+block,/api/block/getBlockDOM,POST,455,样本通过，契约待核对
+block,/api/block/getBlockDOMWithEmbed,POST,458,样本通过，契约待核对
+block,/api/block/getBlockDOMs,POST,457,样本通过，契约待核对
+block,/api/block/getBlockDOMsWithEmbed,POST,459,样本通过，契约待核对
+block,/api/block/getBlockDefIDsByRefText,POST,471,样本通过，契约待核对
+block,/api/block/getBlockIndex,POST,466,样本通过，契约待核对
+block,/api/block/getBlockInfo,POST,454,样本通过，契约待核对
+block,/api/block/getBlockKramdown,POST,460,样本通过，契约待核对
+block,/api/block/getBlockKramdowns,POST,461,样本通过，契约待核对
+block,/api/block/getBlockRelevantIDs,POST,512,样本通过，契约待核对
+block,/api/block/getBlockSiblingID,POST,511,样本通过，契约待核对
+block,/api/block/getBlockTreeInfos,POST,513,样本通过，契约待核对
+block,/api/block/getBlocksIndexes,POST,467,样本通过，契约待核对
+block,/api/block/getBlocksWordCount,POST,475,样本通过，契约待核对
+block,/api/block/getChildBlocks,POST,462,样本通过，契约待核对
+block,/api/block/getContentWordCount,POST,476,样本通过，契约待核对
+block,/api/block/getDOMText,POST,473,样本通过，契约待核对
+block,/api/block/getDocBlocksOrders,POST,468,样本通过，契约待核对
+block,/api/block/getDocHeadingLevelTransaction,POST,503,样本通过，契约待核对
+block,/api/block/getDocInfo,POST,478,样本通过，契约待核对
+block,/api/block/getDocTitle,POST,479,样本通过，契约待核对
+block,/api/block/getDocsInfo,POST,480,样本通过，契约待核对
+block,/api/block/getHeadingChildrenDOM,POST,508,样本通过，契约待核对
+block,/api/block/getHeadingChildrenIDs,POST,507,样本通过，契约待核对
+block,/api/block/getHeadingDeleteTransaction,POST,505,样本通过，契约待核对
+block,/api/block/getHeadingFoldTransaction,POST,504,样本通过，契约待核对
+block,/api/block/getHeadingInsertTransaction,POST,506,样本通过，契约待核对
+block,/api/block/getHeadingLevelTransaction,POST,502,样本通过，契约待核对
+block,/api/block/getOrderedListContinueStart,POST,456,样本通过，契约待核对
+block,/api/block/getRecentUpdatedBlocks,POST,477,样本通过，契约待核对
+block,/api/block/getRefIDs,POST,469,样本通过，契约待核对
+block,/api/block/getRefIDsByFileAnnotationID,POST,470,样本通过，契约待核对
+block,/api/block/getRefText,POST,472,样本通过，契约待核对
+block,/api/block/getTailChildBlocks,POST,463,样本通过，契约待核对
+block,/api/block/getTreeStat,POST,474,样本通过，契约待核对
+block,/api/block/getUnfoldedParentID,POST,483,样本通过，契约待核对
+block,/api/block/insertBlock,POST,485,需显式开启写入，另有专项测试
+block,/api/block/migrateLegacyMindmaps,POST,494,未接入
+block,/api/block/moveBlock,POST,497,未接入
+block,/api/block/moveOutlineHeading,POST,498,未接入
+block,/api/block/prependBlock,POST,487,需显式开启写入，另有专项测试
+block,/api/block/prependDailyNoteBlock,POST,492,未接入
+block,/api/block/setBlockReminder,POST,501,未接入
+block,/api/block/swapBlockRef,POST,509,未接入
+block,/api/block/transferBlockRef,POST,510,未接入
+block,/api/block/unfoldBlock,POST,500,未接入
+block,/api/block/updateBlock,POST,493,需显式开启写入，另有专项测试
+block,/api/block/updateTaskListItemMarker,POST,516,未接入
+bookmark,/api/bookmark/getBookmark,POST,397,样本通过，契约待核对
+bookmark,/api/bookmark/removeBookmark,POST,399,需显式开启写入，另有专项测试
+bookmark,/api/bookmark/renameBookmark,POST,398,需显式开启写入，另有专项测试
+broadcast,/api/broadcast/getChannelInfo,POST,990,未接入
+broadcast,/api/broadcast/getChannels,POST,989,未接入
+broadcast,/api/broadcast/postMessage,POST,988,未接入
+broadcast,/api/broadcast/publish,POST,987,未接入
+clipboard,/api/clipboard/cleanupRichText,POST,615,未接入
+clipboard,/api/clipboard/preparePasteAssets,POST,614,未接入
+clipboard,/api/clipboard/prepareRichText,POST,613,未接入
+clipboard,/api/clipboard/readFilePaths,POST,611,未接入
+clipboard,/api/clipboard/writeFilePath,POST,612,未接入
+cloud,/api/cloud/getCloudSpace,POST,555,未接入
+cloud,/api/cloud/setCloudReminder,POST,556,未接入
+convert,/api/convert/pandoc,POST,717,未接入
+export,/api/export/copyExportFile,POST,693,未接入
+export,/api/export/export2Liandi,POST,681,未接入
+export,/api/export/exportAsFile,POST,676,未接入
+export,/api/export/exportAsciiDoc,POST,683,未接入
+export,/api/export/exportAttributeView,POST,691,未接入
+export,/api/export/exportBrowserHTML,POST,680,未接入
+export,/api/export/exportCodeBlock,POST,692,未接入
+export,/api/export/exportData,POST,677,未接入
+export,/api/export/exportDataInFolder,POST,678,未接入
+export,/api/export/exportDocx,POST,672,未接入
+export,/api/export/exportEPUB,POST,690,未接入
+export,/api/export/exportHTML,POST,669,未接入
+export,/api/export/exportMd,POST,663,未接入
+export,/api/export/exportMdContent,POST,668,未接入
+export,/api/export/exportMdHTML,POST,671,未接入
+export,/api/export/exportMds,POST,662,未接入
+export,/api/export/exportMediaWiki,POST,687,未接入
+export,/api/export/exportNotebookMd,POST,660,未接入
+export,/api/export/exportNotebookSY,POST,666,未接入
+export,/api/export/exportNotebooksMd,POST,661,未接入
+export,/api/export/exportNotebooksSY,POST,667,未接入
+export,/api/export/exportODT,POST,688,未接入
+export,/api/export/exportOPML,POST,685,未接入
+export,/api/export/exportOrgMode,POST,686,未接入
+export,/api/export/exportPreviewHTML,POST,670,未接入
+export,/api/export/exportRTF,POST,689,未接入
+export,/api/export/exportReStructuredText,POST,682,未接入
+export,/api/export/exportResources,POST,675,未接入
+export,/api/export/exportSY,POST,665,未接入
+export,/api/export/exportSYs,POST,664,未接入
+export,/api/export/exportTempContent,POST,679,未接入
+export,/api/export/exportTextile,POST,684,未接入
+export,/api/export/preview,POST,674,未接入
+export,/api/export/processPDF,POST,673,未接入
+extension,/api/extension/copy,POST,606,未接入
+file,/api/file/copyFile,POST,524,未接入
+file,/api/file/getFile,POST,522,未接入
+file,/api/file/getUniqueFilename,POST,530,未接入
+file,/api/file/globalCopyFiles,POST,525,未接入
+file,/api/file/putFile,POST,523,未接入
+file,/api/file/readDir,POST,529,未接入
+file,/api/file/removeFile,POST,527,未接入
+file,/api/file/renameFile,POST,528,未接入
+file,/api/file/workspaceCopyFiles,POST,526,未接入
+filetree,/api/filetree/authFilePublishAccess,POST,361,未接入
+filetree,/api/filetree/changeSort,POST,324,未接入
+filetree,/api/filetree/createDailyNote,POST,334,未接入
+filetree,/api/filetree/createDoc,POST,336,未接入
+filetree,/api/filetree/createDocByParent,POST,331,未接入
+filetree,/api/filetree/createDocWithMd,POST,328,需显式开启写入，另有专项测试
+filetree,/api/filetree/doc2Heading,POST,352,未接入
+filetree,/api/filetree/duplicateDoc,POST,344,未接入
+filetree,/api/filetree/duplicateDocTree,POST,345,未接入
+filetree,/api/filetree/getDailyNoteInfo,POST,335,样本通过，契约待核对
+filetree,/api/filetree/getDoc,POST,320,样本通过，契约待核对
+filetree,/api/filetree/getDocCreateSavePath,POST,321,样本通过，契约待核对
+filetree,/api/filetree/getDocCreateTarget,POST,332,样本通过，契约待核对
+filetree,/api/filetree/getDocPaths,POST,329,样本通过，契约待核对
+filetree,/api/filetree/getFullHPathByID,POST,350,样本通过，契约待核对
+filetree,/api/filetree/getHPathByID,POST,348,样本通过，契约待核对
+filetree,/api/filetree/getHPathByPath,POST,346,样本通过，契约待核对
+filetree,/api/filetree/getHPathsByPaths,POST,347,样本通过，契约待核对
+filetree,/api/filetree/getIDsByHPath,POST,351,样本通过，契约待核对
+filetree,/api/filetree/getPathByID,POST,349,样本通过，契约待核对
+filetree,/api/filetree/getPinnedDocs,POST,315,样本通过，契约待核对
+filetree,/api/filetree/getPublishAccess,POST,360,未接入
+filetree,/api/filetree/getRefCreateSavePath,POST,322,样本通过，契约待核对
+filetree,/api/filetree/getShorthandSavePath,POST,323,样本通过，契约待核对
+filetree,/api/filetree/heading2Doc,POST,353,未接入
+filetree,/api/filetree/li2Doc,POST,354,未接入
+filetree,/api/filetree/listDocTree,POST,357,样本通过，契约待核对
+filetree,/api/filetree/listDocTreeRange,POST,318,样本通过，契约待核对
+filetree,/api/filetree/listDocsByPath,POST,317,样本通过，契约待核对
+filetree,/api/filetree/locateDocTreeItem,POST,319,样本通过，契约待核对
+filetree,/api/filetree/moveDocs,POST,342,需显式开启写入，另有专项测试
+filetree,/api/filetree/moveDocsByID,POST,343,需显式开启写入，另有专项测试
+filetree,/api/filetree/moveLocalShorthands,POST,358,未接入
+filetree,/api/filetree/planDocCreate,POST,333,样本通过，契约待核对
+filetree,/api/filetree/removeDoc,POST,339,需显式开启写入，另有专项测试
+filetree,/api/filetree/removeDocByID,POST,340,需显式开启写入，另有专项测试
+filetree,/api/filetree/removeDocs,POST,341,未接入
+filetree,/api/filetree/removeIndexes,POST,356,未接入
+filetree,/api/filetree/renameDoc,POST,337,需显式开启写入，另有专项测试
+filetree,/api/filetree/renameDocByID,POST,338,需显式开启写入，另有专项测试
+filetree,/api/filetree/reorderDocs,POST,325,未接入
+filetree,/api/filetree/resolveDocPath,POST,330,样本通过，契约待核对
+filetree,/api/filetree/searchDocs,POST,314,样本通过，契约待核对
+filetree,/api/filetree/setDocSortMode,POST,327,未接入
+filetree,/api/filetree/setPublishAccess,POST,359,未接入
+filetree,/api/filetree/setSort,POST,326,未接入
+filetree,/api/filetree/updatePinnedDocs,POST,316,未接入
+filetree,/api/filetree/upsertIndexes,POST,355,未接入
+flashcard,/api/flashcard/activateMigration,POST,1017,未接入
+flashcard,/api/flashcard/ankiConnect,POST,1012,未接入
+flashcard,/api/flashcard/changeMarkReview,POST,1032,未接入
+flashcard,/api/flashcard/createAdvancedSource,POST,1029,未接入
+flashcard,/api/flashcard/createBasicSource,POST,1022,未接入
+flashcard,/api/flashcard/createQuickSources,POST,1023,未接入
+flashcard,/api/flashcard/deleteInvalidSources,POST,1026,未接入
+flashcard,/api/flashcard/deleteReviewSet,POST,1056,未接入
+flashcard,/api/flashcard/finishSession,POST,1051,未接入
+flashcard,/api/flashcard/getCardHistory,POST,1052,未接入
+flashcard,/api/flashcard/getEntity,POST,1018,未接入
+flashcard,/api/flashcard/getMigrationStatus,POST,1013,未接入
+flashcard,/api/flashcard/getOrderedSourceDetails,POST,1034,未接入
+flashcard,/api/flashcard/getRenderModel,POST,1057,未接入
+flashcard,/api/flashcard/getSessionQueue,POST,1040,未接入
+flashcard,/api/flashcard/getSourceHistory,POST,1053,未接入
+flashcard,/api/flashcard/getStatistics,POST,1055,未接入
+flashcard,/api/flashcard/getStudyPolicy,POST,1049,未接入
+flashcard,/api/flashcard/importAnkiPackage,POST,1015,未接入
+flashcard,/api/flashcard/inspectInvalidSources,POST,1025,未接入
+flashcard,/api/flashcard/listConflicts,POST,1027,未接入
+flashcard,/api/flashcard/listEntities,POST,1019,未接入
+flashcard,/api/flashcard/manageCards,POST,1044,未接入
+flashcard,/api/flashcard/manageSourceLifecycle,POST,1024,未接入
+flashcard,/api/flashcard/mutateEntities,POST,1020,未接入
+flashcard,/api/flashcard/previewAdvancedSource,POST,1030,未接入
+flashcard,/api/flashcard/previewAnkiPackage,POST,1014,未接入
+flashcard,/api/flashcard/previewMigration,POST,1016,未接入
+flashcard,/api/flashcard/previewReviewSet,POST,1037,未接入
+flashcard,/api/flashcard/queryCards,POST,1036,未接入
+flashcard,/api/flashcard/reconcileSource,POST,1021,未接入
+flashcard,/api/flashcard/reorderAdvancedSource,POST,1033,未接入
+flashcard,/api/flashcard/resolveConflict,POST,1028,未接入
+flashcard,/api/flashcard/restoreSourceHistory,POST,1054,未接入
+flashcard,/api/flashcard/reviewCard,POST,1042,未接入
+flashcard,/api/flashcard/saveStudyPolicy,POST,1050,未接入
+flashcard,/api/flashcard/saveTag,POST,1048,未接入
+flashcard,/api/flashcard/setCardEditLater,POST,1045,未接入
+flashcard,/api/flashcard/setReviewSetMemberships,POST,1047,未接入
+flashcard,/api/flashcard/setTagAssignments,POST,1046,未接入
+flashcard,/api/flashcard/startSession,POST,1039,未接入
+flashcard,/api/flashcard/summarizeReviewSets,POST,1038,未接入
+flashcard,/api/flashcard/undoReview,POST,1043,未接入
+flashcard,/api/flashcard/updateAdvancedSource,POST,1031,未接入
+flashcard,/api/flashcard/updateBasicDirection,POST,1035,未接入
+flashcard,/api/flashcard/updateSessionCard,POST,1041,未接入
+format,/api/format/autoSpace,POST,366,未接入
+format,/api/format/netAssets2LocalAssets,POST,368,未接入
+format,/api/format/netImg2LocalAssets,POST,367,未接入
+graph,/api/graph/getGraph,POST,783,样本通过，契约待核对
+graph,/api/graph/getLocalGraph,POST,784,样本通过，契约待核对
+graph,/api/graph/resetGraph,POST,780,未接入
+graph,/api/graph/resetLocalGraph,POST,781,未接入
+graph,/api/graph/setGraphConf,POST,782,未接入
+history,/api/history/clearWorkspaceHistory,POST,381,未接入
+history,/api/history/createAssetHistory,POST,386,未接入
+history,/api/history/createDocHistory,POST,385,未接入
+history,/api/history/diffDocVersions,POST,379,未接入
+history,/api/history/getDocHistoryContent,POST,377,未接入
+history,/api/history/getDocHistorySnapshots,POST,378,未接入
+history,/api/history/getHistoryItems,POST,384,未接入
+history,/api/history/getNotebookHistory,POST,374,未接入
+history,/api/history/reindexHistory,POST,382,未接入
+history,/api/history/rollbackAssetsHistory,POST,376,未接入
+history,/api/history/rollbackAttributeViewHistory,POST,373,未接入
+history,/api/history/rollbackDocHistory,POST,380,未接入
+history,/api/history/rollbackNotebookHistory,POST,375,未接入
+history,/api/history/searchHistory,POST,383,未接入
+icon,/api/icon/getDynamicIcon,GET,237,未接入
+import,/api/import/cancelDataImport,POST,703,未接入
+import,/api/import/cancelImportSY,POST,708,未接入
+import,/api/import/cancelObsidianVaultTask,POST,712,未接入
+import,/api/import/commitDataImport,POST,702,未接入
+import,/api/import/continueImportSY,POST,707,未接入
+import,/api/import/getObsidianVaultTask,POST,710,未接入
+import,/api/import/importData,POST,700,未接入
+import,/api/import/importSY,POST,704,未接入
+import,/api/import/importSYAuto,POST,706,未接入
+import,/api/import/importSYNotebook,POST,705,未接入
+import,/api/import/importStdMd,POST,698,未接入
+import,/api/import/importZipMd,POST,699,未接入
+import,/api/import/prepareDataImport,POST,701,未接入
+import,/api/import/startObsidianVaultAnalysis,POST,709,未接入
+import,/api/import/startObsidianVaultImport,POST,711,未接入
+inbox,/api/inbox/getShorthand,POST,600,未接入
+inbox,/api/inbox/getShorthands,POST,599,未接入
+inbox,/api/inbox/removeShorthands,POST,601,未接入
+lute,/api/lute/copyStdMarkdown,POST,418,未接入
+lute,/api/lute/html2BlockDOM,POST,416,未接入
+lute,/api/lute/md2html,POST,419,未接入
+lute,/api/lute/spinBlockDOM,POST,415,样本通过，契约待核对
+lute,/api/lute/wpsPresentation2BlockDOM,POST,417,未接入
+mcp,/api/mcp/addOAuthClient,POST,80,未接入
+mcp,/api/mcp/getOAuth,POST,78,未接入
+mcp,/api/mcp/removeOAuthClient,POST,81,未接入
+mcp,/api/mcp/setOAuth,POST,79,未接入
+network,/api/network/echo,Any,975,未接入
+network,/api/network/echo/*path,Any,976,未接入
+network,/api/network/forwardProxy,POST,977,未接入
+network,/api/network/proxy,Any,978,未接入
+notebook,/api/notebook/changeMasterPassword,POST,298,未接入
+notebook,/api/notebook/changeSortNotebook,POST,288,需显式开启写入，另有专项测试
+notebook,/api/notebook/closeNotebook,POST,282,需显式开启写入，另有专项测试
+notebook,/api/notebook/commitNotebookArchive,POST,304,未接入
+notebook,/api/notebook/createEncryptedNotebook,POST,294,未接入
+notebook,/api/notebook/createNotebook,POST,285,需显式开启写入，另有专项测试
+notebook,/api/notebook/disableEncryptedNotebooks,POST,293,未接入
+notebook,/api/notebook/enableEncryptedNotebooks,POST,292,未接入
+notebook,/api/notebook/exportNotebookCryptoBackup,POST,300,未接入
+notebook,/api/notebook/getEncryptedNotebookStatus,POST,299,未接入
+notebook,/api/notebook/getNotebookArchiveCandidates,POST,302,未接入
+notebook,/api/notebook/getNotebookConf,POST,283,样本通过，契约待核对
+notebook,/api/notebook/getNotebookInfo,POST,291,样本通过，契约待核对
+notebook,/api/notebook/importNotebookArchive,POST,305,未接入
+notebook,/api/notebook/importNotebookCryptoBackup,POST,301,未接入
+notebook,/api/notebook/lockEncryptedNotebooksOnSystemLock,POST,308,未接入
+notebook,/api/notebook/lockNotebook,POST,296,未接入
+notebook,/api/notebook/lsNotebooks,POST,280,样本通过，契约待核对
+notebook,/api/notebook/openNotebook,POST,281,需显式开启写入，另有专项测试
+notebook,/api/notebook/prepareNotebookArchive,POST,303,未接入
+notebook,/api/notebook/removeNotebook,POST,286,未接入
+notebook,/api/notebook/renameNotebook,POST,287,需显式开启写入，另有专项测试
+notebook,/api/notebook/reorder,POST,289,需显式开启写入，另有专项测试
+notebook,/api/notebook/setEncryptedNotebookFollowSystemLock,POST,307,未接入
+notebook,/api/notebook/setNotebookConf,POST,284,未接入
+notebook,/api/notebook/setNotebookCryptoAutoLock,POST,306,未接入
+notebook,/api/notebook/setNotebookIcon,POST,290,未接入
+notebook,/api/notebook/touchEncryptedNotebooks,POST,309,未接入
+notebook,/api/notebook/unlockAndOpenNotebook,POST,297,未接入
+notebook,/api/notebook/unlockNotebook,POST,295,未接入
+notification,/api/notification/pushErrMsg,POST,880,未接入
+notification,/api/notification/pushMsg,POST,879,未接入
+outline,/api/outline/getDocHeadingNumbers,POST,392,样本通过，契约待核对
+outline,/api/outline/getDocOutline,POST,391,样本通过，契约待核对
+petal,/api/petal/getPluginPublishInfo,POST,953,未接入
+petal,/api/petal/loadPetals,POST,950,未接入
+petal,/api/petal/loadPluginPublishData,POST,956,未接入
+petal,/api/petal/savePluginPublishData,POST,955,未接入
+petal,/api/petal/setPetalEnabled,POST,951,未接入
+petal,/api/petal/setPetalPublishEnabled,POST,952,未接入
+petal,/api/petal/setPluginPublishDataGrant,POST,954,未接入
+plugin,/api/plugin,GET,963,未接入
+plugin,/api/plugin/getLoadedPlugin,POST,964,未接入
+plugin,/api/plugin/listLoadedPlugins,POST,965,未接入
+plugin,/api/plugin/rpc,GET / POST,961 / 966,未接入
+plugin,/api/plugin/rpc/:name,GET / POST,962 / 967,未接入
+query,/api/query/sql,POST,424,样本通过，契约待核对
+ref,/api/ref/getBacklink2,POST,536,样本通过，契约待核对
+ref,/api/ref/getBacklinkDatabases,POST,537,样本通过，契约待核对
+ref,/api/ref/getBacklinkDoc,POST,540,样本通过，契约待核对
+ref,/api/ref/getBackmentionDoc,POST,541,样本通过，契约待核对
+ref,/api/ref/getGlobalBacklinkContexts,POST,539,样本通过，契约待核对
+ref,/api/ref/getGlobalBacklinks,POST,538,样本通过，契约待核对
+ref,/api/ref/refreshBacklink,POST,535,未接入
+repo,/api/repo/checkSnapshot,POST,831,未接入
+repo,/api/repo/checkoutRepo,POST,834,未接入
+repo,/api/repo/createSnapshot,POST,830,未接入
+repo,/api/repo/diffRepoSnapshots,POST,847,未接入
+repo,/api/repo/downloadCloudSnapshot,POST,846,未接入
+repo,/api/repo/exportRepoFile,POST,850,未接入
+repo,/api/repo/getCloudRepoSnapshots,POST,843,未接入
+repo,/api/repo/getCloudRepoTagSnapshots,POST,842,未接入
+repo,/api/repo/getPluginSnapshots,POST,836,未接入
+repo,/api/repo/getRepoDocHistory,POST,839,未接入
+repo,/api/repo/getRepoFile,POST,851,未接入
+repo,/api/repo/getRepoSnapshots,POST,835,未接入
+repo,/api/repo/getRepoTagSnapshots,POST,840,未接入
+repo,/api/repo/importRepoKey,POST,829,未接入
+repo,/api/repo/initRepoKey,POST,824,未接入
+repo,/api/repo/initRepoKeyFromPassphrase,POST,825,未接入
+repo,/api/repo/openRepoSnapshotFile,POST,848,未接入
+repo,/api/repo/purgeCloudRepo,POST,828,未接入
+repo,/api/repo/purgeRepo,POST,827,未接入
+repo,/api/repo/removeCloudRepoTagSnapshot,POST,844,未接入
+repo,/api/repo/removeRepoTagSnapshot,POST,841,未接入
+repo,/api/repo/resetRepo,POST,826,未接入
+repo,/api/repo/restorePluginSnapshot,POST,837,未接入
+repo,/api/repo/rollbackRepoSnapshotFile,POST,849,未接入
+repo,/api/repo/searchRepoFile,POST,838,未接入
+repo,/api/repo/setRepoIndexRetentionDays,POST,852,未接入
+repo,/api/repo/setRetentionIndexesDaily,POST,853,未接入
+repo,/api/repo/setSnapshotMemo,POST,832,未接入
+repo,/api/repo/tagSnapshot,POST,833,未接入
+repo,/api/repo/uploadCloudSnapshot,POST,845,未接入
+riff,/api/riff/addRiffCards,POST,862,未接入
+riff,/api/riff/batchSetRiffCardsDueTime,POST,873,未接入
+riff,/api/riff/createRiffDeck,POST,858,未接入
+riff,/api/riff/getNotebookRiffCards,POST,871,未接入
+riff,/api/riff/getNotebookRiffDueCards,POST,866,未接入
+riff,/api/riff/getRiffCards,POST,869,未接入
+riff,/api/riff/getRiffCardsByBlockIDs,POST,874,未接入
+riff,/api/riff/getRiffDecks,POST,861,未接入
+riff,/api/riff/getRiffDueCards,POST,864,未接入
+riff,/api/riff/getTreeRiffCards,POST,870,未接入
+riff,/api/riff/getTreeRiffDueCards,POST,865,未接入
+riff,/api/riff/removeRiffCards,POST,863,未接入
+riff,/api/riff/removeRiffDeck,POST,860,未接入
+riff,/api/riff/renameRiffDeck,POST,859,未接入
+riff,/api/riff/resetRiffCards,POST,872,未接入
+riff,/api/riff/reviewRiffCard,POST,867,未接入
+riff,/api/riff/skipReviewRiffCard,POST,868,未接入
+search,/api/search/findReplace,POST,444,需显式开启写入，另有专项测试
+search,/api/search/fullTextSearchAssetContent,POST,445,未接入
+search,/api/search/fullTextSearchBlock,POST,442,样本通过，契约待核对
+search,/api/search/getAssetContent,POST,446,未接入
+search,/api/search/getAssetContentByPath,POST,447,未接入
+search,/api/search/getEmbedBlock,POST,440,样本通过，契约待核对
+search,/api/search/listInvalidBlockRefs,POST,448,样本通过，契约待核对
+search,/api/search/removeTemplate,POST,436,未接入
+search,/api/search/searchAsset,POST,443,样本通过，契约待核对
+search,/api/search/searchEmbedBlock,POST,439,样本通过，契约待核对
+search,/api/search/searchRefBlock,POST,438,样本通过，契约待核对
+search,/api/search/searchTag,POST,434,样本通过，契约待核对
+search,/api/search/searchTemplate,POST,435,样本通过，契约待核对
+search,/api/search/searchWidget,POST,437,未接入
+search,/api/search/semanticSearchBlock,POST,449,AI 功能不迁移
+search,/api/search/updateEmbedBlock,POST,441,未接入
+setting,/api/setting/addVirtualBlockRefExclude,POST,773,未接入
+setting,/api/setting/addVirtualBlockRefInclude,POST,772,未接入
+setting,/api/setting/confirmSettingsReset,POST,746,未接入
+setting,/api/setting/getBootAppearances,POST,754,未接入
+setting,/api/setting/getCloudUser,POST,759,未接入
+setting,/api/setting/getPandocBin,POST,749,未接入
+setting,/api/setting/getPublish,POST,770,未接入
+setting,/api/setting/getSection,POST,744,未接入
+setting,/api/setting/login2faCloudUser,POST,761,未接入
+setting,/api/setting/logoutCloudUser,POST,760,未接入
+setting,/api/setting/patch,POST,743,未接入
+setting,/api/setting/refreshVirtualBlockRef,POST,771,未接入
+setting,/api/setting/resetSettings,POST,745,未接入
+setting,/api/setting/setAI,POST,764,AI 功能不迁移
+setting,/api/setting/setAppearance,POST,753,未接入
+setting,/api/setting/setBazaar,POST,767,未接入
+setting,/api/setting/setBazaarPetalDisabled,POST,768,未接入
+setting,/api/setting/setBootAppearance,POST,755,未接入
+setting,/api/setting/setEditor,POST,747,未接入
+setting,/api/setting/setEditorReadOnly,POST,775,未接入
+setting,/api/setting/setEmoji,POST,762,未接入
+setting,/api/setting/setEntryVisibility,POST,756,未接入
+setting,/api/setting/setExport,POST,748,未接入
+setting,/api/setting/setFiletree,POST,750,未接入
+setting,/api/setting/setFlashcard,POST,763,未接入
+setting,/api/setting/setIcon,POST,757,未接入
+setting,/api/setting/setKeymap,POST,752,未接入
+setting,/api/setting/setPublish,POST,769,未接入
+setting,/api/setting/setSearch,POST,751,未接入
+setting,/api/setting/setSecrets,POST,765,未接入
+setting,/api/setting/setSnippet,POST,774,未接入
+setting,/api/setting/setTheme,POST,758,未接入
+setting,/api/setting/setVariables,POST,766,未接入
+snippet,/api/snippet/getSnippet,POST,885,未接入
+snippet,/api/snippet/removeSnippet,POST,887,未接入
+snippet,/api/snippet/setSnippet,POST,886,未接入
+sqlite,/api/sqlite/flushTransaction,POST,429,未接入
+storage,/api/storage/batchUpdateRecentDocCloseTime,POST,260,未接入
+storage,/api/storage/clearRecentDocs,POST,256,未接入
+storage,/api/storage/getCriteria,POST,252,未接入
+storage,/api/storage/getInlineStyles,POST,249,未接入
+storage,/api/storage/getLocalStorage,POST,242,未接入
+storage,/api/storage/getLocalStorageVal,POST,243,未接入
+storage,/api/storage/getLocalStorageVals,POST,244,未接入
+storage,/api/storage/getOutlineStorage,POST,261,未接入
+storage,/api/storage/getRecentDocs,POST,255,未接入
+storage,/api/storage/getViewState,POST,264,未接入
+storage,/api/storage/patchViewState,POST,265,未接入
+storage,/api/storage/removeCriterion,POST,254,未接入
+storage,/api/storage/removeLocalStorageVal,POST,247,未接入
+storage,/api/storage/removeLocalStorageVals,POST,248,未接入
+storage,/api/storage/removeOutlineStorage,POST,263,未接入
+storage,/api/storage/removeViewState,POST,266,未接入
+storage,/api/storage/setCriterion,POST,253,未接入
+storage,/api/storage/setInlineStyles,POST,250,未接入
+storage,/api/storage/setLocalStorageVal,POST,245,未接入
+storage,/api/storage/setLocalStorageVals,POST,246,未接入
+storage,/api/storage/setOutlineStorage,POST,262,未接入
+storage,/api/storage/setWorkspaceAVPalette,POST,251,未接入
+storage,/api/storage/updateRecentDocCloseTime,POST,259,未接入
+storage,/api/storage/updateRecentDocOpenTime,POST,257,未接入
+storage,/api/storage/updateRecentDocViewTime,POST,258,未接入
+sync,/api/sync/cancelSyncCheckout,POST,585,未接入
+sync,/api/sync/clearSyncProviderConfig,POST,572,未接入
+sync,/api/sync/confirmSyncCheckout,POST,587,未接入
+sync,/api/sync/createCloudSyncDir,POST,580,未接入
+sync,/api/sync/exportSyncProviderS3,POST,591,未接入
+sync,/api/sync/exportSyncProviderWebDAV,POST,593,未接入
+sync,/api/sync/getBootSync,POST,589,未接入
+sync,/api/sync/getSyncCheckout,POST,586,未接入
+sync,/api/sync/getSyncInfo,POST,590,未接入
+sync,/api/sync/getSyncLANStatus,POST,565,未接入
+sync,/api/sync/getSyncProviderConfigRules,POST,573,未接入
+sync,/api/sync/getSyncSourceState,POST,584,未接入
+sync,/api/sync/importSyncProviderS3,POST,592,未接入
+sync,/api/sync/importSyncProviderWebDAV,POST,594,未接入
+sync,/api/sync/listCloudSyncDir,POST,582,未接入
+sync,/api/sync/listSyncProviderWebDAVDirs,POST,576,未接入
+sync,/api/sync/performBootSync,POST,588,未接入
+sync,/api/sync/performSync,POST,583,未接入
+sync,/api/sync/removeCloudSyncDir,POST,581,未接入
+sync,/api/sync/setCloudSyncDir,POST,578,未接入
+sync,/api/sync/setSyncAssetDownloadMode,POST,579,未接入
+sync,/api/sync/setSyncEnable,POST,561,未接入
+sync,/api/sync/setSyncGenerateConflictDoc,POST,566,未接入
+sync,/api/sync/setSyncInterval,POST,562,未接入
+sync,/api/sync/setSyncLAN,POST,564,未接入
+sync,/api/sync/setSyncMode,POST,567,未接入
+sync,/api/sync/setSyncPerception,POST,563,未接入
+sync,/api/sync/setSyncProvider,POST,568,未接入
+sync,/api/sync/setSyncProviderLocal,POST,571,未接入
+sync,/api/sync/setSyncProviderS3,POST,569,未接入
+sync,/api/sync/setSyncProviderWebDAV,POST,570,未接入
+sync,/api/sync/testSyncProviderLocal,POST,577,未接入
+sync,/api/sync/testSyncProviderS3,POST,574,未接入
+sync,/api/sync/testSyncProviderWebDAV,POST,575,未接入
+system,/api/system/addCustomEmoji,POST,105,未接入
+system,/api/system/addMicrosoftDefenderExclusion,POST,152,未接入
+system,/api/system/bootProgress,GET / POST,86 / 87,未接入
+system,/api/system/bootProgressSSE,GET,88,未接入
+system,/api/system/checkFileTraversal,POST,151,未接入
+system,/api/system/checkUpdate,POST,141,未接入
+system,/api/system/checkWorkspaceDir,POST,126,未接入
+system,/api/system/clearTempFiles,POST,155,未接入
+system,/api/system/createWorkspaceDir,POST,127,未接入
+system,/api/system/currentTime,POST,92,未接入
+system,/api/system/dismissOnboarding,POST,140,未接入
+system,/api/system/downloadUpdate,POST,142,未接入
+system,/api/system/ensureOnboarding,POST,139,未接入
+system,/api/system/exit,POST,136,未接入
+system,/api/system/exportConf,POST,146,未接入
+system,/api/system/exportLog,POST,143,未接入
+system,/api/system/exportTLSCABundle,POST,116,未接入
+system,/api/system/exportTLSCACert,POST,115,未接入
+system,/api/system/getBootAppearance,GET,89,未接入
+system,/api/system/getCaptcha,GET,98,未接入
+system,/api/system/getChangelog,POST,144,未接入
+system,/api/system/getConf,POST,138,未接入
+system,/api/system/getCustomFonts,POST,133,未接入
+system,/api/system/getEmojiConf,POST,104,未接入
+system,/api/system/getLockScreenWallpaper,GET,96,未接入
+system,/api/system/getMobileWorkspaces,POST,125,未接入
+system,/api/system/getNetwork,POST,145,未接入
+system,/api/system/getRuntimeInfo,POST,150,未接入
+system,/api/system/getSysFonts,POST,132,未接入
+system,/api/system/getWorkspaceInfo,POST,148,未接入
+system,/api/system/getWorkspaceStorage,POST,149,未接入
+system,/api/system/getWorkspaces,POST,124,未接入
+system,/api/system/ignoreAddMicrosoftDefenderExclusion,POST,153,未接入
+system,/api/system/importConf,POST,147,未接入
+system,/api/system/importCustomFont,POST,134,未接入
+system,/api/system/importTLSCABundle,POST,117,未接入
+system,/api/system/loginAuth,POST,93,未接入
+system,/api/system/logoutAuth,POST,97,未接入
+system,/api/system/oidc/callback,GET,100,未接入
+system,/api/system/oidc/mobileCallback,POST,101,未接入
+system,/api/system/oidc/poll,POST,102,未接入
+system,/api/system/oidc/start,POST,99,未接入
+system,/api/system/oidc/validate,POST,109,未接入
+system,/api/system/oidc/validateActivate,POST,110,未接入
+system,/api/system/oidc/validateCancel,POST,111,未接入
+system,/api/system/oidc/validatePoll,POST,103,未接入
+system,/api/system/rebuildDataIndex,POST,156,未接入
+system,/api/system/removeCustomFont,POST,135,未接入
+system,/api/system/removeLockScreenWallpaper,POST,95,未接入
+system,/api/system/removeWorkspaceDir,POST,128,未接入
+system,/api/system/removeWorkspaceDirPhysically,POST,129,未接入
+system,/api/system/setAPIToken,POST,106,未接入
+system,/api/system/setAccessAuthCode,POST,107,未接入
+system,/api/system/setAppearanceMode,POST,130,未接入
+system,/api/system/setAutoLaunch,POST,118,未接入
+system,/api/system/setDownloadInstallPkg,POST,119,未接入
+system,/api/system/setFollowSystemLockScreen,POST,112,未接入
+system,/api/system/setNetworkProxy,POST,122,未接入
+system,/api/system/setNetworkServe,POST,113,未接入
+system,/api/system/setNetworkServeTLS,POST,114,未接入
+system,/api/system/setOIDC,POST,108,未接入
+system,/api/system/setSettingsWindow,POST,120,未接入
+system,/api/system/setUILayout,POST,131,未接入
+system,/api/system/setUpdateChannel,POST,121,未接入
+system,/api/system/setWorkspaceDir,POST,123,未接入
+system,/api/system/uiproc,POST,137,未接入
+system,/api/system/uploadLockScreenWallpaper,POST,94,未接入
+system,/api/system/vacuumDataIndex,POST,154,未接入
+system,/api/system/version,GET / POST,90 / 91,未接入
+tag,/api/tag/batchRemoveTag,POST,410,需显式开启写入，另有专项测试
+tag,/api/tag/getTag,POST,404,样本通过，契约待核对
+tag,/api/tag/previewTagRemoval,POST,408,需显式开启写入，另有专项测试
+tag,/api/tag/removeTag,POST,407,需显式开启写入，另有专项测试
+tag,/api/tag/removeTagWithCollections,POST,409,需显式开启写入，另有专项测试
+tag,/api/tag/renameTag,POST,405,需显式开启写入，另有专项测试
+tag,/api/tag/reorderTag,POST,406,需显式开启写入，另有专项测试
+template,/api/template/cancelHTTP,POST,724,未接入
+template,/api/template/docSaveAsTemplate,POST,728,未接入
+template,/api/template/getDocSaveAsTemplateInfo,POST,727,样本通过，契约待核对
+template,/api/template/httpPermission,POST,723,未接入
+template,/api/template/manage,POST,726,未接入
+template,/api/template/render,POST,725,未接入
+template,/api/template/renderSprig,POST,729,未接入
+template,/api/template/respondHTTP,POST,722,未接入
+transactions,/api/transactions,POST,734,未接入
+transactions,/api/transactions/clearHistory,POST,738,未接入
+transactions,/api/transactions/redo,POST,737,未接入
+transactions,/api/transactions/undo,POST,736,未接入
+transactions,/api/transactions/undoState,POST,735,未接入
+ui,/api/ui/reloadAttributeView,POST,1004,未接入
+ui,/api/ui/reloadFiletree,POST,1006,未接入
+ui,/api/ui/reloadIcon,POST,1002,未接入
+ui,/api/ui/reloadProtyle,POST,1005,未接入
+ui,/api/ui/reloadTag,POST,1007,未接入
+ui,/api/ui/reloadTheme,POST,1003,未接入
+ui,/api/ui/reloadUI,POST,1001,未接入

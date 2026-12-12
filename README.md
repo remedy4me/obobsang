@@ -4,6 +4,10 @@
 
 项目迁移范围见[桌面与内核迁移清单](MIGRATION.md)。AI 功能不在迁移和验收范围内。
 
+## 从原版界面继续开发
+
+当前方向是直接复用思源 3.9.0-beta.11 的桌面前端，由 Tauri 和 Rust 承载。参阅 [开发文档索引](docs/README.md)、[会话交接](docs/handoff.md)、[功能清单](docs/roadmap.md) 和 [构建与测试](docs/renderer.md)。请用独立配置和资料副本试用。下文保留回退版的用法和能力说明。
+
 ## 使用
 
 [导入 Markdown 目录、导出目录压缩包](docs/markdown-tree.md)支持相对文档链接、标题锚点和附件。
