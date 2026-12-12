@@ -1842,6 +1842,15 @@ fn main() {
                     .eval(include_str!("../tests/clipboard_desktop.js"))
                     .unwrap();
                 window
+                    .eval(format!(
+                        "window.testOutline={};",
+                        include_str!("../tests/fixtures/outline.sy")
+                    ))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/outline_desktop.js"))
+                    .unwrap();
+                window
                     .eval(include_str!("../tests/table_spans_desktop.js"))
                     .unwrap();
                 window

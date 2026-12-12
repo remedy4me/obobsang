@@ -1,4 +1,5 @@
 import {readRange,replaceRange,transfer} from "./live-transfer.js";
+import {context} from "./live-outline.js";
 import {point} from "./live-model.js";
 import {collectRows, prepare, session} from "./live-session.js";
 import {atEdge,capture,clickPoint,paint,patch,place,read,step} from "./live-dom.js";
@@ -17,8 +18,32 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
     let selecting=false, view;
     const selection=()=>readRange(model,hosts);
     const clipboard=transfer({api,reader,notify,active,selection,get:()=>({model,current,composition,generation})});
+    const structure=$("liveStructure"), options=$("liveStructureTools");
+    const actions=[...options.querySelectorAll("[data-outline]")];
+    function layoutMenu(show) {
+        structure.disabled=selecting || current?.type!=="NodeParagraph";
+        options.hidden=!show || structure.disabled;
+        structure.setAttribute("aria-expanded",String(!options.hidden));
+        if (options.hidden) return;
+        const where=context(current);
+        for (const button of actions) {
+            const op=button.dataset.outline;
+            if (op==="outdent") {
+                button.hidden=where==="plain";
+                button.textContent=where==="item" ? "提级或退出列表" : "退出引述";
+            } else button.hidden=op==="indent" ? where!=="item" : where==="item";
+        }
+    }
+    structure.onclick=()=>{ if(active() && !composition) layoutMenu(options.hidden); };
+    for (const button of actions) button.onclick=()=>safe(()=>{
+        if (!active() || selecting || composition || button.hidden) return;
+        const sel=read(current);
+        model.structure(current,sel,button.dataset.outline);
+        layoutMenu(false);
+    });
     function rangeMode(on) {
         selecting=on;
+        layoutMenu(false);
         reader.classList.toggle("liveSelecting",on);
         $("liveReplace").hidden=!on;
         $("liveSelect").setAttribute("aria-pressed",String(on));
@@ -80,6 +105,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         current?.host.removeAttribute("role");
         current?.host.removeAttribute("aria-multiline");
         current = null;
+        layoutMenu(false);
     }
     function stop() {
         off();
@@ -101,6 +127,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             capture(row,atoms);
             if (!row.painted) paint(row,atoms);
             current = row;
+            layoutMenu(false);
             row.host.setAttribute("contenteditable","true");
             row.host.setAttribute("role","textbox");
             row.host.setAttribute("aria-multiline","true");
@@ -148,6 +175,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
         }
         if (restructure) view.rebuildHeadings();
         activate(point.row,point.offset,point.bias);
+        if (!options.hidden) layoutMenu(true);
     }
     function bind(doc,readerView) {
         reset();
@@ -161,7 +189,7 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             row.host.dataset.liveLine = "";
             hosts.set(row.host,row);
         }
-        model = session(rows,{makeHost:level => document.createElement(level ? "h"+level : "p"),render,changed:() => {
+        model = session(rows,{makeScope:view.makeScope,bindScope:view.bindScope,makeHost:level => document.createElement(level ? "h"+level : "p"),render,changed:() => {
             generation++;
             buttons();
             changed();
@@ -278,7 +306,12 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             showStyles(sel);
         } catch { /* The selection has left this block. */ }
     });
+    function paragraphBreak() {
+        const sel=read(current);
+        if (!model.structure(current,sel,"enter")) model.type(current,sel,"\n",true);
+    }
     function write(sel,value) {
+        if (value===" " && !armed && model.structure(current,sel,"shortcut")) return;
         const changes = typingAt(sel) ? armed.changes : [];
         armed = null;
         if (!model.type(current,sel,value,false,changes)) place(current,sel.start+value.length,sel.bias);
@@ -327,7 +360,9 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
             window.getSelection().addRange(range);
         };
         else if (key === "escape" || key === "enter" && combo) fn = finish;
-        else if (key === "enter") fn = () => model.type(current,read(current),"\n",!event.shiftKey);
+        else if (key==="tab" && !combo && (context(current)==="item" || event.shiftKey && context(current)==="quote"))
+            fn=()=>model.structure(current,read(current),event.shiftKey?"outdent":"indent");
+        else if (key==="enter") fn=event.shiftKey ? ()=>model.type(current,read(current),"\n") : paragraphBreak;
         else if (key === "backspace" || key === "delete") fn = () => erase(key === "delete",combo);
         else if (!combo && !event.shiftKey && key.startsWith("arrow")) {
             safe(() => { if (move(event.key)) event.preventDefault(); });
@@ -354,7 +389,8 @@ export function liveEditor({api,note,changed,notify,finish,replay,reload}) {
                 break;
             }
             case "insertParagraph": case "insertLineBreak":
-                model.type(current,read(current),"\n",event.inputType === "insertParagraph");
+                if (event.inputType==="insertParagraph") paragraphBreak();
+                else model.type(current,read(current),"\n");
                 break;
             case "deleteWordBackward": case "deleteWordForward": case "deleteContentForward": case "deleteContentBackward":
                 erase(event.inputType.endsWith("Forward"),event.inputType.includes("Word"));

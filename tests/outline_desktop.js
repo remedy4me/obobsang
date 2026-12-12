@@ -1,0 +1,94 @@
+// Real Range, reader nodes and revisioned IPC. Isolated smoke profile only.
+window.runOutlineSmoke=async(el,wait)=>{
+    const fixture=window.testOutline;
+    const reader=el("reader");
+    const previous=()=>el("items").querySelector('button[aria-current="true"]')?.textContent;
+    const before=previous();
+    const files=new DataTransfer();
+    files.items.add(new File([JSON.stringify(fixture)],fixture.ID+".sy"));
+    el("files").files=files.files;
+    el("files").dispatchEvent(new Event("change"));
+    const key=i=>"20261224"+String(i).padStart(6,"0")+"-line"+String(i).padStart(3,"0");
+    const byId=i=>reader.querySelector('[data-block="'+key(i)+'"]');
+    const active=()=>reader.querySelector('[contenteditable="true"]');
+    const check=(ok,step)=>{if(!ok)throw Error(step+" / "+el("message").textContent+" / "+el("liveReason").textContent);};
+    const press=(key,opts={})=>active().dispatchEvent(new KeyboardEvent("keydown",{key,bubbles:true,cancelable:true,...opts}));
+    const type=data=>{
+        const event=new Event("beforeinput",{bubbles:true,cancelable:true});
+        Object.defineProperties(event,{data:{value:data},inputType:{value:"insertText"}});
+        active().dispatchEvent(event);
+    };
+    function caret(i,offset=0) {
+        if (!active()) el("liveOpen").click();
+        if (byId(i)!==active()) byId(i).click();
+        check(active()===byId(i),"active line "+i);
+        let text=active().querySelector("[data-live-run]");
+        while (text.firstChild) text=text.firstChild;
+        const r=document.createRange();
+        r.setStart(text,offset);
+        r.collapse(true);
+        getSelection().removeAllRanges();
+        getSelection().addRange(r);
+    }
+    const box=item=>item?.querySelector(":scope > input[type=checkbox]");
+    const ready=()=>!el("editor").inert && el("status").textContent.includes("已保存");
+    await wait("load outline fixture",()=>ready() && el("title").value===fixture.Properties.title && byId(5));
+    caret(5,4);
+    press("Tab",{isComposing:true});
+    check(!byId(2).contains(byId(4)),"IME Tab");
+    press("Tab");
+    check(byId(2).contains(byId(4)) && active()===byId(5),"indent keeps identity");
+    press("Tab",{shiftKey:true});
+    check(byId(4).parentNode===byId(1),"outdent to source list");
+    el("liveUndo").click();
+    check(byId(2).contains(byId(4)),"undo outdent");
+    el("liveRedo").click();
+    check(byId(4).parentNode===byId(1),"redo outdent");
+    caret(5,4);
+    press("Enter");
+    type("继续");
+    check(byId(5).textContent==="中文🌱" && active().querySelector("strong")?.textContent==="继续段","split rich item");
+    caret(10,2);
+    press("Enter");
+    type("新任务");
+    check(box(byId(9)).checked && !box(active().closest("li")).checked,"new task is unchecked");
+    press("Tab");
+    const task=active().closest("li");
+    check(byId(9).contains(task),"nest task");
+    caret(12,2);
+    press("Enter");
+    press("Enter");
+    check(!active().closest("li"),"empty task exit");
+    type("已退出");
+    caret(15);
+    press("Enter");
+    check(!byId(15).closest("blockquote") && byId(13).contains(byId(14)),"leave quote");
+    type("引述外");
+    caret(16);
+    el("liveStructure").click();
+    el("liveStructureTools").querySelector('[data-outline="quote"]').click();
+    check(active().closest("blockquote"),"quote toolbar");
+    press("Tab",{shiftKey:true});
+    check(!active().closest("blockquote"),"leave toolbar quote");
+    type("-");type(" ");
+    check(active().closest("ul"),"bullet shortcut");
+    type("[ ]");type(" ");type("快捷任务");
+    check(box(active().closest("li")),"task shortcut");
+    press("s",{ctrlKey:true});
+    await wait("save nested structures",()=>ready() && task.dataset.block && !box(task).disabled);
+    const id=task.dataset.block;
+    box(task).click();
+    const toggled=()=>reader.querySelector('[data-block="'+id+'"]');
+    await wait("toggle generated task",()=>ready() && !active() && box(toggled())?.checked);
+    check(toggled().textContent==="新任务" && byId(9).contains(toggled()),"persisted task");
+    check(byId(15).textContent==="引述外" && byId(16).textContent==="快捷任务","persisted shortcuts");
+    check(byId(4).nextElementSibling.textContent==="继续段" && byId(17).querySelector(".reference")?.dataset.target===key(4),
+        "persisted item and reference");
+    el("remove").click();
+    await wait("retire outline fixture",()=>!el("editor").inert && el("title").value!==fixture.Properties.title);
+    const prior=[...el("items").querySelectorAll("button[aria-current]")].find(b=>b.textContent===before);
+    if (prior && before!==previous()) {
+        prior.click();
+        await wait("return after outline fixture",()=>!el("editor").inert && previous()===before);
+    }
+};

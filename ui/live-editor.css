@@ -23,3 +23,5 @@
 #liveReplacement textarea:focus{outline:2px solid var(--accent)}
 #liveReplacement [role=alert]{margin:10px 0;color:#c26b48;overflow-wrap:anywhere}
 #liveReplaceApply{background:var(--accent);color:white}
+#liveStructureTools{display:flex;flex-wrap:wrap;gap:3px;flex-basis:100%;border-top:1px solid var(--line);padding-top:4px}
+#liveStructure[aria-expanded="true"]{color:var(--accent);background:var(--active)}

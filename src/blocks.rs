@@ -44,6 +44,10 @@ pub(crate) fn is_block(n: &Value) -> bool {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
+    Outline {
+        path: Vec<usize>,
+        change: crate::outline_edit::Action,
+    },
     PasteRich {
         insertion: crate::clipboard::Insertion,
     },
@@ -480,6 +484,10 @@ impl Store {
             }
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
+                Edit::Outline { path, change } if live => {
+                    crate::outline_edit::apply(&tx, &mut root, &path, change, &now, &mut joined)?
+                }
+                Edit::Outline { .. } => return Err(invalid()),
                 Edit::PasteRich { insertion } if live => insertion.apply(&tx, &mut root, &now)?,
                 Edit::PasteRich { .. } => return Err(invalid()),
                 Edit::InsertInline {

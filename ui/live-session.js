@@ -1,3 +1,4 @@
+import {ancestry,bindContainer,describe,indexContainers,outline,spliceRows} from "./live-outline.js";
 import {format, join, prediction, replace, runs, split} from "./live-model.js";
 
 import {flattened,richRange,styledRange} from "./live-range.js";
@@ -10,7 +11,7 @@ const fresh = (path,host) => ({type:"NodeParagraph",path,host,nodes:[],runs:runs
 // Paths include the real marker/attribute slots. The rendered order alone
 // cannot distinguish two adjacent list items or separate super blocks.
 export function collectRows(doc, hosts) {
-    const rows = [];
+    const rows = [], byNode=new WeakMap();
     function walk(parent,path) {
         if (!containers.has(parent.Type) || parent.Properties?.fold === "1" || path.length > 62) return;
         for (const [i,node] of (parent.Children || []).entries()) {
@@ -30,9 +31,11 @@ export function collectRows(doc, hosts) {
                 level:node.Type==="NodeHeading" ? node.HeadingLevel : 0,
                 hasTags:!!node.Properties?.["custom-sy-tag-created"] ||
                     nodes.some(p=>String(p.TextMarkType || "").split(" ").includes("tag"))});
+            byNode.set(node,rows.at(-1));
         }
     }
     walk(doc,[]);
+    indexContainers(doc,hosts,byNode);
     return rows;
 }
 
@@ -77,13 +80,14 @@ function splitLines(row, selection, lines, makeHost) {
 
 // Frames retain immutable leaf arrays only for the changed blocks. Text input
 // coalesces until the next save starts. Never rewrite an in-flight operation.
-export function session(rows, {makeHost,render,changed}) {
+export function session(rows, {makeHost,render,changed,makeScope,bindScope}) {
     let pending = [], redo = [], sent = 0;
     function apply(frame, forward) {
         const [from,to,point] = forward ? [frame.before,frame.after,frame.end] : [frame.after,frame.before,frame.start];
         const at = rows.indexOf(from[0].row);
         const delta = to.length - from.length;
-        if (delta) {
+        if (frame.layout) frame.layout(forward);
+        else if (delta) {
             const base = from[0].row.path;
             const depth = base.length-1;
             for (let j = at+from.length;j < rows.length;j++) {
@@ -93,7 +97,10 @@ export function session(rows, {makeHost,render,changed}) {
                 row.path[depth] += delta;
             }
         }
-        if (delta || to.some((x,i)=>x.row!==from[i]?.row)) rows.splice(at,from.length,...to.map(item => item.row));
+        if (delta || to.some((x,i)=>x.row!==from[i]?.row)) {
+            if (!frame.layout) spliceRows(from,to);
+            rows.splice(at,from.length,...to.map(item => item.row));
+        }
         for (const {row,nodes,level} of to) {
             if (level!==undefined) {
                 row.level=level;
@@ -110,6 +117,7 @@ export function session(rows, {makeHost,render,changed}) {
         const row = before[0];
         const after = result.after ?? [{row,nodes:result.nodes}];
         const frame = {
+            layout:result.layout,
             before:before.map(row => ({row,nodes:row.nodes,level:row.level || 0})),after,edits:result.edits,
             start:{row:sel.first ?? before.at(-1),path:(sel.first ?? before.at(-1)).path,offset:sel.start,bias:sel.bias},
             end:{row:after.at(-1).row,offset:result.offset,bias:result.bias}
@@ -165,6 +173,10 @@ export function session(rows, {makeHost,render,changed}) {
         result.edits.unshift(...flat.edits);
         return submit(group,result,{...sel,first:group[0]},false);
     }
+    function structure(row,sel,action) {
+        const result=outline(row,sel,action,makeScope,path=>fresh(path,makeHost()));
+        return result && submit([row],result,sel,false);
+    }
     function combine(left,right) {
         if (!left || !right) throw Error("这里没有相邻的段落。");
         requireId(left);
@@ -184,15 +196,31 @@ export function session(rows, {makeHost,render,changed}) {
         sent = pending.length;
         const batch = [...pending];
         const changed = new Set(batch.flatMap(frame => frame.after.map(item => item.row)));
+        const structural=batch.some(frame=>frame.layout);
+        if (structural) {
+            // A split list or quote can add a wrapper around existing rows.
+            // Verify one descendant so the new container receives its ID.
+            const seen=new Set();
+            for (const row of rows) for (const parent of ancestry(row)) {
+                if (parent.generated && !parent.id && !seen.has(parent)) {
+                    seen.add(parent);
+                    changed.add(row);
+                }
+            }
+        }
         const targets = rows.filter(row => changed.has(row));
         const edits = batch.flatMap(frame => frame.edits);
         const first = batch[0].start;
         const point = {path:first.path,offset:first.offset,bias:first.bias};
         try {
-            const saved = await send({edits,lines:targets.map(prediction)});
+            const parents=structural ? targets.map(ancestry) : [];
+            const lines=targets.map(prediction);
+            parents.forEach((scope,i)=>{lines[i].scope=scope.map(describe);});
+            const saved = await send({edits,lines});
             pending.splice(0,sent);
             targets.forEach((row,i) => {
                 row.id = saved.ids[i];
+                parents[i]?.forEach((s,j)=>bindContainer(s,saved.parents?.[i]?.[j],bindScope));
                 if (row.id) row.host.dataset.block = row.id;
             });
             return {saved,point};
@@ -201,7 +229,7 @@ export function session(rows, {makeHost,render,changed}) {
         }
     }
     return {
-        rows,type,combine,flush,replay,paste,textRange,
+        rows,type,combine,flush,replay,paste,textRange,structure,
         styleRange:(group,sel,style)=>submit(group,styledRange(group,sel,style),{...sel,first:group[0]},false),
         style:(row,sel,style) => submit([row],format(row,sel,style),sel,false),
         get dirty() { return !!pending.length; },

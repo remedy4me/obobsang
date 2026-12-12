@@ -270,7 +270,12 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
                 }
             }
             if (node.Children?.length) {
-                for (const child of node.Children) el.append(build(child));
+                for (const child of node.Children) {
+                    const childEl=build(child);
+                    if (["NodeDocument","NodeList","NodeListItem","NodeBlockquote","NodeSuperBlock","NodeCallout"].includes(kind))
+                        hosts.set(child,childEl);
+                    el.append(childEl);
+                }
             } else if (node.Data && !["td","th","br","hr"].includes(tag)) el.textContent = node.Data;
             if (kind === "NodeHeading" || kind === "NodeParagraph") hosts.set(node,el);
             if (kind === "NodeHeading") {
@@ -283,7 +288,9 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
             }
             return el;
         }
-        container.append(build(doc));
+        const article=build(doc);
+        hosts.set(doc,article);
+        container.append(article);
         container.hidden = false;
         container.scrollTop = 0;
         function rebuild() {
@@ -302,7 +309,14 @@ export function reader(container, outline, jump, view, download, recognize, pdf)
             };
         }
         rebuild();
-        return {hosts,renderMark:node=>mark(node,jump),rebuildHeadings() {
+        return {hosts,makeScope:build,bindScope(el,node) {
+            el.dataset.block=node.ID;
+            if (node.Type==="NodeListItem" && node.ListData?.Typ===3) {
+                el.querySelector(":scope > input[type=checkbox]")?.remove();
+                taskMarker(el,node,toggle);
+                el.prepend(el.lastChild);
+            }
+        },renderMark:node=>mark(node,jump),rebuildHeadings() {
             headings.length=0;
             for (const h of container.querySelectorAll("h1,h2,h3,h4,h5,h6")) headings.push(h);
             rebuild();

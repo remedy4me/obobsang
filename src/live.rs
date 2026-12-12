@@ -5,11 +5,14 @@ use crate::{Error, Result, Store, blocks::Edit, paragraph, siyuan};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+type Scope = (String, Option<String>, Option<u64>);
+
 #[derive(Debug, Deserialize)]
 pub struct Line {
     path: Vec<usize>,
     id: Option<String>,
     level: Option<u8>,
+    scope: Option<Vec<Scope>>,
     parts: Vec<(String, Option<String>, Option<String>)>,
 }
 
@@ -18,6 +21,7 @@ pub struct Saved {
     pub revision: i64,
     pub body: String,
     pub ids: Vec<Option<String>>,
+    pub parents: Vec<Vec<String>>,
 }
 
 fn mismatch() -> Error {
@@ -54,6 +58,28 @@ fn paragraph_at<'a>(root: &'a Value, path: &[usize]) -> Result<&'a Value> {
     Ok(node)
 }
 
+fn scope_ids(root: &Value, line: &Line) -> Result<Vec<String>> {
+    let Some(expected) = line.scope.as_ref() else {
+        return Ok(Vec::new());
+    };
+    if line.path.len() != expected.len() + 1 {
+        return Err(mismatch());
+    }
+    let mut current = root;
+    let mut result = Vec::new();
+    for (&at, (kind, id, list_type)) in line.path.iter().zip(expected) {
+        current = current["Children"].get(at).ok_or_else(mismatch)?;
+        let actual = current["ID"].as_str().ok_or_else(mismatch)?;
+        if current["Type"] != *kind
+            || id.as_ref().is_some_and(|v| v != actual)
+            || list_type.is_some_and(|t| t != current["ListData"]["Typ"].as_u64().unwrap_or(0))
+        {
+            return Err(mismatch());
+        }
+        result.push(actual.to_owned());
+    }
+    Ok(result)
+}
 fn visible(node: &Value) -> Result<String> {
     let text = match node["Type"].as_str() {
         Some("NodeText") => node["Data"].as_str().unwrap_or_default().to_string(),
@@ -153,6 +179,9 @@ pub(crate) fn check(root: &Value, edit: &Edit) -> Result<()> {
         Edit::FormatRange { parent, .. } => {
             paragraph_at(root, parent)?;
         }
+        Edit::Outline { path, .. } => {
+            paragraph_at(root, path)?;
+        }
         Edit::PasteRich { insertion } => {
             paragraph_at(root, &insertion.path)?;
         }
@@ -177,17 +206,23 @@ impl Store {
         if lines.is_empty() || lines.len() > 4096 {
             return Err(mismatch());
         }
-        let (revision, (ids, body)) = self.edit_with(id, revision, edits, true, |root, body| {
-            let ids = lines
-                .iter()
-                .map(|line| verify(root, line))
-                .collect::<Result<Vec<_>>>()?;
-            Ok((ids, body.to_owned()))
-        })?;
+        let (revision, (ids, body, parents)) =
+            self.edit_with(id, revision, edits, true, |root, body| {
+                let ids = lines
+                    .iter()
+                    .map(|line| verify(root, line))
+                    .collect::<Result<Vec<_>>>()?;
+                let parents = lines
+                    .iter()
+                    .map(|line| scope_ids(root, line))
+                    .collect::<Result<_>>()?;
+                Ok((ids, body.to_owned(), parents))
+            })?;
         Ok(Saved {
             revision,
             body,
             ids,
+            parents,
         })
     }
 }

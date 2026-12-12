@@ -31,7 +31,7 @@
 <div id="richTitle" hidden></div>
 <input id="title" aria-label="笔记标题" placeholder="无标题" maxlength="1000">
 <div class="row"><div id="meta"></div><div><select id="headings" aria-label="文档大纲" hidden></select><button hidden id="liveOpen" title="也可双击正文中的段落或标题">直接编辑</button><button id="flatten" hidden>编辑纯文本</button><input type="file" id="attachment" hidden><button id="insertDatabase" aria-haspopup="dialog" hidden>插入数据库</button><button id="attach">附件</button><button id="editTitle" hidden>标题格式</button><button id="attributes">属性</button><button id="blocks">块编辑</button><button id="sy">导出当前 .sy</button></div></div>
-<div id="liveTools" title="Enter 分段 · Shift+Enter 换行 · 段首退格合并 · Esc 完成" role="toolbar" aria-label="正文编辑" hidden>
+<div id="liveTools" title="Enter 分段或拆项 · 空尾项回车退出 · Tab 缩进列表 · Shift+Tab 提级 · Shift+Enter 换行 · Esc 完成" role="toolbar" aria-label="正文编辑" hidden>
 <button data-style="strong" title="加粗 Ctrl / ⌘ + B"><strong>粗体</strong></button>
 <button data-style="em" title="斜体 Ctrl / ⌘ + I"><em>斜体</em></button>
 <button data-style="u" title="下划线 Ctrl / ⌘ + U"><u>下划线</u></button>
@@ -39,12 +39,21 @@
 <button data-style="mark">高亮</button>
 <button data-style="code">代码</button>
 <button data-style="clear">清除格式</button>
+<button id="liveStructure" aria-expanded="false" aria-controls="liveStructureTools" title="转换当前段落或调整列表层级">列表与引述</button>
 <button id="liveSelect" aria-pressed="false" title="暂停输入并拖选连续段落，可复制、剪切、设置格式或粘贴。Esc 返回输入。">跨段选择</button>
 <button id="liveReplace" hidden>替换选区</button>
 <button id="livePasteMode" title="切换复制和粘贴格式：自动、Markdown、纯文本">剪贴板 · 自动</button>
 <button id="liveUndo" title="撤销 Ctrl / ⌘ + Z">撤销</button>
 <button id="liveRedo" title="重做 Ctrl / ⌘ + Shift + Z">重做</button>
 <button id="liveDone" title="保存并退出正文编辑 Esc">完成</button>
+<div id="liveStructureTools" role="group" aria-label="当前段落的结构" hidden>
+<button data-outline="bullet" title="段首输入 - 和空格">无序列表</button>
+<button data-outline="number" title="段首输入 1. 和空格">有序列表</button>
+<button data-outline="task" title="段首输入 [ ] 和空格">任务列表</button>
+<button data-outline="quote" title="段首输入 &gt; 和空格">引述</button>
+<button data-outline="indent" title="Tab">缩进</button>
+<button data-outline="outdent" title="Shift+Tab">提级</button>
+</div>
 </div>
 <div id="liveFailure" role="alert" hidden>
 <span id="liveReason"></span>

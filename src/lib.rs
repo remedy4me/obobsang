@@ -34,6 +34,7 @@ pub mod ocr_cache;
 pub mod ocr_engine;
 mod ocr_links;
 pub mod organize;
+pub mod outline_edit;
 pub mod package;
 mod paragraph;
 pub mod pdf;
