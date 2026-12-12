@@ -15,6 +15,8 @@ mod daily;
 mod docs;
 mod dom;
 pub(crate) mod fulltext;
+mod heading;
+mod inspect;
 mod labels;
 mod listing;
 mod navigation;
@@ -27,6 +29,7 @@ mod recent;
 pub mod refs;
 mod search_docs;
 mod tags;
+mod target;
 mod tree;
 pub mod write;
 pub(crate) use counts::document_stat;
@@ -59,9 +62,9 @@ impl Store {
                 "/api/ref/getBacklinkDoc"
                 | "/api/ref/getBackmentionDoc"
                 | "/api/ref/getGlobalBacklinkContexts" => self.2.contexts(&tx, path, body),
-                "/api/ref/getBacklink2" | "/api/ref/getGlobalBacklinks" => {
-                    self.2.backlinks(&tx, path, body)
-                }
+                "/api/ref/getBacklinkDatabases"
+                | "/api/ref/getBacklink2"
+                | "/api/ref/getGlobalBacklinks" => self.2.backlinks(&tx, path, body),
                 "/api/search/searchRefBlock" => self.2.ref_search(&tx, body),
                 "/api/search/fullTextSearchBlock" => {
                     self.2.query(&tx, body, None, &Default::default())
@@ -236,6 +239,21 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     }
     match path {
         BOOKS => return notebooks(db, body),
+        "/api/filetree/getDocCreateTarget"
+        | "/api/filetree/getDocCreateSavePath"
+        | "/api/filetree/getRefCreateSavePath"
+        | "/api/filetree/getShorthandSavePath"
+        | "/api/filetree/planDocCreate" => return target::query(db, path, body),
+        "/api/block/checkBlockRef"
+        | "/api/block/getDOMText"
+        | "/api/block/getRefIDsByFileAnnotationID"
+        | "/api/block/getOrderedListContinueStart" => return inspect::query(db, path, body),
+        "/api/block/getHeadingChildrenDOM"
+        | "/api/block/getHeadingFoldTransaction"
+        | "/api/block/getHeadingDeleteTransaction"
+        | "/api/block/getHeadingInsertTransaction"
+        | "/api/block/getHeadingLevelTransaction"
+        | "/api/block/getDocHeadingLevelTransaction" => return heading::query(db, path, body),
         route if route.starts_with("/api/av/") => return av::query(db, &route[8..], body),
         "/api/filetree/getDoc" => return page::query(db, body),
         "/api/block/getBlockDOM"

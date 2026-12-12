@@ -696,3 +696,13 @@ pub(crate) fn render_page(
     }
     Ok(renderer.html)
 }
+
+/// Heading previews expose a single semantic parent for the entire section,
+/// including deeper subheadings. This attribute is never saved into the AST.
+pub(crate) fn render_section(nodes: &[Value], parent: Option<&str>) -> Result<String> {
+    let mut renderer = Renderer::default();
+    for (i, node) in nodes.iter().enumerate() {
+        renderer.block(node, Some(i + 1), 0, if i == 0 { None } else { parent })?;
+    }
+    Ok(renderer.html)
+}

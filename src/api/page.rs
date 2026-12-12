@@ -84,7 +84,7 @@ fn parent_heading(pos: Position<'_>) -> Option<&str> {
         .map(id)
 }
 
-fn hidden(nodes: &[Value]) -> Vec<Option<&str>> {
+pub(super) fn hidden(nodes: &[Value]) -> Vec<Option<&str>> {
     let mut folds = Folds::default();
     nodes.iter().map(|n| folds.advance(n)).collect()
 }

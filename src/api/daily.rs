@@ -14,7 +14,7 @@ fn failure(msg: String) -> Error {
 }
 // The original parses the date before looking up the notebook. Keep its
 // distinctions between syntax errors, impossible dates and the year zero.
-fn day(db: &Connection, raw: &Value) -> Result<(i64, String)> {
+pub(super) fn day(db: &Connection, raw: &Value) -> Result<(i64, String)> {
     let s = if raw.is_null() {
         ""
     } else {

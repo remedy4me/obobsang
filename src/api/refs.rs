@@ -167,7 +167,12 @@ fn parent_for<'a>(
     (!id(parent).is_empty() && id(parent).len() <= 128).then(|| id(parent))
 }
 
-fn references(db: &Connection, note: i64, api: bool, only: Option<&str>) -> Result<ReferencePage> {
+pub(super) fn references(
+    db: &Connection,
+    note: i64,
+    api: bool,
+    only: Option<&str>,
+) -> Result<ReferencePage> {
     let mut page = ReferencePage::default();
     let mut sources = BTreeMap::<i64, HashMap<String, Destination>>::new();
     let mut stmt = db.prepare_cached(concat!(

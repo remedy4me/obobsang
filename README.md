@@ -442,7 +442,7 @@ target/debug/obobsang-cli serve /path/to/notes.sqlite 0 < /protected/api-token
 
 serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动后输出本机地址。从标准输入首行读取独立的高强度随机令牌（32 至 512 个可打印 ASCII 字符，不含空格）。客户端用 POST 提交 JSON 对象，携带 `Authorization: Token <令牌>`。不接受有 Origin 的请求、非本机 Host 或超过 64 KiB 的请求体。服务不会启动思源内核，也不会写入数据库。只读接口可访问该库中的所有笔记本，请妥善保管令牌。
 
-目前支持以下 86 条只读路径。接口名共用第一列中的前缀。数据库接口限于已授权的本地普通库，详见[读取思源数据库](docs/api-av.md)。
+目前支持以下 102 条只读路径。标题事务和[文档创建规划](docs/api-doc.md)仅返回预览。接口名共用第一列中的前缀。数据库接口限于已授权的本地普通库，详见[读取思源数据库](docs/api-av.md)。
 
 | 前缀 | 接口名 |
 |---|---|
@@ -460,6 +460,10 @@ serve 仅在明确启动时监听 127.0.0.1。端口 0 由系统分配，启动�
 | `/api/filetree/` | `getPathByID`、`getHPathByID`、`getFullHPathByID`、`getHPathByPath`、`getHPathsByPaths`、`getIDsByHPath`、`getDocPaths` |
 | `/api/filetree/` | `listDocsByPath`、`listDocTreeRange`、`locateDocTreeItem`、`searchDocs`、`getPinnedDocs` |
 | `/api/filetree/` | `listDocTree`、`resolveDocPath`、`getDailyNoteInfo`、`getDoc` |
+| `/api/filetree/` | `getDocCreateTarget`、`getRefCreateSavePath`、`getDocCreateSavePath`、`getShorthandSavePath`、`planDocCreate` |
+| `/api/ref/` | `getBacklinkDatabases` |
+| `/api/block/` | `getHeadingChildrenDOM`、`getHeadingDeleteTransaction`、`getHeadingInsertTransaction`、`getHeadingFoldTransaction`、`getHeadingLevelTransaction`、`getDocHeadingLevelTransaction` |
+| `/api/block/` | `getOrderedListContinueStart`、`getRefIDsByFileAnnotationID`、`checkBlockRef`、`getDOMText` |
 | `/api/lute/` | `spinBlockDOM` |
 | `/api/block/` | `getBlockDOM`、`getBlockDOMs`、`getBlockDOMWithEmbed`、`getBlockDOMsWithEmbed` |
 | `/api/block/` | `checkBlockExist`、`checkBlocksExist`、`getBlockInfo`、`getBlockKramdown`、`getBlockKramdowns` |

@@ -296,3 +296,88 @@ pub(super) fn query(db: &Connection, op: &str, v: &Value) -> Result<Value> {
     };
     checked(result)
 }
+
+/// A custom-avs attribute alone does not establish a binding. Check that
+/// the matching source is still a non-detached primary row in this scope.
+pub(super) fn backlink_databases(
+    db: &Connection,
+    origin: &str,
+    mut owners: std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+    selected: Option<&str>,
+) -> Result<Value> {
+    if let Some(chosen) = selected {
+        owners.entry(chosen.into()).or_default();
+    }
+    if owners.is_empty() {
+        return Ok(json!([]));
+    }
+    let book = super::paths::notebook(db, origin)?;
+    let workspace: i64 =
+        db.query_row("SELECT workspace FROM books WHERE id=?", [book.row], |r| {
+            r.get(0)
+        })?;
+    let catalog = Catalog::read(db)?;
+    let mut result = vec![];
+    let mut budget = 64usize << 20;
+    let mut remaining = MAX;
+    for (key, blocks) in owners {
+        if !catalog
+            .entries
+            .get(&key)
+            .is_some_and(|c| c.iter().all(|b| b.workspace == workspace))
+        {
+            continue;
+        }
+        let Some(view) = catalog.visible(db, &key, &mut budget)? else {
+            continue;
+        };
+        if selected != Some(&key)
+            && !rows(&view.primary()?["values"]).iter().any(|cell| {
+                cell["isDetached"] != true && blocks.contains(text(&cell["block"]["id"]))
+            })
+        {
+            continue;
+        }
+        let fields = view.fields().iter().map(|f| &f["key"]).collect::<Vec<_>>();
+        let result_item = json!({"id":key,"name":view.name(),"keys":fields});
+        remaining = remaining
+            .checked_sub(result_item.to_string().len())
+            .ok_or(LIMIT)?;
+        result.push(result_item);
+    }
+    result.sort_by(|a, b| text(&a["name"]).cmp(text(&b["name"])));
+    Ok(Value::Array(result))
+}
+
+/// Batch deletion checks share a single carrier scan and resource budget.
+pub(super) fn surviving_carrier(
+    db: &Connection,
+    bindings: &std::collections::HashSet<(String, String)>,
+    deleted: &std::collections::HashSet<String>,
+    whole: &std::collections::HashSet<i64>,
+) -> Result<bool> {
+    if bindings.is_empty() {
+        return Ok(false);
+    }
+    let catalog = Catalog::read(db)?;
+    let mut budget = 64usize << 20;
+    let mut scope = db.prepare_cached(
+        "SELECT 1 FROM books source JOIN books dest ON source.workspace=dest.workspace
+         WHERE source.source_path=? AND dest.source_path=?",
+    )?;
+    for (key, folder) in bindings {
+        let Some(av) = catalog.get(db, key, &mut budget)? else {
+            continue;
+        };
+        for carrier in av.carriers {
+            if !deleted.contains(&carrier.id)
+                && scope.exists((folder, &carrier.book))?
+                && let Some((row, _)) = super::paths::find(db, &carrier.id, None)?
+                && !whole.contains(&row)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}

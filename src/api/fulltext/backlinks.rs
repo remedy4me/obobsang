@@ -578,6 +578,56 @@ impl Cache {
         path: &str,
         v: &Value,
     ) -> Result<Value> {
+        if path.ends_with("getBacklinkDatabases") {
+            let id = required_string(v, "id")?;
+            if !valid(id) {
+                return Err(Error::Invalid("invalid block ID"));
+            }
+            let mut input = v.clone();
+            input["sort"] = json!(1);
+            if v.get("containChildren").is_none() {
+                input["containChildren"] = json!(true);
+            }
+            let selected = v["sourceFilter"]["database"]["avID"]
+                .as_str()
+                .filter(|s| valid(s));
+            if let Some(filter) = input["sourceFilter"].as_object_mut() {
+                filter.remove("database");
+            }
+            let q = Request::parse(&input, true)?;
+            let signal = Signal::default();
+            return self.with_index(source, &signal, |db| {
+                let hits = Matches::collect(db, &q, &signal)?;
+                if hits.origin.is_empty()
+                    || v["notebook"]
+                        .as_str()
+                        .is_some_and(|b| !b.is_empty() && b != hits.origin)
+                {
+                    return Ok(json!([]));
+                }
+                let mut owners = BTreeMap::<String, BTreeSet<String>>::new();
+                let mut read = db.prepare_cached(
+                    "SELECT b.id,json_extract(b.ial,'$.custom-avs') FROM blocks source
+                     JOIN blocks b ON b.note=source.note AND (b.id=source.id OR b.id=source.owner)
+                     WHERE source.note=? AND source.id=? AND instr(b.ial,'custom-avs')>0",
+                )?;
+                for hit in hits.links {
+                    let mut rows = read.query((hit.doc.note, &hit.id))?;
+                    while let Some(row) = rows.next()? {
+                        let Some(avs) = row.get::<_, Option<String>>(1)? else {
+                            continue;
+                        };
+                        for key in avs.split(',').filter(|s| valid(s)) {
+                            if owners.len() >= 500 {
+                                return Err(LARGE);
+                            }
+                            owners.entry(key.into()).or_default().insert(row.get(0)?);
+                        }
+                    }
+                }
+                crate::api::av::backlink_databases(source, &hits.origin, owners, selected)
+            });
+        }
         let global = path.ends_with("getGlobalBacklinks");
         if !global && v["id"].is_null() {
             return Ok(Value::Null);

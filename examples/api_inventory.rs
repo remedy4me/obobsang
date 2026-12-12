@@ -133,6 +133,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let body = match *path {
+            "/api/filetree/getDocCreateTarget" => json!({"notebook":book,"purpose":"document"}),
+            "/api/filetree/getRefCreateSavePath"
+            | "/api/filetree/getDocCreateSavePath"
+            | "/api/filetree/getShorthandSavePath" => json!({"notebook":book}),
+            "/api/filetree/planDocCreate" => {
+                json!({"notebook":book,"purpose":"reference","id":"20261212000000-test013","contextID":root,"title":"拟建"})
+            }
+            "/api/block/getHeadingChildrenDOM"
+            | "/api/block/getHeadingDeleteTransaction"
+            | "/api/block/getHeadingInsertTransaction" => json!({"id":heading}),
+            "/api/block/getHeadingFoldTransaction" => json!({"id":heading,"scope":"siblings"}),
+            "/api/block/getHeadingLevelTransaction" => json!({"ids":[heading],"level":2}),
+            "/api/block/getDocHeadingLevelTransaction" => json!({"id":root,"source":1,"target":2}),
+            "/api/block/getOrderedListContinueStart"
+            | "/api/block/getRefIDsByFileAnnotationID"
+            | "/api/ref/getBacklinkDatabases" => json!({"id":block}),
+            "/api/block/checkBlockRef" => json!({"ids":[block],"exactIDs":[block]}),
             "/api/av/getAttributeView" | "/api/av/getAttributeViewPrimaryKeyValues" => {
                 json!({"id":av})
             }
@@ -171,7 +188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/block/getBlockDOMs" | "/api/block/getBlockDOMsWithEmbed" => {
                 json!({"ids":[heading, block]})
             }
-            "/api/lute/spinBlockDOM" => {
+            "/api/block/getDOMText" | "/api/lute/spinBlockDOM" => {
                 let block = store.api("/api/block/getBlockDOM", &json!({"id":block}));
                 json!({"dom":block["data"]["dom"]})
             }
