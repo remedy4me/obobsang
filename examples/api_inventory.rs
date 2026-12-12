@@ -122,6 +122,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/api/filetree/resolveDocPath" => {
                 json!({"notebook":book,"start":{"kind":"root"},"segments":["样本","子项"]})
             }
+            "/api/block/getBlockDOM" | "/api/block/getBlockDOMWithEmbed" => json!({"id":heading}),
+            "/api/block/getBlockDOMs" | "/api/block/getBlockDOMsWithEmbed" => {
+                json!({"ids":[heading, block]})
+            }
+            "/api/lute/spinBlockDOM" => {
+                let block = store.api("/api/block/getBlockDOM", &json!({"id":block}));
+                json!({"dom":block["data"]["dom"]})
+            }
             "/api/graph/getGraph" => json!({"conf":{"dailyNote":true}}),
             "/api/graph/getLocalGraph" => json!({"id":root,"conf":{"type":{"paragraph":true}}}),
             "/api/ref/getBacklink2" => json!({"id":root,"k":"","mk":""}),

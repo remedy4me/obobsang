@@ -11,6 +11,7 @@ mod children;
 mod counts;
 mod daily;
 mod docs;
+mod dom;
 pub(crate) mod fulltext;
 mod labels;
 mod listing;
@@ -229,6 +230,13 @@ fn route(db: &Connection, path: &str, body: &Value) -> Result<Value> {
     }
     match path {
         BOOKS => return notebooks(db, body),
+        "/api/block/getBlockDOM"
+        | "/api/block/getBlockDOMs"
+        | "/api/block/getBlockDOMWithEmbed"
+        | "/api/block/getBlockDOMsWithEmbed"
+        | "/api/lute/spinBlockDOM" => {
+            return dom::query(db, path, body);
+        }
         "/api/notebook/getNotebookConf" | "/api/notebook/getNotebookInfo" => {
             return notebook::query(db, path, body);
         }

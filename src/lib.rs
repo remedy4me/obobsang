@@ -4,6 +4,7 @@ pub mod assets;
 pub mod attributes;
 pub mod av;
 pub mod backup;
+pub mod block_dom;
 pub mod blocks;
 pub mod book_state;
 pub mod cards;

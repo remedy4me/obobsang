@@ -167,6 +167,11 @@ CASES = [
     *by_id("block/getBlockIndex", DOC, P1, H1, P3, P5, CP),
     ("block/getBlocksIndexes", {"ids": [P1, H1, P2, H2, P3, H3, P4, H1B, P5, CP]}),
     *by_id("block/getDocBlocksOrders", DOC, CHILD),
+    *by_id("block/getBlockDOM", H1, P2, P3, H3, "?"),
+    *by_id("block/getBlockDOMWithEmbed", H1, P2),
+    ("block/getBlockDOMs", {"ids": [P2, H1, H2, H1, "?"]}),
+    ("block/getBlockDOMsWithEmbed", {"ids": [H1, P3]}),
+    ("lute/spinBlockDOM", {"dom": "from-native-heading"}),
     *by_id("block/getBlockSiblingID", DOC, P1, H2, P3, P5, CP),
     *by_id("block/getHeadingChildrenIDs", H1, H2, H3, H1B),
     *by_id("block/getChildBlocks", DOC, CHILD, H1, H2, P1),
@@ -472,6 +477,9 @@ def compare(base, cli, db, request=None):
         # unrelated token is also present in CASES to exercise stale=true.
         resume = endpoint == "filetree/listDocTreeRange" and body.get("offset") == 1
         native_body, rust_body = body, body
+        if endpoint == "lute/spinBlockDOM" and body["dom"] == "from-native-heading":
+            dom = post(base, "block/getBlockDOM", {"id": H1})["data"]["dom"]
+            native_body = rust_body = {"dom": dom}
         if resume:
             native_body = dict(body, revision=root_revision[0])
             rust_body = dict(body, revision=root_revision[1])
@@ -537,6 +545,16 @@ def compare(base, cli, db, request=None):
                 for payload in (native, result):
                     if isinstance(payload.get("data"), list):
                         payload["data"].sort(key=json.dumps)
+            if endpoint.startswith("block/getBlockDOM") or endpoint == "lute/spinBlockDOM":
+                # Go iterates attribute maps in arbitrary order. Compare parsed
+                # tags, attributes, values and text after the exact CLI/HTTP check.
+                from dom_tokens import DOM
+                for payload in (native, result):
+                    data = payload.get("data")
+                    if isinstance(data, dict):
+                        for name, value in data.items():
+                            if isinstance(value, str) and value.startswith("<div "):
+                                data[name] = DOM(value).parts
             problems.extend(differences(native, result))
         if problems:
             failed += 1
