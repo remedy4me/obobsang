@@ -343,6 +343,15 @@ enum Action {
     Links {
         id: i64,
     },
+    AddWorkspaceBook {
+        workspace: i64,
+        name: String,
+    },
+    RenameBook {
+        book: i64,
+        expected: String,
+        name: String,
+    },
     AddBook {
         name: String,
     },
@@ -777,6 +786,22 @@ fn run(
         Action::UndoTags { token } => json!(store.undo_tags(&token)?),
         Action::Markers { book, tags } => json!(store.markers(book, tags)?),
         Action::Books => json!(store.books()?),
+        Action::AddWorkspaceBook { workspace, name } => {
+            json!(store.add_workspace_book(workspace, &name)?)
+        }
+        Action::RenameBook {
+            book,
+            expected,
+            name,
+        } => match store.rename_book(book, &expected, &name) {
+            Err(obobsang::Error::Conflict) => {
+                return Err(obobsang::Error::Invalid(
+                    "其他窗口已修改笔记本名称，请重新打开改名窗口",
+                )
+                .into());
+            }
+            result => json!(result?),
+        },
         Action::AddBook { name } => json!(store.add_book(&name)?),
         Action::List {
             book,
@@ -1104,6 +1129,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_relation_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/notebook_desktop.js"))
                     .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }

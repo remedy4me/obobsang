@@ -21,10 +21,14 @@ import {blockEditor} from "./blocks.js";
 const $ = id => document.getElementById(id);
 const win = window.__TAURI__.window.getCurrentWindow();
 const changes = new BroadcastChannel("obobsang-local");
-const mutations = new Set(["apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","workspace","import","add_book"]);
+const bookChanges = new Set(["workspace","add_book","add_workspace_book","rename_book"]);
+const mutations = new Set([...bookChanges,"apply_tags","undo_tags","import_launch","set_database_view","import_text","save_attributes","edit_title","ocr_save","daily","edit","move","restore","save","trash","create","import"]);
 async function api(op, args = {}) {
     const result = await window.__TAURI__.core.invoke("dispatch", {action: {op, ...args}});
-    if (mutations.has(op)) changes.postMessage({id:args.id, subtree:["move","apply_tags","undo_tags"].includes(op), books:op === "workspace" || op === "add_book"});
+    if (mutations.has(op)) changes.postMessage({
+        id:op === "rename_book" ? result : args.id,
+        subtree:["move","apply_tags","undo_tags"].includes(op), books:bookChanges.has(op)
+    });
     return result;
 }
 function updateWindowTitle() {
@@ -122,8 +126,12 @@ function item(title, detail, action) {
 
 async function loadBooks(selected) {
     books = await api("books");
+    // A broadcast may finish after the user has picked a different book.
+    if (selected === undefined) selected = selectedBook();
     $("book").replaceChildren(new Option("全部笔记", ""), ...books.map(b => new Option(b.name, b.id)));
     $("book").value = selected || "";
+    if (note) updateMeta();
+    $("renameBook").hidden = !selectedBook();
 }
 
 const preview = installPreview(api);
@@ -200,9 +208,9 @@ function toggleTask(block, checked) {
     });
 }
 
-async function show(id) {
+async function show(id, snapshot) {
     finder.reset();
-    note = id ? await api("get", {id}) : null;
+    note = id ? snapshot ?? await api("get", {id}) : null;
     updateWindowTitle();
     pages.reset();
     $("body").hidden = false;
@@ -249,10 +257,25 @@ async function show(id) {
     $("attributes").hidden = $("blocks").hidden = $("attach").hidden = note.trash;
     $("graph").hidden = $("history").hidden = note.trash;
     $("remove").textContent = note.trash ? "恢复笔记" : "移到回收站";
-    $("meta").textContent = books.find(b => b.id === note.book)?.name +
-        (note.structured ? "　/　块文档" : "　/　Markdown");
+    updateMeta();
     updateCount();
     preview.sync();
+}
+
+function updateMeta() {
+    $("meta").textContent = books.find(b => b.id === note.book)?.name +
+        (note.structured ? "　/　块文档" : "　/　Markdown");
+}
+
+async function showRenamedRoot(current) {
+    if (current.revision === note.revision) return;
+    if (dirty) return notify("笔记本的根文档已更新。未保存的编辑已保留。");
+    const readerTop = $("reader").scrollTop, bodyTop = $("body").scrollTop;
+    const {selectionStart,selectionEnd,selectionDirection} = $("body");
+    await show(current.id,current);
+    $("body").setSelectionRange(selectionStart,selectionEnd,selectionDirection);
+    $("body").scrollTop = bodyTop;
+    $("reader").scrollTop = readerTop;
 }
 
 async function refresh(reset = false) {
@@ -260,6 +283,7 @@ async function refresh(reset = false) {
     const selected = books.find(book => book.id === params.book);
     $("localSync").hidden = $("cards").hidden = $("templates").hidden = !selected?.workspace || trash;
     $("tools").hidden = !selected || trash;
+    $("renameBook").hidden = !selected;
     $("resources").textContent = selected?.workspace ? "资源与导出" : "导出";
     $("move").disabled = !note || note.book !== params.book;
     $("outline").textContent = treeMode ? "最近编辑" : "目录";
@@ -360,7 +384,10 @@ $("search").onkeydown = event => {
         focusBlock(target.block);
     });
 };
-$("book").onchange = () => transition(() => {limit = 100; return refresh(true);});
+$("book").onchange = () => {
+    $("renameBook").hidden = !selectedBook();
+    transition(() => {limit = 100; return refresh(true);});
+};
 $("trash").onclick = () => transition(() => {
     trash = !trash;
     $("search").value = "";
@@ -372,50 +399,119 @@ $("remove").onclick = () => transition(async () => {
     await api("trash", {...identity(), trash: !note.trash});
     await refresh(true);
 });
-$("cancel").onclick = () => $("dialog").close();
+const panel = $("dialog");
+$("cancel").onclick = () => { if (!panel.inert) panel.close(); };
+panel.oncancel = event => { if (panel.inert) event.preventDefault(); };
 function dialog(history) {
+    if (panel.open) return false;
     $("heading").textContent = history ? "选择要恢复的版本" : "新建笔记本";
     $("name").hidden = $("confirm").hidden = history;
     $("name").value = "";
     $("name").placeholder = "笔记本名称";
-    $("name").maxLength = 80;
+    $("name").setAttribute("aria-label","笔记本名称");
+    $("name").removeAttribute("maxlength");
     $("confirm").textContent = "创建";
-    $("confirm").dataset.action = "book";
     $("versions").replaceChildren();
+    $("dialogError").textContent = "";
     $("dialogError").hidden = true;
-    $("dialog").showModal();
+    panel.querySelector("form").onsubmit = event => event.preventDefault();
+    panel.showModal();
+    return true;
 }
-$("add").onclick = () => dialog(false);
-$("confirm").onclick = event => {
-    event.preventDefault();
-    if ($("confirm").dataset.action === "workspace") {
-        const path = $("name").value.trim();
-        if (!path || $("confirm").disabled) return;
-        $("confirm").disabled = true;
-        $("confirm").textContent = "正在导入…";
-        transition(async () => {
-            const stats = await api("workspace", {path});
-            $("dialog").close();
-            resetView();
-            treeMode = true;
-            await loadBooks(stats.books[0]);
-            await refresh(true);
-            notify(`已导入 ${stats.books.length} 个笔记本、${stats.notes} 份文档和 ${stats.files} 个资源文件`);
-        }).finally(() => {
-            $("confirm").disabled = false;
-            $("confirm").textContent = "导入副本";
-        });
-        return;
+
+function bookDialog(mode) {
+    // Keep the original id/name pair even if another window updates books.
+    const selected = books.find(book => book.id === selectedBook());
+    const rename = mode === "rename";
+    const importing = mode === "workspace";
+    if ((rename && !selected) || !dialog(false)) return;
+    const input = $("name"), confirm = $("confirm");
+    const help = document.createElement("p");
+    help.className = "book-help";
+    let scope;
+    const copy = "只修改导入的工作空间副本，影响当前版本的导出。原始目录和原始文件快照保持不变。";
+    if (importing) {
+        $("heading").textContent = "导入思源工作空间或笔记本";
+        help.textContent = "请输入可信的本地目录绝对路径。导入未加密文档、附件及视图数据的副本，不修改源目录。";
+        input.placeholder = "工作空间 / data / 笔记本目录";
+        input.setAttribute("aria-label","工作空间或笔记本路径");
+        input.maxLength = 4096;
+        confirm.textContent = "导入副本";
+    } else if (rename) {
+        $("heading").textContent = "重命名笔记本";
+        help.textContent = "当前笔记本「" + selected.name + "」。" + (selected.workspace ? copy : "修改本机的独立笔记本名称。") +
+            "如有与笔记本 ID 相同的根文档，其普通标题也会同步更新。";
+        input.value = selected.name;
+        confirm.textContent = "保存名称";
+    } else {
+        help.textContent = "新建独立的本地笔记本。";
+        if (selected?.workspace) {
+            scope = document.createElement("select");
+            scope.id = "bookScope";
+            scope.setAttribute("aria-label","新建位置");
+            scope.append(new Option("本地独立笔记本","local"),new Option("在同一工作空间副本中新建","workspace"));
+            const update = () => {
+                help.textContent = scope.value === "workspace" ?
+                    "与「" + selected.name + "」位于同一工作空间。" + copy :
+                    "独立保存在本机，不加入「" + selected.name + "」所在的工作空间副本。";
+            };
+            scope.onchange = update;
+            update();
+            $("versions").append(scope);
+        }
     }
-    const name = $("name").value;
-    transition(async () => {
-        const id = await api("add_book", {name});
-        $("dialog").close();
-        resetView();
-        await loadBooks(id);
-        await refresh(true);
-    });
-};
+    $("versions").append(help);
+    input.focus();
+    if (rename) input.select();
+
+    panel.querySelector("form").onsubmit = event => {
+        event.preventDefault();
+        if (!panel.open || panel.inert) return;
+        const value = input.value.trim();
+        const sameWorkspace = scope?.value === "workspace";
+        const label = confirm.textContent;
+        panel.inert = confirm.disabled = true;
+        panel.setAttribute("aria-busy","true");
+        confirm.textContent = importing ? "正在导入…" : "正在保存…";
+        $("dialogError").hidden = true;
+        transition(async () => {
+            if ((rename || sameWorkspace) && selectedBook() !== selected.id)
+                throw Error("所选笔记本已切换，请取消后重新打开。");
+            let stats, id, rootId;
+            if (importing) {
+                if (!value) throw Error("请输入工作空间或笔记本路径。");
+                stats = await api("workspace",{path:value});
+                id = stats.books[0];
+            } else if (rename) {
+                rootId = await api("rename_book",{book:selected.id,expected:selected.name,name:value});
+            } else {
+                id = sameWorkspace ? await api("add_workspace_book",{workspace:selected.workspace,name:value})
+                    : await api("add_book",{name:value});
+            }
+            // A committed operation must not be offered for retry on refresh failure.
+            try {
+                if (note && note.id === rootId) await showRenamedRoot(await api("get",{id:rootId}));
+                await loadBooks(id);
+                if (!rename) {
+                    resetView();
+                    if (importing) treeMode = true;
+                }
+                await refresh(!rename);
+                if (stats) notify(`已导入 ${stats.books.length} 个笔记本、${stats.notes} 份文档和 ${stats.files} 个资源文件`);
+            } catch (error) {
+                notify("笔记本已保存，刷新失败，请重新打开窗口。" + String(error));
+            }
+            panel.close();
+        }).finally(() => {
+            panel.inert = confirm.disabled = false;
+            panel.setAttribute("aria-busy","false");
+            confirm.textContent = label;
+        });
+    };
+}
+$("add").onclick = () => bookDialog("add");
+$("renameBook").onclick = () => bookDialog("rename");
+$("workspace").onclick = () => bookDialog("workspace");
 $("links").onclick = () => transition(async () => {
     const result = await api("references", identity());
     openReferences(result, jumpToBlock);
@@ -424,7 +520,7 @@ $("history").onclick = () => transition(async () => {
     const key = identity();
     const versions = await api("history", key);
     if (!versions.length) return notify("还没有历史版本");
-    dialog(true);
+    if (!dialog(true)) return;
     for (const v of versions) {
         $("versions").append(item(v.title, date(v.updated) + " · #" + v.revision, () => {
             $("dialog").close();
@@ -482,6 +578,11 @@ queue(async () => {
     await win.onCloseRequested(event => {
         event.preventDefault();
         if (document.querySelector('dialog[aria-busy="true"]')) return;
+        if (panel.open && !$("name").hidden) {
+            $("dialogError").hidden = false;
+            $("dialogError").textContent = "请先完成或取消笔记本操作。";
+            return;
+        }
         if ($("tagManager")?.open) {
             $("tagError").textContent = "请先关闭标签管理。";
             return;
@@ -598,15 +699,6 @@ function tree(rows, select) {
     return list;
 }
 const collapsed = new Set();
-$("workspace").onclick = () => {
-    dialog(false);
-    $("heading").textContent = "导入思源工作空间或笔记本";
-    $("versions").textContent = "请输入可信的本地目录绝对路径。导入未加密文档、附件及视图数据的副本，不修改源目录。";
-    $("name").placeholder = "工作空间 / data / 笔记本目录";
-    $("name").maxLength = 4096;
-    $("confirm").textContent = "导入副本";
-    $("confirm").dataset.action = "workspace";
-};
 $("outline").onclick = () => transition(async () => {
     treeMode = !treeMode;
     $("search").value = "";
@@ -643,7 +735,7 @@ $("move").onclick = () => transition(async () => {
     };
     picker.onchange = () => queue(render);
     await render();
-    dialog(true);
+    if (!dialog(true)) return;
     $("heading").textContent = "移动文档及其子文档";
     $("versions").append(picker, targets);
 });
@@ -657,11 +749,12 @@ $("templates").onclick = () => transition(async () => {
     const book = selectedBook();
     const files = await api("templates", {book});
     if (!files.length) return notify("此工作空间未导入 Markdown 模板");
-    dialog(true);
+    if (!dialog(true)) return;
     $("heading").textContent = "选择模板";
     for (const file of files) {
-        $("versions").append(item(file.path.slice(10), "预览模板", () => queue(async () => {
+        const entry = item(file.path.slice(10), "预览模板", () => queue(async () => {
             const body = await api("render_template", {book,resource:file.id,note:note?.book === book && !note.trash ? note.id : null});
+            if (!panel.open || !entry.isConnected) return;
             const title = file.path.split("/").pop().replace(/\.md$/i,"");
             const preview = document.createElement("pre");
             preview.className = "template-preview";
@@ -676,13 +769,14 @@ $("templates").onclick = () => transition(async () => {
                     await refresh();
                 });
             }),preview);
-        })));
+        }));
+        $("versions").append(entry);
     }
 });
 $("resources").onclick = () => transition(async () => {
     const book = selectedBook();
     const files = await api("resources", {book});
-    dialog(true);
+    if (!dialog(true)) return;
     $("heading").textContent = "导入的资源 · " + files.length;
     const imported = books.find(b => b.id === book)?.workspace;
     $("versions").append(item("导出当前版本", imported ? "包含同批全部笔记本，排除回收站" : "以思源格式导出所选笔记本", () => {
@@ -759,7 +853,7 @@ $("attachment").onchange = () => {
 
 $("pop").onclick = () => transition(() => window.__TAURI__.core.invoke("open_note", {id:note.id}));
 changes.onmessage = event => queue(async () => {
-    if (event.data.books) await loadBooks(selectedBook());
+    if (event.data.books) await loadBooks();
     if (note && (note.id === event.data.id || event.data.subtree)) {
         const current = await api("get", {id:note.id});
         if (current.revision !== note.revision) {
@@ -769,7 +863,8 @@ changes.onmessage = event => queue(async () => {
                 $("editor").inert = true;
                 try {
                     if (selectedBook() && current.book !== note.book) $("book").value = current.book;
-                    await show(current.id);
+                    if (event.data.books) await showRenamedRoot(current);
+                    else await show(current.id,current);
                     trash = current.trash;
                 } finally {
                     $("editor").inert = false;
@@ -817,7 +912,7 @@ for (const key of ["bookmarks", "tags"]) {
     $(key).onclick = () => transition(async () => {
         const rows = await api("markers", {book:selectedBook(), tags:key === "tags"});
         if (!rows.length) return notify("当前范围暂无" + $(key).textContent);
-        dialog(true);
+        if (!dialog(true)) return;
         $("heading").textContent = $(key).textContent;
         for (const row of rows) {
             $("versions").append(item(row.label, row.title || "无标题", () => {

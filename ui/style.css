@@ -46,7 +46,15 @@ dialog::backdrop{background:#101d1836}
 #tools button,footer button{font-size:12px;padding:6px}
 #versions p{overflow-wrap:anywhere}
 #versions:not(:empty){margin-bottom:12px}
-#dialogError{color:#b04530}
+#dialogError{color:#b04530;overflow-wrap:anywhere}
+#bookTools{gap:4px}
+#book{text-overflow:ellipsis}
+#bookTools button{flex:none;padding:6px;font-size:13px}
+#bookTools #add{font-size:18px}
+#dialog{max-width:94vw;max-height:92vh;overflow:auto}
+#bookScope{width:100%;background:var(--side)}
+#versions .book-help{color:var(--muted);font-size:13px;line-height:1.6;margin:6px 0}
+@media(max-width:440px){#dialog{padding:10px 14px 18px}}
 #blockEditor{width:min(96vw,980px)}
 .split{display:grid;grid-template-columns:35% 1fr;gap:18px;height:60vh}
 #blockList{overflow:auto;background:var(--side);border-radius:8px;padding:6px}

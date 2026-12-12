@@ -520,11 +520,13 @@
                     el("reader").querySelectorAll(".formula-ready math").length === 5 && read(".formula-display math msqrt"));
                 await source(".formula-display", "\\sqrt{z}");
             }
+            const notebookSources = [];
             if (window.testTemplates) {
                 el("workspace").click();
                 input("name", window.testTemplates);
                 el("confirm").click();
-                await wait("template workspace", () => !el("dialog").open && !el("templates").hidden);
+                await wait("template workspace", () => !el("editor").inert && !el("dialog").open && !el("templates").hidden);
+                notebookSources.push(el("book").value);
                 el("templates").click();
                 await wait("template list", () => el("dialog").open && el("versions").innerText.includes("会议.md"));
                 el("versions").querySelector("button").click();
@@ -557,7 +559,8 @@
                 el("workspace").click();
                 el("name").value = window.testGuide;
                 el("confirm").click();
-                await wait("workspace", () => !el("dialog").open && el("book").value !== "1" && el("items").querySelector(".tree"));
+                await wait("workspace", () => !el("editor").inert && !el("dialog").open && el("book").value !== "1" && el("items").querySelector(".tree"));
+                notebookSources.push(el("book").value);
                 el("resources").click();
                 const authors = () => [...el("versions").querySelectorAll("button")].find(b => b.textContent.includes("20240208155809-en6nazm"));
                 await wait("resources", authors);
@@ -685,6 +688,7 @@
             el("headings").value = "2";
             el("headings").dispatchEvent(new Event("change"));
             if (el("headings").value !== "") throw Error("outline jump failed");
+            await window.runNotebookSmoke(el,input,wait,notebookSources);
         }
         await finish("");
     } catch (e) {
