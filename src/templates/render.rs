@@ -4,7 +4,8 @@ use super::{
 };
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Value {
+pub(crate) enum Value {
+    Missing,
     Root,
     Text(String),
     Int(i64),
@@ -20,6 +21,7 @@ pub(super) enum Value {
 impl Value {
     pub fn truth(&self) -> bool {
         match self {
+            Self::Missing => false,
             Self::Bool(b) => *b,
             Self::Int(n) | Self::NamedInt(n, _) | Self::Duration(n) => *n != 0,
             Self::Decimal(n) => *n != 0.0,
@@ -30,6 +32,7 @@ impl Value {
     }
     pub fn string(&self) -> Result<String> {
         match self {
+            Self::Missing => Ok("<no value>".into()),
             Self::Int(n) => Ok(n.to_string()),
             Self::Decimal(n) => Ok(n.to_string()),
             Self::Text(s) | Self::NamedInt(_, s) => Ok(s.clone()),
@@ -41,11 +44,12 @@ impl Value {
         match self {
             Self::Int(n) | Self::NamedInt(n, _) => Ok(*n),
             Self::Decimal(n) => Ok(*n as i64),
+            Self::Missing => Ok(0),
             Self::Text(s) => s.parse().map_err(|_| UNSUPPORTED),
             _ => Err(UNSUPPORTED),
         }
     }
-    fn size(&self) -> usize {
+    pub(crate) fn size(&self) -> usize {
         32 + match self {
             Self::Text(s) | Self::NamedInt(_, s) => s.len(),
             Self::List(items) => items.iter().map(Self::size).sum(),
@@ -57,6 +61,7 @@ impl Value {
 struct Engine<'a> {
     db: &'a Connection,
     fields: Fields,
+    cells: Option<&'a [Value]>,
     now: i64,
     stats: Option<Value>,
     vars: Vec<(&'a str, Value)>,
@@ -77,6 +82,7 @@ pub(super) fn expand(
     let mut engine = Engine {
         db,
         fields,
+        cells: None,
         now,
         stats: None,
         vars: vec![],
@@ -113,6 +119,11 @@ impl<'a> Engine<'a> {
                 }
             }
             Arg::Const(v) => v.clone(),
+            Arg::Cell(i) => self
+                .cells
+                .and_then(|v| v.get(*i))
+                .ok_or(UNSUPPORTED)?
+                .clone(),
             Arg::Ref(name) => {
                 let (key, field) = name.split_once('.').unwrap_or((name, ""));
                 let time = Value::Time(self.now);
@@ -207,7 +218,12 @@ impl<'a> Engine<'a> {
                 args.push(v);
             }
             let val = match (func, args.as_slice()) {
-                ("statBlock" | "getHPathByID", [Value::Text(id)]) => self.document(func, id)?,
+                ("statBlock" | "getHPathByID", [Value::Text(id)]) if self.cells.is_none() => {
+                    self.document(func, id)?
+                }
+                _ if self.cells.is_some() && super::formula::numeric(func) => {
+                    super::formula::arithmetic(func, &args)?
+                }
                 ("index", [Value::Root, Value::Text(field)]) if builtins::field(field) => {
                     Value::Text(
                         self.fields
@@ -252,7 +268,20 @@ impl<'a> Engine<'a> {
                     if bind.name.is_some() {
                         self.bind(bind, 0, &v)?;
                     } else {
-                        self.append(&v.string()?)?;
+                        if self.cells.is_some()
+                            && let Value::List(values) = &v
+                        {
+                            self.append("[")?;
+                            for (i, item) in values.iter().enumerate() {
+                                if i > 0 {
+                                    self.append(" ")?
+                                }
+                                self.append(&item.string()?)?;
+                            }
+                            self.append("]")?;
+                        } else {
+                            self.append(&v.string()?)?;
+                        }
                     }
                 }
                 Node::Block {
@@ -292,4 +321,38 @@ impl<'a> Engine<'a> {
         }
         Ok(())
     }
+}
+
+pub(super) fn formula<'a>(
+    db: &'a Connection,
+    nodes: &[Node<'a>],
+    cells: &'a [Value],
+    budget: &mut super::formula::Budget,
+) -> Result<String> {
+    let steps = budget.steps.min(16_384);
+    let bytes = budget.bytes.min(2 * 1024 * 1024);
+    let mut engine = Engine {
+        db,
+        fields: Fields::default(),
+        cells: Some(cells),
+        now: budget.now,
+        stats: None,
+        vars: vec![],
+        bytes,
+        steps,
+        text: String::new(),
+        limit: 65536,
+    };
+    let result = engine.walk(nodes, &Value::Root);
+    budget.steps -= steps - engine.steps;
+    budget.bytes -= bytes - engine.bytes;
+    budget.bytes = budget
+        .bytes
+        .checked_sub(engine.text.len())
+        .ok_or(TOO_LARGE)?;
+    result?;
+    if engine.text == "<no value>" {
+        engine.text.clear();
+    }
+    Ok(engine.text)
 }

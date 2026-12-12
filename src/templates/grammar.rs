@@ -29,6 +29,7 @@ pub(super) struct Command<'a> {
 pub(super) enum Arg<'a> {
     Const(Value),
     Ref(&'a str),
+    Cell(usize),
     Group(Pipe<'a>, Option<&'a str>),
 }
 
@@ -39,12 +40,16 @@ fn space(c: char) -> bool {
 }
 
 pub(super) fn parse(source: &str, path: bool) -> Result<Vec<Node<'_>>> {
+    parse_mode(source, path, false)
+}
+pub(super) fn parse_mode(source: &str, path: bool, formula: bool) -> Result<Vec<Node<'_>>> {
     let (start, end) = if path {
         ("{{", "}}")
     } else {
         (".action{", "}")
     };
     let mut parser = Parser {
+        formula,
         input: source,
         start,
         end,
@@ -60,6 +65,7 @@ pub(super) fn parse(source: &str, path: bool) -> Result<Vec<Node<'_>>> {
 }
 
 struct Parser<'a> {
+    formula: bool,
     input: &'a str,
     start: &'static str,
     end: &'static str,
@@ -196,7 +202,10 @@ impl<'a> Parser<'a> {
                     break;
                 }
                 *tokens = rest;
-                if args.is_empty() && function.is_none() && builtins::known(tok) {
+                if args.is_empty()
+                    && function.is_none()
+                    && (builtins::known(tok) || self.formula && super::formula::numeric(tok))
+                {
                     function = Some(tok);
                     continue;
                 }
@@ -221,7 +230,7 @@ impl<'a> Parser<'a> {
                                 && builtins::callable_method(field)
                             {
                                 function = Some(field);
-                            } else if builtins::field(field) {
+                            } else if builtins::field(field) || self.formula && identifier(field) {
                                 member = Some(field);
                             } else {
                                 return Err(UNSUPPORTED);
@@ -249,18 +258,39 @@ impl<'a> Parser<'a> {
                         if !matches!(base, "" | "now" | "$") && !self.names.contains(&base) {
                             return Err(INVALID);
                         }
-                        if args.is_empty() && function.is_none() && builtins::callable_method(field)
+                        if self.formula
+                            && args.is_empty()
+                            && function.is_none()
+                            && let Some((receiver, method)) = t.rsplit_once('.')
+                            && receiver.contains('.')
+                            && builtins::callable_method(method)
+                        {
+                            function = Some(method);
+                            Arg::Ref(receiver)
+                        } else if args.is_empty()
+                            && function.is_none()
+                            && builtins::callable_method(field)
+                            && !(self.formula && matches!(base, "" | "$"))
                         {
                             function = Some(field);
                             Arg::Ref(if base.is_empty() { "." } else { base })
                         } else {
-                            if (!field.is_empty() && !builtins::field(field))
+                            if (!field.is_empty()
+                                && !builtins::field(field)
+                                && !(self.formula && matches!(base, "" | "$") && identifier(field)))
                                 || (t.ends_with('.') && t != ".")
                             {
                                 return Err(UNSUPPORTED);
                             }
                             Arg::Ref(t)
                         }
+                    }
+                    _ if self.formula && tok.contains(['.', 'e', 'E']) => {
+                        let value: f64 = tok.parse().map_err(|_| UNSUPPORTED)?;
+                        if !value.is_finite() {
+                            return Err(UNSUPPORTED);
+                        }
+                        Arg::Const(Value::Decimal(value))
                     }
                     _ => Arg::Const(Value::Int(tok.parse().map_err(|_| UNSUPPORTED)?)),
                 };
@@ -349,4 +379,10 @@ fn lex<'a>(input: &'a str, end: &str, budget: &mut usize) -> Result<(Vec<&'a str
         tokens.push(token);
         buf = rest;
     }
+}
+
+fn identifier(field: &str) -> bool {
+    field
+        .split('.')
+        .all(|name| !name.is_empty() && name.chars().all(|c| c == '_' || c.is_alphanumeric()))
 }

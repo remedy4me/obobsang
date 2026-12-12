@@ -175,6 +175,7 @@ pub(super) fn method(db: &Connection, value: &Value, field: &str) -> Result<Valu
 fn compare(a: &Value, b: &Value) -> Result<Ordering> {
     Ok(match (a, b) {
         (Int(a) | NamedInt(a, _), Int(b) | NamedInt(b, _)) => a.cmp(b),
+        (Decimal(a), Decimal(b)) => a.partial_cmp(b).ok_or(UNSUPPORTED)?,
         (Text(a), Text(b)) => a.cmp(b),
         (Bool(a), Bool(b)) => a.cmp(b),
         _ => return Err(UNSUPPORTED),
@@ -437,8 +438,24 @@ fn printf(fmt: &str, args: &[Value]) -> Result<Value> {
                 return Err(TOO_LARGE);
             }
         }
+        let mut precision = None;
+        if chars.next_if_eq(&'.').is_some() {
+            let mut digits = 0;
+            while let Some(d) = chars.next_if(char::is_ascii_digit) {
+                digits = 10 * digits + (d as usize - '0' as usize);
+                if digits > 16 {
+                    return Err(TOO_LARGE);
+                }
+            }
+            precision = Some(digits);
+        }
         let value = args.next().ok_or(UNSUPPORTED)?;
-        let text = match (chars.next(), value) {
+        let verb = chars.next();
+        if precision.is_some() && verb != Some('f') {
+            return Err(UNSUPPORTED);
+        }
+        let text = match (verb, value) {
+            (Some('f'), Decimal(n)) => format!("{:.*}", precision.unwrap_or(6), n),
             (Some('v'), _) | (Some('s'), Text(_)) | (Some('t'), Bool(_)) | (Some('d'), Int(_)) => {
                 value.string()?
             }
@@ -449,7 +466,7 @@ fn printf(fmt: &str, args: &[Value]) -> Result<Value> {
         };
         let count = width.saturating_sub(text.chars().count());
         let mut tail = text.as_str();
-        if zero && matches!(value, Int(_)) && text.starts_with('-') {
+        if zero && matches!(value, Int(_) | Decimal(_)) && text.starts_with('-') {
             out.push('-');
             tail = &text[1..];
         }

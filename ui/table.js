@@ -5,6 +5,7 @@ import {galleryCover} from "./av-cover.js";
 import {groupControls, groupRenderer} from "./av-groups.js";
 import {filterControls} from "./av-filters.js";
 import {optionControls} from "./av-options.js";
+import {formulaControls, storedCell} from "./av-formula.js";
 import {fieldControls} from "./av-fields.js";
 import {rollupControls} from "./av-rollups.js";
 import {relationButton} from "./av-relations.js";
@@ -147,6 +148,7 @@ function renderTable(api, file, table, state = {}) {
                 return;
             }
             const column = table.columns[index];
+            cell = storedCell(cell,td);
             if (column.kind === "relation") {
                 const cellKey = {field:column.id, row:row.id};
                 td.append(relationButton(column,cell,ready,
@@ -359,6 +361,7 @@ function renderTable(api, file, table, state = {}) {
                 $("tableOptionsOpen").disabled = true;
                 $("tableRollupOpen").disabled = true;
                 $("tableFieldsOpen").disabled = true;
+                $("tableFormulaOpen").disabled = true;
                 error.textContent = label + "已保存，请重新打开视图。" + String(reason);
             }
         } finally {
@@ -366,6 +369,9 @@ function renderTable(api, file, table, state = {}) {
         }
     }
     filterControls(table, ready, filters => saveSettings("set_table_filters", {view:active,filters}, "筛选"));
+    formulaControls(table, ready,
+        edit => api("preview_table_formula",{...identity,view:active,edit}),
+        edit => saveSettings("set_table_formula",{view:active,edit},"公式"));
     fieldControls(table, ready, relation => api("field_targets",{...identity, relation}),
         edit => saveSettings("edit_table_fields", {view:active, edit}, "字段"));
     rollupControls(table, ready, payload => saveSettings("set_table_rollup", payload, "汇总方式"));
@@ -457,9 +463,10 @@ function renderTable(api, file, table, state = {}) {
         changes.clear();
         $("tableSave").disabled = true;
         const filtered = table.has_filters && !table.filter_error;
-        if (flat || filtered || hasDraft()) {
+        const recalculate = table.formulas.length>0;
+        if (flat || filtered || recalculate || hasDraft()) {
             const rowDraft = title.value, viewDraft = name.value;
-            await reload(active, flat || filtered ? viewState(flat && !!hasDraft()) : undefined);
+            await reload(active, flat || filtered || recalculate ? viewState(flat && !!hasDraft()) : undefined);
             title.value = rowDraft;
             name.value = viewDraft;
         } else {

@@ -1,3 +1,6 @@
+#[path = "av_formula.rs"]
+mod formula;
+pub use formula::{FormulaEdit, FormulaPreview, FormulaStatus};
 #[path = "av_visual.rs"]
 mod visual;
 pub use visual::{BoardMove, CalendarSettings, NewCard, Visual, VisualConfig};
@@ -76,6 +79,8 @@ impl Column {
 #[derive(Serialize, Debug)]
 pub struct Cell {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub stored: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub date: Option<Box<DateCell>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub selected: Vec<String>,
@@ -105,6 +110,7 @@ pub struct Gallery {
 }
 #[derive(Serialize, Debug)]
 pub struct Table {
+    pub formulas: Vec<FormulaStatus>,
     pub visual: Option<Visual>,
     pub boards: Vec<TableView>,
     pub calendars: Vec<TableView>,
@@ -286,15 +292,20 @@ fn sort_cards(rows: &mut [Row], columns: &[Column], sorts: &[Value]) {
                 "ASC" => false,
                 _ => return None,
             };
-            Some((index, descending, rule["dateEndpoint"] == "end"))
+            Some((
+                index,
+                descending,
+                rule["dateEndpoint"] == "end",
+                rule["valueSource"] == "rendered",
+            ))
         })
         .collect();
     if rules.is_empty() {
         return;
     }
     rows.sort_by(|a, b| {
-        for &(index, desc, end) in &rules {
-            if columns[index].kind == "date" {
+        for &(index, desc, end, rendered) in &rules {
+            if !rendered && columns[index].kind == "date" {
                 let timestamp = |row: &Row| {
                     let d = row.cells[index].date.as_ref()?;
                     if end { d.end.or(d.start) } else { d.start }
@@ -310,16 +321,24 @@ fn sort_cards(rows: &mut [Row], columns: &[Column], sorts: &[Value]) {
                 }
                 continue;
             }
-            let left = &a.cells[index].text;
-            let right = &b.cells[index].text;
+            fn value(cell: &Cell, rendered: bool) -> &str {
+                if rendered {
+                    &cell.text
+                } else {
+                    cell.stored.as_deref().unwrap_or(&cell.text)
+                }
+            }
+            let left = value(&a.cells[index], rendered);
+            let right = value(&b.cells[index], rendered);
             let empty = left.is_empty().cmp(&right.is_empty());
             if !empty.is_eq() {
                 return empty;
             }
-            let cmp = if matches!(
-                columns[index].kind.as_str(),
-                "number" | "rollup" | "created" | "updated"
-            ) {
+            let cmp = if !rendered
+                && matches!(
+                    columns[index].kind.as_str(),
+                    "number" | "rollup" | "created" | "updated"
+                ) {
                 match (left.parse::<f64>(), right.parse::<f64>()) {
                     (Ok(x), Ok(y)) => x.total_cmp(&y),
                     (Ok(_), Err(_)) => std::cmp::Ordering::Less,
@@ -693,7 +712,14 @@ impl Store {
                 ordered.push(field);
             }
         }
-        let mut links = self.view_links(workspace, id, &doc, &ordered)?;
+        let mut requested = ordered.clone();
+        if formula::has_formulas(&doc) {
+            requested.extend(fields.iter().filter(|f| {
+                f["key"]["type"] == "relation" && !needed.contains(text(&f["key"]["id"]))
+            }));
+        }
+        let mut links = self.view_links(workspace, id, &doc, &requested)?;
+        let formulas = formula::evaluate(&self.0, &doc, &cells, &links);
         for field in &ordered {
             let key = &field["key"];
             let mut column = Column::from_key(key);
@@ -728,11 +754,20 @@ impl Store {
                             cell_text(key, cell, &links)
                         };
                         let date = if key["type"] == "date" {
-                            date::read(key, cell).map(Box::new)
+                            date::read_stored(key, cell).map(Box::new)
                         } else {
                             None
                         };
+                        let computed = formulas.get(text(&key["id"]), row);
+                        let (value, stored) = if key["type"] == "template" {
+                            (computed.unwrap_or("⚠ 公式错误").to_owned(), None)
+                        } else if let Some(shown) = computed {
+                            (shown.to_owned(), Some(value))
+                        } else {
+                            (value, None)
+                        };
                         Cell {
+                            stored,
                             text: value,
                             selected: choices::selected(cell),
                             editable: mode != "gallery"
@@ -746,6 +781,9 @@ impl Store {
                                                     v["type"] == "block" && v["block"].is_object()
                                                 })
                                             || date.is_some()
+                                                && key
+                                                    .get("renderTemplate")
+                                                    .is_none_or(|t| t == "")
                                             || links.editable.contains(text(&key["id"]))
                                             || choices::editable(key, cell, catalogs[i].as_ref()))),
                             date,
@@ -781,6 +819,7 @@ impl Store {
                     &doc,
                     v,
                     &rows,
+                    &formulas,
                     filter_error.is_none() && group_error.is_none(),
                 )
             })
@@ -806,6 +845,7 @@ impl Store {
             vec![]
         };
         Ok(Table {
+            formulas: formulas.status,
             visual,
             boards,
             calendars,

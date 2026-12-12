@@ -705,6 +705,7 @@
                 await window.runOptionSmoke(el,input,wait);
                 await window.runRelationSmoke(el,input,wait);
                 await window.runVisualSmoke(el,input,wait);
+                await window.runFormulaSmoke(el,input,wait);
                 const icons = [...el("items").querySelectorAll("button")].find(b => b.textContent === "图标");
                 icons.click();
                 await wait("open icon note", () => el("title").value === "图标" && el("reader").querySelector("article"));

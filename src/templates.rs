@@ -133,6 +133,7 @@ fn context(db: &Connection, book: i64, id: i64) -> Result<Fields> {
 
 mod builtins;
 pub(crate) mod daily;
+pub(crate) mod formula;
 mod grammar;
 mod render;
 

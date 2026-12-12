@@ -91,10 +91,17 @@ pub(super) fn supported_format(key: &Value) -> bool {
 }
 
 pub(super) fn read(key: &Value, cell: &Value) -> Option<DateCell> {
+    if key.get("renderTemplate").is_some_and(|t| t != "") {
+        return None;
+    }
+    read_stored(key, cell)
+}
+
+// A display template affects presentation, not stored-value sort order.
+pub(super) fn read_stored(key: &Value, cell: &Value) -> Option<DateCell> {
     if key["type"] != "date"
         || text(&key["id"]).is_empty()
         || !supported_format(key)
-        || key.get("renderTemplate").is_some_and(|t| t != "")
         || key.get("template").is_some_and(|t| t != "")
         || !(key["date"].is_null() || key["date"].is_object())
     {

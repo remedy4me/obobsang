@@ -254,6 +254,7 @@ fn apply_layout(
         .collect();
     let mut names = HashSet::new();
     let mut renamed = HashSet::new();
+    super::formula::check_renames(doc, &fields)?;
     let doc_type_calendar = super::calendar_layout(&doc["views"][view]);
     for field in &fields {
         let i = positions.remove(&field.id).ok_or(BAD)?;
@@ -354,6 +355,21 @@ pub(super) fn append(doc: &mut Value, key: Value, after: Option<&str>) -> Result
         .as_array_mut()
         .ok_or(BAD)?
         .push(json!({"key":key}));
+    Ok(())
+}
+
+// Newly added columns are hidden on every calendar except the one that
+// initiated the edit. Other layouts keep the native defaults.
+pub(super) fn reveal_calendar_column(view: &mut Value, field: &str) -> Result<()> {
+    if super::calendar_layout(view) {
+        let col = view["calendar"]["columns"]
+            .as_array_mut()
+            .ok_or(BAD)?
+            .iter_mut()
+            .find(|c| c["id"] == field)
+            .ok_or(BAD)?;
+        col["hidden"] = json!(false);
+    }
     Ok(())
 }
 
@@ -487,7 +503,7 @@ pub(super) fn insert_missing(
 }
 
 impl Store {
-    fn field_source(&self, id: i64, revision: i64) -> Result<(i64, Value)> {
+    pub(super) fn field_source(&self, id: i64, revision: i64) -> Result<(i64, Value)> {
         let (workspace, current, doc) = self.av(id)?;
         if current != revision {
             return Err(Error::Conflict);
@@ -682,6 +698,9 @@ impl Store {
                 Some(new)
             }
         };
+        if let Some(field) = &created {
+            reveal_calendar_column(&mut doc["views"][current], field)?;
+        }
         check(&doc)?;
         self.write_table(id, revision, &doc)?;
         tx.commit()?;

@@ -1,3 +1,4 @@
+import {storedCell} from "./av-formula.js";
 import {dateEditor} from "./av-date.js";
 import {palette} from "./av-options.js";
 import {choiceEditor} from "./av-choices.js";
@@ -77,6 +78,7 @@ function editCard(ctx,node,source) {
     function add(column,cell) {
         let input;
         const id = column.id;
+        if (cell.editable && visual.can_edit && column.kind!=="relation") cell=storedCell(cell,ui.fields);
         const update = (value,changed) => change(id, JSON.stringify(value), changed);
         if (!visual.can_edit || !cell.editable || column.kind==="relation") {
             input = element("span","visual-read",cell.text||"—");
@@ -284,7 +286,7 @@ function calendar(ctx) {
         }));
         body.append(cell);
     });
-    if (undated.length && table.fields.find(f=>f.id===cal.date)?.kind!=="created" &&
+    if (undated.length && !cal.computed && table.fields.find(f=>f.id===cal.date)?.kind!=="created" &&
         table.fields.find(f=>f.id===cal.date)?.kind!=="updated") {
         const unassigned = element("details","av-undated");
         unassigned.open = !!state.undated;
@@ -308,6 +310,7 @@ export function drawVisual(ctx) {
     const tips = boardView ? "点击卡片编辑，拖动 ⠿ 可移动或调整顺序。" : "点击事件编辑，拖动 ⠿ 可更改日期。计数按当前日期范围去重。";
     $("galleryNotice").textContent = !table.visual.can_edit ? "此视图暂时只读。" :
         boardView && !table.visual.can_move ? "当前排序或分组不支持拖动。点击卡片可编辑。" : tips;
+    if (table.visual.calendar?.computed) $("galleryNotice").textContent = "当前日期由显示模板计算。可编辑卡片中的源数据，日期本身不可拖动。";
     if (table.visual.color_warning) $("galleryNotice").textContent += "部分条件颜色暂不支持，已保留配置并使用默认配色。";
     return boardView ? board(ctx) : calendar(ctx);
 }

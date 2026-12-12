@@ -59,6 +59,7 @@ pub struct CalendarSettings {
     pub row_limit: i8,
     pub labels: bool,
     pub available: bool,
+    pub computed: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -188,7 +189,7 @@ fn sortable(v: &Value) -> bool {
 }
 fn supported_date(k: &Value) -> bool {
     matches!(text(&k["type"]), "date" | "created" | "updated")
-        && text(&k["renderTemplate"]).is_empty()
+        && (k["type"] == "date" || text(&k["renderTemplate"]).is_empty())
         && text(&k["template"]).is_empty()
 }
 fn limit(n: i64) -> bool {
@@ -321,7 +322,13 @@ fn item_colors(doc: &Value, view: &Value, primary_len: usize) -> Result<HashMap<
     Ok(colors)
 }
 
-pub(super) fn project(doc: &Value, v: &Value, rows: &[Row], valid: bool) -> Result<Visual> {
+pub(super) fn project(
+    doc: &Value,
+    v: &Value,
+    rows: &[Row],
+    formulas: &super::formula::Projection,
+    valid: bool,
+) -> Result<Visual> {
     let primary = array(&doc["keyValues"])
         .iter()
         .find(|f| f["key"]["type"] == "block")
@@ -333,6 +340,7 @@ pub(super) fn project(doc: &Value, v: &Value, rows: &[Row], valid: bool) -> Resu
     let color_id = text(&settings["colorKeyID"]);
     let field = column(doc, date_id).filter(|f| supported_date(&f["key"]));
     let date_key = &field.unwrap_or(&Value::Null)["key"];
+    let computed = !text(&date_key["renderTemplate"]).trim().is_empty();
     let dates = field.map(by_row).unwrap_or_default();
     let colors = item_colors(doc, v, titles.len());
     let color_warning = colors.is_err();
@@ -360,6 +368,7 @@ pub(super) fn project(doc: &Value, v: &Value, rows: &[Row], valid: bool) -> Resu
             .unwrap_or(0) as i8,
         labels: settings["displayFieldName"] == true,
         available: field.is_some(),
+        computed,
     });
     let mut items = HashMap::new();
     for row in rows {
@@ -367,7 +376,11 @@ pub(super) fn project(doc: &Value, v: &Value, rows: &[Row], valid: bool) -> Resu
         let cell = dates.get(row.id.as_str()).copied().unwrap_or(&Value::Null);
         let color = colors.remove(&row.id).unwrap_or_default();
         let editable = date::read(date_key, cell);
-        let date = if calendar.is_some() && field.is_some() {
+        let date = if computed {
+            formulas
+                .get(date_id, &row.id)
+                .and_then(|s| super::formula::calendar_date(date_key, s))
+        } else if calendar.is_some() && field.is_some() {
             interval(date_key, cell, pk).map(|mut d| {
                 if d.start.is_none()
                     && let Some(default) = editable
@@ -382,7 +395,10 @@ pub(super) fn project(doc: &Value, v: &Value, rows: &[Row], valid: bool) -> Resu
         items.insert(
             row.id.clone(),
             Card {
-                title: text(&pk["block"]["content"]).into(),
+                title: formulas
+                    .get(text(&primary["key"]["id"]), &row.id)
+                    .unwrap_or_else(|| text(&pk["block"]["content"]))
+                    .into(),
                 date,
                 date_editable: can_edit && editable.is_some(),
                 color,

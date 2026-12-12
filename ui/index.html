@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>obobsang</title><link rel="stylesheet" href="live-editor.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="av-visual.css"><link rel="stylesheet" href="av-groups.css"><link rel="stylesheet" href="av-filters.css"><link rel="stylesheet" href="av-choices.css"><link rel="stylesheet" href="av-options.css"><link rel="stylesheet" href="av-relations.css"><link rel="stylesheet" href="av-rollups.css"><link rel="stylesheet" href="av-fields.css"><link rel="stylesheet" href="av-date.css"><link rel="stylesheet" href="av-cover.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
+<title>obobsang</title><link rel="stylesheet" href="live-editor.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="av-visual.css"><link rel="stylesheet" href="av-groups.css"><link rel="stylesheet" href="av-filters.css"><link rel="stylesheet" href="av-choices.css"><link rel="stylesheet" href="av-options.css"><link rel="stylesheet" href="av-relations.css"><link rel="stylesheet" href="av-rollups.css"><link rel="stylesheet" href="av-fields.css"><link rel="stylesheet" href="av-formula.css"><link rel="stylesheet" href="av-date.css"><link rel="stylesheet" href="av-cover.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
 <link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="launch.css"><link rel="stylesheet" href="references.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><link rel="stylesheet" href="ocr.css"><link rel="stylesheet" href="rich.css"><link rel="stylesheet" href="title-edit.css"><link rel="stylesheet" href="table-edit.css"><link rel="stylesheet" href="math.css"><link rel="stylesheet" href="inline-edit.css"><link rel="stylesheet" href="multiblock.css"><link rel="stylesheet" href="tag-manager.css">
 <link rel="stylesheet" href="editor-command.css">
 <link rel="stylesheet" href="pdf.css">
@@ -93,6 +93,7 @@
 <div class="row" id="tableFilterBar"><input id="tableFilter" type="search" placeholder="临时筛选关键词" aria-label="临时筛选当前视图">
 <button id="tableFilterOpen" aria-haspopup="dialog">视图筛选</button>
 <button id="tableFieldsOpen" aria-haspopup="dialog" hidden>字段管理</button>
+<button id="tableFormulaOpen" aria-haspopup="dialog" hidden>公式</button>
 <button id="tableOptionsOpen" aria-haspopup="dialog" hidden>选项管理</button>
 <button id="tableRollupOpen" aria-haspopup="dialog" hidden>汇总方式</button>
 <div id="tableGroupTools" hidden>
@@ -103,6 +104,7 @@
 <div id="galleryTools" class="row" hidden><select id="gallerySort" aria-label="卡片排序字段"></select><button id="galleryDirection" disabled>升序</button></div>
 <small id="tableCount"></small></div>
 <small id="tableFilterNotice" role="status" hidden></small>
+<small id="tableFormulaNotice" role="status" hidden></small>
 <small id="tableGroupNotice" role="status" hidden></small>
 <div id="visualTools" hidden></div>
 <div id="galleryCards" aria-label="画廊卡片" hidden></div>

@@ -22,11 +22,11 @@ pub(super) struct Links {
 
 impl Links {
     pub(super) fn label<'a>(&'a self, target: &str, id: &'a str) -> &'a str {
-        self.labels
-            .get(target)
-            .and_then(|rows| rows.get(id))
-            .map(String::as_str)
-            .unwrap_or(id)
+        self.exact_label(target, id).unwrap_or(id)
+    }
+
+    pub(super) fn exact_label(&self, target: &str, id: &str) -> Option<&str> {
+        self.labels.get(target)?.get(id).map(String::as_str)
     }
 
     pub(super) fn settings(&mut self, id: &str) -> Option<super::RollupSettings> {

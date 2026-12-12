@@ -173,6 +173,18 @@ enum Action {
         revision: i64,
         relation: Option<String>,
     },
+    PreviewTableFormula {
+        id: i64,
+        revision: i64,
+        view: String,
+        edit: obobsang::av::FormulaEdit,
+    },
+    SetTableFormula {
+        id: i64,
+        revision: i64,
+        view: String,
+        edit: obobsang::av::FormulaEdit,
+    },
     EditTableFields {
         id: i64,
         revision: i64,
@@ -785,6 +797,18 @@ fn run(
             revision,
             relation,
         } => json!(store.field_targets(id, revision, relation.as_deref())?),
+        Action::PreviewTableFormula {
+            id,
+            revision,
+            view,
+            edit,
+        } => json!(store.preview_table_formula(id, revision, &view, edit)?),
+        Action::SetTableFormula {
+            id,
+            revision,
+            view,
+            edit,
+        } => json!(store.set_table_formula(id, revision, &view, edit)?),
         Action::EditTableFields {
             id,
             revision,
@@ -1667,6 +1691,9 @@ fn main() {
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_fields_desktop.js"))
+                    .unwrap();
+                window
+                    .eval(include_str!("../tests/av_formula_desktop.js"))
                     .unwrap();
                 window
                     .eval(include_str!("../tests/av_visual_desktop.js"))
