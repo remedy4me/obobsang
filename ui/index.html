@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="pdf.css">
 <link rel="stylesheet" href="book-state.css"><link rel="stylesheet" href="native-history.css">
 <link rel="stylesheet" href="dock.css">
+<link rel="stylesheet" href="commands.css">
 <script type="module" src="app.js"></script></head>
 <body>
 <aside>
@@ -24,7 +25,9 @@
 </aside>
 <main>
 <div id="documentDock" role="group" aria-label="文档导航" hidden></div>
-<div class="bar"><span id="status" role="status">正在读取…</span>
+<div class="bar"><div class="barStart">
+<button type="button" id="paletteOpen" aria-label="命令面板" aria-keyshortcuts="Alt+Shift+P" aria-haspopup="dialog" title="命令面板  Alt + Shift + P"><svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.6"><rect x="1.75" y="3" width="16.5" height="14" rx="3"/><path d="m5.5 7 3.2 3-3.2 3M11 13h3.5"/></svg>命令</button>
+<span id="status" role="status">正在读取…</span></div>
 <div id="actions" hidden>
 <button id="pop" title="在新窗口打开 Ctrl / ⌘ + Shift + N">新窗口</button><button id="copy" hidden>另存副本</button><button id="history">历史</button><button id="export">导出 MD</button><button id="links">引用</button><button id="graph">关系图</button><button id="original">导出原文</button><button id="remove">移到回收站</button>
 </div></div>
@@ -68,6 +71,16 @@
 </section>
 <div id="message" role="alert" hidden></div>
 </main>
+<dialog id="commandPalette" aria-label="命令面板">
+<div class="commandTop">
+<svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+<input id="commandQuery" aria-label="搜索命令" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="commandOptions" placeholder="输入命令名称或关键词" autocomplete="off" maxlength="128" spellcheck="false" autofocus>
+<button id="commandCancel" type="button" aria-label="关闭命令面板">Esc</button>
+</div>
+<div id="commandOptions" role="listbox" aria-label="可用命令"></div>
+<p id="commandEmpty" hidden>没有匹配的命令</p>
+<div class="commandFoot"><span id="commandCount" role="status"></span><span>↑ ↓ 选择　↵ 执行</span></div>
+</dialog>
 <dialog id="dialog"><form method="dialog"><div class="row"><h3 id="heading"></h3><button value="cancel" aria-label="关闭" type="button" id="cancel">×</button></div>
 <p id="dialogError" role="alert" hidden></p><div id="versions"></div><input id="name" placeholder="笔记本名称" aria-label="笔记本名称"><button id="confirm" value="ok">创建</button></form></dialog>
 <dialog id="blockEditor">

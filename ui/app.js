@@ -5,6 +5,7 @@ import {editorCommand} from "./editor-command.js";
 import {space, spaceTitle, switchSpace} from "./spaces.js";
 import {openPDF} from "./pdf.js";
 import {openTagManager} from "./tag-manager.js";
+import {installCommands} from "./commands.js";
 import {documentFind} from "./find.js";
 import {installPreview} from "./preview.js";
 import {assetReport} from "./asset-report.js";
@@ -801,6 +802,9 @@ for (const key of ["original", "export"]) {
         notify("已导出至 " + await api("export", {id: note.id, original: key === "original"}));
     });
 }
+installCommands({workspace:space.current.id,notify,composing:()=>live.composing,
+    context:()=>JSON.stringify([note?.id,note?.book,note?.trash,$("book").value,trash])});
+
 document.addEventListener("keydown", event => {
     if (live.composing || event.isComposing || (!event.ctrlKey && !event.metaKey) || document.querySelector("dialog[open]")) return;
     const key = event.key.toLowerCase();

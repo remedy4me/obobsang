@@ -1,0 +1,22 @@
+.barStart,#paletteOpen,#commandPalette .commandTop,#commandOptions [role="option"],#commandPalette .commandFoot{display:flex;align-items:center}
+.barStart{min-width:0;gap:10px;flex:1}
+.barStart #status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#paletteOpen{gap:5px;white-space:nowrap;padding:6px 8px;color:var(--ink);font-size:13px;flex:none}
+#paletteOpen svg{color:var(--accent)}
+#commandPalette{position:fixed;inset:clamp(24px,13vh,128px) 0 auto;margin:0 auto;padding:0;width:min(560px,92vw);max-height:min(570px,79vh);overflow:hidden;color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:15px;box-shadow:0 18px 70px #00191033}
+#commandPalette[open]{display:flex;flex-direction:column}
+#commandPalette::backdrop{background:#0c211e52}
+#commandPalette .commandTop{padding:10px 16px;gap:12px;border-bottom:1px solid var(--line);color:var(--accent)}
+#commandPalette #commandQuery{width:0;flex:1;color:var(--ink);background:transparent;font-size:17px;border:none;outline:0;padding:8px 0;box-shadow:none}
+#commandPalette .commandTop:focus-within{border-bottom-color:var(--accent)}
+#commandCancel,#commandOptions kbd{border:1px solid var(--line);padding:3px 6px;border-radius:5px;font:12px system-ui;color:var(--muted)}
+#commandOptions{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:7px;scroll-padding:7px}
+#commandOptions:empty{padding:0}
+#commandOptions [role="option"]{gap:10px;padding:0 12px;min-height:39px;cursor:pointer;border-radius:8px}
+#commandOptions [role="option"]:hover{box-shadow:inset 0 0 0 1px var(--line)}
+#commandOptions [aria-selected="true"]{background:var(--active);color:var(--accent);font-weight:600}
+#commandOptions kbd{margin-left:auto}
+#commandOptions small,#commandEmpty,#commandPalette .commandFoot{color:var(--muted);font-size:12px;font-weight:400}
+#commandEmpty{padding:40px 12px;text-align:center;font-size:14px}
+#commandPalette .commandFoot{justify-content:space-between;padding:10px 18px;border-top:1px solid var(--line)}
+@media(max-width:980px){.barStart{flex:auto}#commandPalette [role="option"]{min-height:36px}}

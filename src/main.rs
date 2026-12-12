@@ -1689,6 +1689,14 @@ fn main() {
                     }
                     return;
                 }
+                if std::env::var_os("OBOBSANG_TEST_COMMANDS").is_some() {
+                    if window.label() == "main" {
+                        window
+                            .eval(include_str!("../tests/commands_desktop.js"))
+                            .unwrap();
+                    }
+                    return;
+                }
                 if let Ok(scenario) = std::env::var("OBOBSANG_TEST_SPACES") {
                     window
                         .eval(format!("window.spaceScenario={};", json!(scenario)))
