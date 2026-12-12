@@ -333,23 +333,11 @@ pub(crate) fn blocks(
     if right - left >= 500 {
         return Err(Error::Invalid("一次最多设置 500 个段落的格式"));
     }
-    let mut container = root;
-    for &position in &first[..depth] {
-        container = container
-            .get_mut("Children")
-            .and_then(|n| n.get_mut(position))
-            .ok_or_else(invalid)?;
-        if !matches!(
-            container["Type"].as_str(),
-            Some("NodeBlockquote" | "NodeSuperBlock" | "NodeCallout" | "NodeList" | "NodeListItem")
-        ) {
-            return Err(invalid());
-        }
-        touch(container, now)?;
+    let parent = &first[..depth];
+    if !parent.is_empty() {
+        crate::paragraph::siblings(root, parent, left, right)?;
     }
-    if container["Type"] == "NodeList" {
-        return Err(invalid());
-    }
+    let container = crate::paragraph::touch_path(root, parent, now)?;
     let lines = container["Children"]
         .as_array_mut()
         .and_then(|array| array.get_mut(left..=right))
@@ -364,13 +352,19 @@ pub(crate) fn blocks(
             Value::Null => &[],
             _ => return Err(invalid()),
         };
-        if children.is_empty() && i != 0 && i + left != right {
+        let marker = usize::from(
+            line["Type"] == "NodeHeading"
+                && children
+                    .first()
+                    .is_some_and(|n| n["Type"] == "NodeHeadingC8hMarker"),
+        );
+        if children.len() == marker && i != 0 && i + left != right {
             continue;
         }
         let from = if i == 0 {
             (first[depth + 1], start)
         } else {
-            (0, 0)
+            (marker, 0)
         };
         let to = (i + left == right).then_some((last[depth + 1], end));
         let item = Line::read(children, from, to)?;

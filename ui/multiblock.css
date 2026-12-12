@@ -1,3 +1,4 @@
+#paragraphScope{flex:none;color:var(--muted);text-overflow:ellipsis}
 #paragraphTools{flex-wrap:wrap}
 #multiBlockDialog{width:min(94vw,860px);max-height:92vh;overflow:auto;padding:18px 22px;line-height:1.5}
 #multiBlockDialog[open]{display:flex;flex-direction:column;gap:9px}

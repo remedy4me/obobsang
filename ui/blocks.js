@@ -6,8 +6,31 @@ const $ = id => document.getElementById(id);
 const types = {
     NodeParagraph: "段落", NodeHeading: "标题", NodeList: "列表",
     NodeTable: "表格", NodeCodeBlock: "代码", NodeBlockquote: "引用",
-    NodeCallout: "提示", NodeMathBlock: "公式", NodeAttributeView: "数据库",
+    NodeListItem: "列表项", NodeSuperBlock: "超级块", NodeCallout: "提示", NodeMathBlock: "公式", NodeAttributeView: "数据库",
 };
+
+const isParagraph = block => ["NodeParagraph","NodeHeading"].includes(block?.Type);
+const containers = new Set(["NodeList","NodeListItem","NodeBlockquote","NodeSuperBlock","NodeCallout"]);
+
+// Index actual JSON children, including list/task and layout markers. A leaf
+// inside an image, table projection or unknown wrapper is not a paragraph.
+function nestedParagraph(doc, leaf) {
+    const path = leaf.empty ? leaf.path : leaf.path.slice(0,-1);
+    if (path.length < 2 || path.length > 63) return;
+    let parent = doc;
+    const labels = [];
+    for (const i of path.slice(0,-1)) {
+        const node = parent.Children[i];
+        if (!containers.has(node.Type) || !node.ID || node.Properties?.fold === "1" ||
+            (parent.Type === "NodeList") !== (node.Type === "NodeListItem")) return;
+        labels.push(types[node.Type] + " " + (i+1));
+        parent = node;
+    }
+    const at = path.at(-1), block = parent.Children[at];
+    if (parent.Type === "NodeList" || !isParagraph(block) || !block.ID || block.Properties?.fold === "1") return;
+    const title = types[block.Type] + " " + (at+1);
+    return {path, at, block, previous:parent.Children[at-1], label:[...labels,title].join(" › ")};
+}
 
 function leaves(node, path, result, skipTable, parent) {
     if (skipTable && node.Type === "NodeTable") return skipTable();
@@ -27,7 +50,8 @@ function leaves(node, path, result, skipTable, parent) {
 export function blockEditor(api, onSaved) {
     const panel = $("blockEditor");
     let key, doc, index, pending = false;
-    let activeField, table, readRange;
+    let activeField, table, readRange, nested;
+    const position = () => nested?.path ?? index;
     const fields = new Map();
     const undo = [], redo = [];
     const controls = document.createElement("div");
@@ -45,7 +69,7 @@ export function blockEditor(api, onSaved) {
     }
     const undoButton = control("blockUndo", "撤销", "撤销已保存的块操作（Ctrl / ⌘ + Z）", () => replay(undo, redo));
     const redoButton = control("blockRedo", "重做", "重做块操作（Ctrl / ⌘ + Shift + Z）", () => replay(redo, undo));
-    const commitButton = control("blockCommit", "保存", "保存当前块并继续编辑", () => apply([], index));
+    const commitButton = control("blockCommit", "保存", "保存当前块并继续编辑", () => apply([], position()));
 
     function finishOperation() {
         // Each edit or restore creates a new revision. Both stacks share the
@@ -60,12 +84,33 @@ export function blockEditor(api, onSaved) {
         if (panel.open && !panel.contains(document.activeElement)) panel.focus({preventScroll:true});
     }
 
-    function select(position) {
+    function activate(area) {
+        activeField = area;
+        nested = fields.get(area)?.paragraph;
+        const block = doc.Children[index];
+        if (isParagraph(block)) return;
+        $("paragraphScope").textContent = nested
+            ? nested.label + " · 仅编辑同一容器内的段落"
+            : "点入一段文字，可在原容器内拆分、合并或设置跨段格式";
+        $("paragraphScope").title = nested?.block.ID || "";
+        $("multiBlockOpen").disabled = !nested;
+        $("splitBlock").disabled = !nested;
+        $("joinPrevious").disabled = nested?.block.Type !== "NodeParagraph" || !isParagraph(nested.previous);
+        $("joinPrevious").title = nested?.previous?.Type === "NodeHeading"
+            ? "并入上一标题，保留标题级别" : "并入同一容器中的上一段";
+    }
+
+    function select(targetPosition) {
+        const path = Array.isArray(targetPosition) ? targetPosition : null;
+        const position = Math.max(0, Math.min(path ? path[0] : targetPosition, doc.Children.length - 1));
         const row = position === index ? table?.row : undefined;
         table = null;
         index = position;
         const block = doc.Children[position];
-        const editable = ["NodeParagraph", "NodeHeading"].includes(block?.Type);
+        const editable = isParagraph(block);
+        nested = null;
+        $("paragraphScope").hidden = true;
+        $("joinPrevious").title = "将当前段落并入上一段";
         $("docBookmark").value = doc.Properties?.bookmark || "";
         $("blockBookmark").value = block?.Properties?.bookmark || "";
         $("blockBookmark").disabled = !block?.ID;
@@ -98,28 +143,44 @@ export function blockEditor(api, onSaved) {
             return;
         }
         const fragments = [];
-        let nested = false;
-        if (block) leaves(block, [index], fragments, () => { nested = true; });
-        if (nested) {
+        let hasTable = false;
+        if (block) leaves(block, [index], fragments, () => { hasTable = true; });
+        if (hasTable) {
             $("deleteBlock").disabled = true;
             pane.append("嵌套表格只读。仅支持编辑顶层普通表格。");
         }
+        let target;
         for (const leaf of fragments) {
             const label = document.createElement("label");
             label.textContent = leaf.label;
             const area = document.createElement("textarea");
+            if (!editable) {
+                const paragraph = nestedParagraph(doc, leaf);
+                if (paragraph) {
+                    leaf.paragraph = paragraph;
+                    area.dataset.paragraph = paragraph.path.join(".");
+                    area.dataset.block = paragraph.block.ID;
+                    label.textContent = paragraph.label + " · " + leaf.label;
+                    $("paragraphTools").hidden = $("paragraphScope").hidden = false;
+                    if (!target && path?.join(".") === area.dataset.paragraph) target = area;
+                }
+            }
             area.value = leaf.value;
             // Compare with the WebView’s newline-normalized initial value.
             leaf.initial = area.value;
             area.rows = Math.min(14, Math.max(2, leaf.value.split("\n").length));
             label.append(area);
-            area.onfocus = () => { activeField = area; };
+            area.onfocus = () => activate(area);
             fields.set(area, leaf);
             pane.append(label);
             if (leaf.math) mathField(area, pane, leaf.math);
         }
-        readRange = rangePreview(pane, fields, () => { activeField = null; });
-        if (!nested && !fragments.length) pane.textContent = "此块没有可编辑的文本。未识别的字段会保留在文档中。";
+        if (!$("paragraphScope").hidden) {
+            activate(target);
+            target?.scrollIntoView({block:"nearest"});
+        }
+        readRange = rangePreview(pane, fields, () => activate(null));
+        if (!hasTable && !fragments.length) pane.textContent = "此块没有可编辑的文本。未识别的字段会保留在文档中。";
     }
 
     function changes() {
@@ -155,7 +216,7 @@ export function blockEditor(api, onSaved) {
             return button;
         });
         $("blockList").replaceChildren(...nodes);
-        select(Math.max(0, Math.min(position, nodes.length - 1)));
+        select(position);
     }
 
     async function perform(operation) {
@@ -197,7 +258,7 @@ export function blockEditor(api, onSaved) {
                 else select(next);
                 return;
             }
-            const previous = {version:key.revision, position:index};
+            const previous = {version:key.revision, position:position()};
             key.revision = await api("edit", {...key, edits});
             undo.push(previous);
             redo.length = 0;
@@ -213,7 +274,7 @@ export function blockEditor(api, onSaved) {
                 return;
             }
             const target = source.at(-1);
-            const previous = {version:key.revision, position:index};
+            const previous = {version:key.revision, position:position()};
             key.revision = await api("restore", {...key, version:target.version});
             source.pop();
             destination.push(previous);
@@ -228,7 +289,7 @@ export function blockEditor(api, onSaved) {
             return;
         }
         if (selected?.kind === "format_range") {
-            if (style) return apply([{...selected, style}], index);
+            if (style) return apply([{...selected, style}], selected.parent.length > 1 ? selected.parent : index);
             $("blockError").textContent = "转为公式时请选择同一个普通文本片段中的文字。";
             return;
         }
@@ -247,7 +308,7 @@ export function blockEditor(api, onSaved) {
                 $("blockError").textContent = "只能为普通文字和基础样式片段设置格式。";
                 return;
             }
-            return apply([{kind:"format", path, start, end, style}], index);
+            return apply([{kind:"format", path, start, end, style}], position());
         }
         if (!leaf.plain || (!leaf.basic && !leaf.empty)) {
             $("blockError").textContent = "只能将普通文本选区转为行内公式。";
@@ -263,25 +324,32 @@ export function blockEditor(api, onSaved) {
     }
     $("multiBlockOpen").onclick = () => {
         $("blockError").textContent = "";
-        openMultiBlock({doc, index, edits:changes(), apply:(edit, position) => apply([edit], position)});
+        openMultiBlock({doc, index:nested?.at ?? index, parent:nested?.path.slice(0,-1),
+            edits:changes(), apply:(edit, position) => apply([edit], position)});
     };
     $("splitBlock").onmousedown = event => event.preventDefault();
     $("splitBlock").onclick = async () => {
         const area = activeField;
         const leaf = fields.get(area);
-        if (!leaf || (!leaf.empty && (!leaf.basic || leaf.path.length !== 2)) ||
+        if (!leaf || (!leaf.empty && (!leaf.basic || (!nested && leaf.path.length !== 2))) ||
             area.selectionStart !== area.selectionEnd || readRange?.()) {
             $("blockError").textContent = "请先在普通文字或基础样式的文本框内放置光标，勿选中文字。";
             return;
         }
         const path = leaf.empty && area.value ? [...leaf.path, 0] : leaf.path;
-        if (await apply([{kind:"split_block", path, offset:area.selectionStart}], index + 1) && !split.inert) {
-            const first = fields.keys().next().value;
+        const next = nested ? [...nested.path.slice(0,-1),nested.at+1] : index+1;
+        const kind = nested ? "split_nested" : "split_block";
+        if (await apply([{kind, path, offset:area.selectionStart}], next) && !split.inert) {
+            const first = Array.isArray(next) ? activeField : fields.keys().next().value;
             first?.focus();
             first?.setSelectionRange(0, 0);
         }
     };
-    $("joinPrevious").onclick = () => apply([{kind:"join_previous", index}], index - 1);
+    $("joinPrevious").onclick = () => {
+        if (!nested) return apply([{kind:"join_previous",index}],index-1);
+        const next = [...nested.path.slice(0,-1),nested.at-1];
+        return apply([{kind:"join_nested",path:nested.path}],next);
+    };
     $("up").onclick = () => apply([{kind: "move", index, to: index - 1}], index - 1);
     $("down").onclick = () => apply([{kind: "move", index, to: index + 1}], index + 1);
     $("insert").onclick = () => {
@@ -302,7 +370,7 @@ export function blockEditor(api, onSaved) {
         return apply([{kind:"math", edit:{kind:inline ? "append" : "create", index:at, source}}], at);
     }, () => selectionEdit(null));
     $("deleteBlock").onclick = () => {
-        if (confirm("删除所选块及其全部子块？可以从历史版本恢复。")) apply([{kind: "delete", index}], index);
+        if (confirm("删除所选顶层块及其全部子块？可以从历史版本恢复。")) apply([{kind: "delete", index}], index);
     };
     $("ref").onclick = () => {
         const target = prompt("目标块 ID")?.trim();

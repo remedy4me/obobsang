@@ -1,0 +1,268 @@
+{
+  "ID": "20261027110200-doc0002",
+  "Spec": "2",
+  "Type": "NodeDocument",
+  "Properties": {
+    "id": "20261027110200-doc0002",
+    "type": "doc",
+    "updated": "20261027110200",
+    "title": "嵌套段落验证"
+  },
+  "Children": [
+    {
+      "ID": "20261203120001-nest001",
+      "Type": "NodeList",
+      "Properties": {
+        "id": "20261203120001-nest001",
+        "updated": "20261203120001"
+      },
+      "Children": [
+        {
+          "ID": "20261203120002-nest002",
+          "Type": "NodeListItem",
+          "Properties": {
+            "id": "20261203120002-nest002",
+            "updated": "20261203120002",
+            "custom-task": "keep"
+          },
+          "Children": [
+            {
+              "Type": "NodeTaskListItemMarker",
+              "TaskListItemChecked": true,
+              "Data": "[X]",
+              "TaskListItemMarker": 88
+            },
+            {
+              "ID": "20261203120003-nest003",
+              "Type": "NodeParagraph",
+              "Properties": {
+                "id": "20261203120003-nest003",
+                "updated": "20261203120003"
+              },
+              "Children": [
+                {
+                  "Type": "NodeText",
+                  "Data": "甲🌱乙"
+                }
+              ]
+            },
+            {
+              "ID": "20261203120004-nest004",
+              "Type": "NodeParagraph",
+              "Properties": {
+                "id": "20261203120004-nest004",
+                "updated": "20261203120004"
+              },
+              "Children": [
+                {
+                  "Type": "NodeText",
+                  "Data": "接续"
+                }
+              ]
+            },
+            {
+              "ID": "20261203120012-nest012",
+              "Type": "NodeList",
+              "Properties": {
+                "id": "20261203120012-nest012",
+                "updated": "20261203120012"
+              },
+              "Children": [
+                {
+                  "ID": "20261203120013-nest013",
+                  "Type": "NodeListItem",
+                  "Properties": {
+                    "id": "20261203120013-nest013",
+                    "updated": "20261203120013"
+                  },
+                  "Children": [
+                    {
+                      "ID": "20261203120014-nest014",
+                      "Type": "NodeParagraph",
+                      "Properties": {
+                        "id": "20261203120014-nest014",
+                        "updated": "20261203120014"
+                      },
+                      "Children": [
+                        {
+                          "Type": "NodeText",
+                          "Data": "内层条目"
+                        }
+                      ]
+                    }
+                  ],
+                  "ListData": {
+                    "Typ": 1,
+                    "Delimiter": 46,
+                    "Marker": "MS4=",
+                    "Num": 1
+                  }
+                }
+              ],
+              "ListData": {
+                "Typ": 1
+              }
+            }
+          ],
+          "Data": "-",
+          "ListData": {
+            "Typ": 3,
+            "BulletChar": 45,
+            "Marker": "LQ==",
+            "Checked": true
+          }
+        },
+        {
+          "ID": "20261203120006-nest006",
+          "Type": "NodeListItem",
+          "Properties": {
+            "id": "20261203120006-nest006",
+            "updated": "20261203120006"
+          },
+          "Children": [
+            {
+              "Type": "NodeTaskListItemMarker",
+              "TaskListItemChecked": false,
+              "Data": "[ ]",
+              "TaskListItemMarker": 32
+            },
+            {
+              "ID": "20261203120007-nest007",
+              "Type": "NodeParagraph",
+              "Properties": {
+                "id": "20261203120007-nest007",
+                "updated": "20261203120007"
+              },
+              "Children": [
+                {
+                  "Type": "NodeText",
+                  "Data": "下一项"
+                }
+              ]
+            }
+          ],
+          "Data": "-",
+          "ListData": {
+            "Typ": 3,
+            "BulletChar": 45,
+            "Marker": "LQ==",
+            "Checked": false
+          }
+        }
+      ],
+      "ListData": {
+        "Typ": 3
+      }
+    },
+    {
+      "ID": "20261203120008-nest008",
+      "Type": "NodeBlockquote",
+      "Properties": {
+        "id": "20261203120008-nest008",
+        "updated": "20261203120008"
+      },
+      "Children": [
+        {
+          "Type": "NodeBlockquoteMarker",
+          "Data": ">"
+        },
+        {
+          "ID": "20261203120009-nest009",
+          "Type": "NodeParagraph",
+          "Properties": {
+            "id": "20261203120009-nest009",
+            "updated": "20261203120009"
+          },
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "前段"
+            }
+          ]
+        },
+        {
+          "ID": "20261027110105-para003",
+          "Type": "NodeParagraph",
+          "Properties": {
+            "id": "20261027110105-para003",
+            "updated": "20261027110105"
+          },
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "中段"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "ID": "20261203120010-nest010",
+      "Type": "NodeSuperBlock",
+      "Properties": {
+        "id": "20261203120010-nest010",
+        "updated": "20261203120010"
+      },
+      "Children": [
+        {
+          "Type": "NodeSuperBlockOpenMarker"
+        },
+        {
+          "Type": "NodeSuperBlockLayoutMarker",
+          "Data": "col"
+        },
+        {
+          "ID": "20261203120011-nest011",
+          "Type": "NodeHeading",
+          "Properties": {
+            "id": "20261203120011-nest011",
+            "updated": "20261203120011",
+            "bookmark": "保留标题"
+          },
+          "Children": [
+            {
+              "Type": "NodeTextMark",
+              "TextMarkType": "em",
+              "TextMarkTextContent": "甲&amp;乙"
+            }
+          ],
+          "HeadingLevel": 2
+        },
+        {
+          "ID": "20261203120015-nest015",
+          "Type": "NodeParagraph",
+          "Properties": {
+            "id": "20261203120015-nest015",
+            "updated": "20261203120015"
+          },
+          "Children": [
+            {
+              "Type": "NodeText",
+              "Data": "结尾"
+            }
+          ]
+        },
+        {
+          "Type": "NodeSuperBlockCloseMarker"
+        }
+      ]
+    },
+    {
+      "ID": "20261203120016-nest016",
+      "Type": "NodeParagraph",
+      "Properties": {
+        "id": "20261203120016-nest016",
+        "updated": "20261203120016"
+      },
+      "Children": [
+        {
+          "Type": "NodeTextMark",
+          "TextMarkType": "block-ref",
+          "TextMarkBlockRefID": "20261027110105-para003",
+          "TextMarkBlockRefSubtype": "s",
+          "TextMarkTextContent": "中段"
+        }
+      ]
+    }
+  ]
+}

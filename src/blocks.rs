@@ -58,6 +58,13 @@ pub enum Edit {
         path: Vec<usize>,
         offset: usize,
     },
+    SplitNested {
+        path: Vec<usize>,
+        offset: usize,
+    },
+    JoinNested {
+        path: Vec<usize>,
+    },
     JoinPrevious {
         index: usize,
     },
@@ -408,16 +415,19 @@ impl Store {
                     crate::format::blocks(&mut root, (&first, start), (&last, end), &style, &now)?;
                 }
                 Edit::SplitBlock { path, offset } => {
-                    crate::paragraph::split(&tx, &mut root, &path, offset, &now)?
+                    crate::paragraph::split(&tx, &mut root, &path, offset, false, &now)?;
+                }
+                Edit::SplitNested { path, offset } => {
+                    crate::paragraph::split(&tx, &mut root, &path, offset, true, &now)?;
                 }
                 Edit::JoinPrevious { index } => {
-                    let removed = blocks
-                        .get(index)
-                        .and_then(|node| node["ID"].as_str())
-                        .ok_or_else(invalid)?
-                        .to_owned();
-                    crate::paragraph::join(&mut root, index, &now)?;
-                    joined.push(removed);
+                    joined.push(crate::paragraph::join(&mut root, &[index], &now)?);
+                }
+                Edit::JoinNested { path } => {
+                    if path.len() < 2 {
+                        return Err(invalid());
+                    }
+                    joined.push(crate::paragraph::join(&mut root, &path, &now)?);
                 }
                 Edit::FormatRange {
                     parent,

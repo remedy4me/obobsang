@@ -1135,6 +1135,13 @@ fn main() {
                     .eval(include_str!("../tests/paragraph_desktop.js"))
                     .unwrap();
                 window
+                    .eval(format!(
+                        "window.nestedSource={};{}",
+                        json!(include_str!("../tests/fixtures/nested.sy")),
+                        include_str!("../tests/nested_desktop.js")
+                    ))
+                    .unwrap();
+                window
                     .eval(include_str!("../tests/tag_desktop.js"))
                     .unwrap();
                 window

@@ -691,6 +691,7 @@
                 await wait("local image", () => [...el("reader").querySelectorAll("img")].some(img => img.naturalWidth > 0));
             }
             await window.runParagraphSmoke(el,input,wait);
+            await window.runNestedSmoke(el,wait);
             await window.runTagSmoke(el,input,wait);
 
             const headingFixture = {

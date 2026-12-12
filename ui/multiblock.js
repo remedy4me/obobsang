@@ -59,7 +59,7 @@ function fragment(node, parent, draft, invalidPair) {
     return {value:typeof value === "string" && value && !isIAL(node) ? value : "〔" + special + "〕", special};
 }
 
-function preview(text, blocks, index, draft) {
+function preview(text, blocks, index, draft, parent) {
     let lo = index, hi = index + 1;
     while (lo > 0 && editable(blocks[lo - 1])) lo--;
     while (hi < blocks.length && editable(blocks[hi])) hi++;
@@ -77,13 +77,15 @@ function preview(text, blocks, index, draft) {
         row.dataset.number = i + 1;
         if (i === index) row.setAttribute("aria-current", "true");
         offsets.set(row, length);
-        const nodes = draft.text.has(String(i))
-            ? [{Type:"NodeText", Data:draft.text.get(String(i))}] : [...(block.Children || [])];
+        const key = [...parent,i].join(".");
+        const nodes = draft.text.has(key)
+            ? [{Type:"NodeText", Data:draft.text.get(key)}] : [...(block.Children || [])];
         if (draft.tags.has(i)) nodes.push({Type:"NodeTextMark", TextMarkType:"tag", TextMarkTextContent:draft.tags.get(i)});
         for (let j = 0; j < nodes.length; j++) {
+            if (!j && block.Type === "NodeHeading" && nodes[j].Type === "NodeHeadingC8hMarker") continue;
             const pair = paired(nodes, j);
             const path = [i, j];
-            const part = fragment(nodes[j], block, draft.text.get(path.join(".")), isIAL(nodes[j + 1]) && !pair);
+            const part = fragment(nodes[j], block, draft.text.get(key + "." + j), isIAL(nodes[j + 1]) && !pair);
             if (pair) j++;
             const value = part.value.replace(/\r\n?/g, "\n");
             if (!value) continue;
@@ -134,10 +136,10 @@ function preview(text, blocks, index, draft) {
     return {read, start, stop, clipped:lo < start || hi > stop};
 }
 
-export function openMultiBlock({doc, index, edits = [], apply}) {
-    const blocks = doc.Children;
+export function openMultiBlock({doc, index, parent = [], edits = [], apply}) {
+    const blocks = parent.reduce((node,i) => node.Children[i],doc).Children;
     if (!editable(blocks?.[index])) {
-        document.getElementById("blockError").textContent = "请先选择顶层段落或标题。";
+        document.getElementById("blockError").textContent = "请先选择段落或标题。";
         return;
     }
     if (document.getElementById("multiBlockDialog")) return;
@@ -151,8 +153,8 @@ export function openMultiBlock({doc, index, edits = [], apply}) {
     const text = create("div","multiBlockText");
     text.tabIndex = 0;
     text.setAttribute("aria-label","拖选要设置格式的文字");
-    const view = preview(text, blocks, index, draft);
-    const range = "第 " + (view.start + 1) + " 至 " + view.stop + " 块";
+    const view = preview(text, blocks, index, draft, parent);
+    const range = (parent.length ? "当前容器内 · " : "") + "第 " + (view.start + 1) + " 至 " + view.stop + " 块";
     const info = create("div","multiBlockScope", range + (view.clipped
         ? " · 每次最多显示 500 块，返回编辑器选择其他块可切换范围。" : " · 连续的段落和标题"));
     const toolbar = create("div","multiBlockFormats");
@@ -197,7 +199,9 @@ export function openMultiBlock({doc, index, edits = [], apply}) {
         cancel.disabled = all.disabled = true;
         for (const button of buttons.values()) button.disabled = true;
         try {
-            if (await apply({...edit, style}, edit.first[0])) dialog.close();
+            const first = [...parent,...edit.first], last = [...parent,...edit.last];
+            const next = parent.length ? first.slice(0,-1) : first[0];
+            if (await apply({...edit, first, last, style}, next)) dialog.close();
             else error.textContent = document.getElementById("blockError")?.textContent || "保存失败，请重试。";
         } catch (reason) {
             error.textContent = String(reason);
