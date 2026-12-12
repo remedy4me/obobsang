@@ -613,7 +613,7 @@ impl Store {
                 // this exact digest without making the next conflict automatic.
                 Target::Replace { id, .. } if action == Action::KeepLocal => (id, 0),
                 Target::Replace { id, revision, .. } => {
-                    removed.extend(links::removed(&tx, id, &raw)?);
+                    removed.extend(crate::blocks::removed_ids(&tx, id, &raw)?);
                     (id, self.write_revision(id, revision, draft, Some(raw))?)
                 }
             };

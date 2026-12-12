@@ -23,6 +23,7 @@ pub mod ocr_cache;
 pub mod ocr_engine;
 mod ocr_links;
 pub mod organize;
+mod paragraph;
 pub mod plugin_runtime;
 pub mod plugins;
 pub mod preview;
@@ -403,7 +404,8 @@ impl Store {
         .collect::<rusqlite::Result<_>>()?)
     }
     pub fn restore(&self, id: i64, revision: i64, version: i64) -> Result<i64> {
-        let (mut d, structure): (Draft, Option<String>) = self.0.query_row(
+        let tx = self.0.unchecked_transaction()?;
+        let (mut d, structure): (Draft, Option<String>) = tx.query_row(
             "SELECT title,body,structure FROM history WHERE note=? AND revision=?",
             params![id, version],
             |r| {
@@ -421,6 +423,10 @@ impl Store {
         {
             d.body = body;
         }
-        self.write_revision(id, revision, d, structure)
+        let removed = blocks::removed_ids(&tx, id, structure.as_deref().unwrap_or("{}"))?;
+        let next = self.write_revision(id, revision, d, structure)?;
+        blocks::check_unlinked(&tx, id, &removed)?;
+        tx.commit()?;
+        Ok(next)
     }
 }

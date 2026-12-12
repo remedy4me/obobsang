@@ -1,3 +1,4 @@
+import { openMultiBlock } from "./multiblock.js";
 import { inlineLeaf, rangePreview, mathControls, mathField, mathError } from "./inline-edit.js";
 import { tableEditor } from "./table-edit.js";
 
@@ -69,6 +70,10 @@ export function blockEditor(api, onSaved) {
         $("blockBookmark").value = block?.Properties?.bookmark || "";
         $("blockBookmark").disabled = !block?.ID;
         $("tag").disabled = !editable;
+        $("paragraphTools").hidden = !editable;
+        $("multiBlockOpen").disabled = !editable;
+        $("splitBlock").disabled = !editable || !block.ID;
+        $("joinPrevious").disabled = block?.Type !== "NodeParagraph" || doc.Children[index - 1]?.Type !== "NodeParagraph";
         $("tag").value = "";
         appendMath.disabled = $("level").disabled = $("ref").disabled = !editable;
         $("level").value = String(block?.HeadingLevel || 0);
@@ -256,6 +261,27 @@ export function blockEditor(api, onSaved) {
         button.onmousedown = event => event.preventDefault();
         button.onclick = () => selectionEdit(button.dataset.style);
     }
+    $("multiBlockOpen").onclick = () => {
+        $("blockError").textContent = "";
+        openMultiBlock({doc, index, edits:changes(), apply:(edit, position) => apply([edit], position)});
+    };
+    $("splitBlock").onmousedown = event => event.preventDefault();
+    $("splitBlock").onclick = async () => {
+        const area = activeField;
+        const leaf = fields.get(area);
+        if (!leaf || (!leaf.empty && (!leaf.basic || leaf.path.length !== 2)) ||
+            area.selectionStart !== area.selectionEnd || readRange?.()) {
+            $("blockError").textContent = "请先在普通文字或基础样式的文本框内放置光标，勿选中文字。";
+            return;
+        }
+        const path = leaf.empty && area.value ? [...leaf.path, 0] : leaf.path;
+        if (await apply([{kind:"split_block", path, offset:area.selectionStart}], index + 1) && !split.inert) {
+            const first = fields.keys().next().value;
+            first?.focus();
+            first?.setSelectionRange(0, 0);
+        }
+    };
+    $("joinPrevious").onclick = () => apply([{kind:"join_previous", index}], index - 1);
     $("up").onclick = () => apply([{kind: "move", index, to: index - 1}], index - 1);
     $("down").onclick = () => apply([{kind: "move", index, to: index + 1}], index + 1);
     $("insert").onclick = () => {
@@ -295,7 +321,11 @@ export function blockEditor(api, onSaved) {
     panel.onkeydown = event => {
         if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
         const shortcut = event.key.toLowerCase();
-        if (shortcut === "s") {
+        if (shortcut === "enter" && !event.shiftKey && fields.has(event.target) && !$("splitBlock").disabled) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) $("splitBlock").click();
+        } else if (shortcut === "s") {
             event.preventDefault();
             event.stopPropagation();
             apply([], index, true);

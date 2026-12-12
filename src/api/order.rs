@@ -15,43 +15,7 @@ pub(super) fn children(n: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-// Lute ast.Node.IsBlock: table rows, inline nodes and fence markers are not
-// blocks even if a file happens to provide IDs for them.
-pub(super) fn is_block(n: &Value) -> bool {
-    matches!(
-        n["Type"].as_str().unwrap_or_default(),
-        "NodeDocument"
-            | "NodeParagraph"
-            | "NodeHeading"
-            | "NodeThematicBreak"
-            | "NodeBlockquote"
-            | "NodeList"
-            | "NodeListItem"
-            | "NodeHTMLBlock"
-            | "NodeCodeBlock"
-            | "NodeTable"
-            | "NodeMathBlock"
-            | "NodeFootnotesDefBlock"
-            | "NodeFootnotesDef"
-            | "NodeToC"
-            | "NodeYamlFrontMatter"
-            | "NodeBlockQueryEmbed"
-            | "NodeKramdownBlockIAL"
-            | "NodeSuperBlock"
-            | "NodeGitConflict"
-            | "NodeAudio"
-            | "NodeVideo"
-            | "NodeIFrame"
-            | "NodeWidget"
-            | "NodeAttributeView"
-            | "NodeCustomBlock"
-            | "NodeCallout"
-            | "NodeTabs"
-            | "NodeTabItem"
-            | "NodeMindmap"
-            | "NodeMindmapItem"
-    )
-}
+pub(super) use crate::blocks::is_block;
 
 fn named_block(n: &Value) -> bool {
     !id(n).is_empty() && is_block(n)

@@ -2,7 +2,7 @@ use crate::{Error, Result, blocks::touch, siyuan};
 use serde_json::{Value, json};
 
 fn invalid() -> Error {
-    Error::Invalid("请选择同一段落或标题内的普通文字，不能跨越引用、标签等特殊内容")
+    Error::Invalid("请选择连续的普通文字，不能跨越引用、标签、公式或其他特殊内容")
 }
 
 fn supported(mark: &str) -> bool {
@@ -245,37 +245,178 @@ fn apply(
         return Err(invalid());
     }
     let nodes = parent["Children"].as_array_mut().ok_or_else(invalid)?;
-    if last >= nodes.len() {
+    let line = Line::read(nodes, (first, start), Some((last, end)))?;
+    if !line.selected() {
         return Err(invalid());
     }
-    let mut spans = Vec::new();
-    let mut index = first;
-    let mut selected = false;
-    let mut remove = true;
-    while index <= last {
-        let span = Span::read(
-            nodes,
-            index,
-            if index == first { start } else { 0 },
-            (index == last).then_some(end),
-        )?;
-        if span.from != span.to {
-            selected = true;
-            remove &= span.marks.contains(&style);
-        }
-        if span.ial.is_some() && index + 1 == last {
+    let remove = line.fully_marked(style);
+    let (range, replacement) = line.replace(style, remove);
+    nodes.splice(range, replacement);
+    Ok(())
+}
+
+// The first/last indices count JSON children, including inline attribute
+// lists. A missing end means "the rest of this paragraph", including a
+// trailing attribute list that belongs to the last real text span.
+struct Line<'a> {
+    range: std::ops::Range<usize>,
+    spans: Vec<Span<'a>>,
+}
+impl<'a> Line<'a> {
+    fn read(
+        nodes: &'a [Value],
+        (first, start): (usize, usize),
+        end: Option<(usize, usize)>,
+    ) -> Result<Self> {
+        let last = end.map_or_else(|| nodes.len().saturating_sub(1), |p| p.0);
+        if first > last || last >= nodes.len() {
             return Err(invalid());
         }
-        index += 1 + usize::from(span.ial.is_some());
-        spans.push(span);
+        let mut spans = Vec::new();
+        let mut index = first;
+        while index <= last {
+            let span = Span::read(
+                nodes,
+                index,
+                if index == first { start } else { 0 },
+                end.filter(|p| p.0 == index).map(|p| p.1),
+            )?;
+            if span.ial.is_some() && end.is_some() && index + 1 == last {
+                return Err(invalid());
+            }
+            index += 1 + usize::from(span.ial.is_some());
+            spans.push(span);
+        }
+        Ok(Self {
+            range: first..index,
+            spans,
+        })
     }
-    if !selected {
+
+    fn selected(&self) -> bool {
+        self.spans.iter().any(|s| s.from != s.to)
+    }
+
+    fn fully_marked(&self, style: &str) -> bool {
+        self.spans
+            .iter()
+            .all(|s| s.from == s.to || s.marks.contains(&style))
+    }
+
+    fn replace(self, style: &str, remove: bool) -> (std::ops::Range<usize>, Vec<Value>) {
+        let mut out = Vec::with_capacity(self.range.len());
+        for span in self.spans {
+            span.apply(&mut out, style, remove);
+        }
+        (self.range, out)
+    }
+}
+
+pub(crate) fn blocks(
+    root: &mut Value,
+    (first, start): (&[usize], usize),
+    (last, end): (&[usize], usize),
+    style: &str,
+    now: &str,
+) -> Result<()> {
+    if !(2..=64).contains(&first.len())
+        || first.len() != last.len()
+        || (!supported(style) && style != "clear")
+    {
         return Err(invalid());
     }
-    let mut out = Vec::with_capacity(index - first);
-    for span in spans {
-        span.apply(&mut out, style, remove);
+    let depth = first.len() - 2;
+    let (left, right) = (first[depth], last[depth]);
+    if first[..depth] != last[..depth] || left > right {
+        return Err(Error::Invalid("选区必须位于同一层的连续段落或标题中"));
     }
-    nodes.splice(first..index, out);
+    if right - left >= 500 {
+        return Err(Error::Invalid("一次最多设置 500 个段落的格式"));
+    }
+    let mut container = root;
+    for &position in &first[..depth] {
+        container = container
+            .get_mut("Children")
+            .and_then(|n| n.get_mut(position))
+            .ok_or_else(invalid)?;
+        if !matches!(
+            container["Type"].as_str(),
+            Some("NodeBlockquote" | "NodeSuperBlock" | "NodeCallout" | "NodeList" | "NodeListItem")
+        ) {
+            return Err(invalid());
+        }
+        touch(container, now)?;
+    }
+    if container["Type"] == "NodeList" {
+        return Err(invalid());
+    }
+    let lines = container["Children"]
+        .as_array_mut()
+        .and_then(|array| array.get_mut(left..=right))
+        .ok_or_else(invalid)?;
+    let mut selection = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        if !matches!(line["Type"].as_str(), Some("NodeParagraph" | "NodeHeading")) {
+            return Err(invalid());
+        }
+        let children = match &line["Children"] {
+            Value::Array(items) => items.as_slice(),
+            Value::Null => &[],
+            _ => return Err(invalid()),
+        };
+        if children.is_empty() && i != 0 && i + left != right {
+            continue;
+        }
+        let from = if i == 0 {
+            (first[depth + 1], start)
+        } else {
+            (0, 0)
+        };
+        let to = (i + left == right).then_some((last[depth + 1], end));
+        let item = Line::read(children, from, to)?;
+        if item.selected() {
+            selection.push((i, item));
+        }
+    }
+    if selection.is_empty() {
+        return Err(invalid());
+    }
+    // Toggle the selection as a whole. A mixed selection must become uniform,
+    // not invert every paragraph independently.
+    let remove = selection.iter().all(|(_, line)| line.fully_marked(style));
+    let replacements = selection
+        .into_iter()
+        .map(|(index, line)| (index, line.replace(style, remove)))
+        .collect::<Vec<_>>();
+    for (index, (range, fragments)) in replacements {
+        let line = &mut lines[index];
+        touch(line, now)?;
+        line["Children"]
+            .as_array_mut()
+            .ok_or_else(invalid)?
+            .splice(range, fragments);
+    }
     Ok(())
+}
+
+/// Split one supported inline leaf and carry each neighboring span attribute
+/// list with its original owner. The display offset must be a scalar boundary.
+pub(crate) fn split_leaf(
+    nodes: &[Value],
+    index: usize,
+    offset: usize,
+) -> Result<(Vec<Value>, Vec<Value>)> {
+    let span = Span::read(nodes, index, offset, None)?;
+    let mut left = nodes[..index].to_vec();
+    let mut right = Vec::new();
+    if span.from == 0 {
+        span.push(&mut right, span.node.clone());
+    } else if span.from == span.text.len() {
+        span.push(&mut left, span.node.clone());
+    } else {
+        span.fragment(&mut left, &span.text[..span.from], &span.marks);
+        span.fragment(&mut right, &span.text[span.from..], &span.marks);
+    }
+    right.extend_from_slice(&nodes[index + 1 + usize::from(span.ial.is_some())..]);
+    Ok((left, right))
 }

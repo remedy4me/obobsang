@@ -845,6 +845,9 @@ fn main() {
                 window
                     .eval(include_str!("../tests/sync_desktop.js"))
                     .unwrap();
+                window
+                    .eval(include_str!("../tests/paragraph_desktop.js"))
+                    .unwrap();
                 window.eval(include_str!("../tests/desktop.js")).unwrap();
             }
         })

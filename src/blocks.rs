@@ -3,11 +3,63 @@ use rusqlite::{Connection, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+// Lute ast.Node.IsBlock: table rows, inline nodes and fence markers are not
+// blocks even if a file happens to provide IDs for them.
+pub(crate) fn is_block(n: &Value) -> bool {
+    matches!(
+        n["Type"].as_str().unwrap_or_default(),
+        "NodeDocument"
+            | "NodeParagraph"
+            | "NodeHeading"
+            | "NodeThematicBreak"
+            | "NodeBlockquote"
+            | "NodeList"
+            | "NodeListItem"
+            | "NodeHTMLBlock"
+            | "NodeCodeBlock"
+            | "NodeTable"
+            | "NodeMathBlock"
+            | "NodeFootnotesDefBlock"
+            | "NodeFootnotesDef"
+            | "NodeToC"
+            | "NodeYamlFrontMatter"
+            | "NodeBlockQueryEmbed"
+            | "NodeKramdownBlockIAL"
+            | "NodeSuperBlock"
+            | "NodeGitConflict"
+            | "NodeAudio"
+            | "NodeVideo"
+            | "NodeIFrame"
+            | "NodeWidget"
+            | "NodeAttributeView"
+            | "NodeCustomBlock"
+            | "NodeCallout"
+            | "NodeTabs"
+            | "NodeTabItem"
+            | "NodeMindmap"
+            | "NodeMindmapItem"
+    )
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Edit {
     Math {
         edit: crate::math_edit::MathEdit,
+    },
+    FormatBlocks {
+        first: Vec<usize>,
+        start: usize,
+        last: Vec<usize>,
+        end: usize,
+        style: String,
+    },
+    SplitBlock {
+        path: Vec<usize>,
+        offset: usize,
+    },
+    JoinPrevious {
+        index: usize,
     },
     FormatRange {
         parent: Vec<usize>,
@@ -330,6 +382,10 @@ impl Store {
                 return Err(invalid());
             }
         }
+        // Materializing native IDs, changing the tree and checking surviving
+        // references must succeed or roll back as a single edit.
+        let tx = self.0.unchecked_transaction()?;
+        let mut joined = Vec::new();
         let mut root = self.document(id, revision)?;
         let protected = siyuan::has_rich_table(&root).then(|| root.clone());
         let now = stamp(&self.0)?;
@@ -342,6 +398,27 @@ impl Store {
             let blocks = root["Children"].as_array_mut().ok_or_else(invalid)?;
             match edit {
                 Edit::Math { edit } => crate::math_edit::apply(&self.0, &mut root, edit, &now)?,
+                Edit::FormatBlocks {
+                    first,
+                    start,
+                    last,
+                    end,
+                    style,
+                } => {
+                    crate::format::blocks(&mut root, (&first, start), (&last, end), &style, &now)?;
+                }
+                Edit::SplitBlock { path, offset } => {
+                    crate::paragraph::split(&tx, &mut root, &path, offset, &now)?
+                }
+                Edit::JoinPrevious { index } => {
+                    let removed = blocks
+                        .get(index)
+                        .and_then(|node| node["ID"].as_str())
+                        .ok_or_else(invalid)?
+                        .to_owned();
+                    crate::paragraph::join(&mut root, index, &now)?;
+                    joined.push(removed);
+                }
                 Edit::FormatRange {
                     parent,
                     first,
@@ -479,7 +556,10 @@ impl Store {
         }
         let raw = serde_json::to_string(&root).map_err(|_| invalid())?;
         let (_, draft) = siyuan::parse(&raw)?;
-        self.write_revision(id, revision, draft, Some(raw))
+        let next = self.write_revision(id, revision, draft, Some(raw))?;
+        check_unlinked(&tx, id, &joined)?;
+        tx.commit()?;
+        Ok(next)
     }
     pub(crate) fn write_revision(
         &self,
@@ -502,4 +582,40 @@ impl Store {
         }
         Ok(revision + 1)
     }
+}
+
+/// Collect before writing the note. A currently unreferenced block may be
+/// referenced by another incoming document later in this same transaction.
+pub(crate) fn removed_ids(db: &Connection, id: i64, raw: &str) -> Result<Vec<String>> {
+    // Match the ID extraction in title_refs.sql, including BOM handling.
+    let mut stmt = db.prepare_cached(
+        "SELECT block FROM source_blocks WHERE note=?1
+         EXCEPT
+         SELECT value FROM json_tree(ltrim(?2,char(65279)))
+          WHERE key='ID' AND type='text' AND value<>''",
+    )?;
+    Ok(stmt
+        .query_map((id, raw), |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Run after indexing the revision, so references added and removed by the
+/// same edit (including those in rich titles) are checked in their final state.
+pub(crate) fn check_unlinked(db: &Connection, id: i64, removed: &[String]) -> Result<()> {
+    if removed.is_empty() {
+        return Ok(());
+    }
+    let mut query = db.prepare_cached(
+        "SELECT 1 FROM source_refs r
+         CROSS JOIN notes n ON n.id=r.note AND n.trash=0
+         CROSS JOIN books b ON b.id=n.book
+         WHERE r.target=?1 AND b.workspace IS (
+             SELECT origin.workspace FROM books origin JOIN notes doc ON doc.book=origin.id WHERE doc.id=?2)
+         LIMIT 1")?;
+    for block in removed {
+        if query.exists((block, id))? {
+            return Err(Error::Invalid("将被移除的块仍有引用，请先解除引用再操作"));
+        }
+    }
+    Ok(())
 }

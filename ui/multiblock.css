@@ -1,0 +1,38 @@
+#paragraphTools{flex-wrap:wrap}
+#multiBlockDialog{width:min(94vw,860px);max-height:92vh;overflow:auto;padding:18px 22px;line-height:1.5}
+#multiBlockDialog[open]{display:flex;flex-direction:column;gap:9px}
+#multiBlockHeading{margin:0;font-size:18px}
+#multiBlockScope,#multiBlockDraft,#multiBlockStatus{font-size:13px;color:var(--muted)}
+#multiBlockDraft{overflow:auto;overflow-wrap:anywhere;max-height:11vh;flex:none;color:var(--ink)}
+#multiBlockFormats{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+#multiBlockFormats button{padding:7px 10px}
+#multiBlockSelectAll{background:var(--side);margin-right:4px}
+#multiBlockSelectAll:hover{background:var(--active)}
+#multiBlockFormats [data-style=strong],#multiBlockText [data-styles~=strong]{font-weight:700}
+#multiBlockFormats [data-style=em],#multiBlockText [data-styles~=em]{font-style:italic}
+#multiBlockFormats [data-style=u],#multiBlockText [data-styles~=u]{text-decoration:underline}
+#multiBlockFormats [data-style=s],#multiBlockText [data-styles~=s]{text-decoration:line-through}
+#multiBlockText [data-styles~=u][data-styles~=s]{text-decoration:underline line-through}
+#multiBlockText [data-styles~=mark]{background:var(--active)}
+#multiBlockText [data-styles~=code]{font-family:monospace;background:var(--side);border-radius:3px}
+#multiBlockText{background:var(--paper);border:1px solid var(--line);border-radius:9px;padding:12px 0;min-height:100px;max-height:55vh;overflow:auto;overscroll-behavior:contain;font-size:var(--editor-size,17px);line-height:var(--editor-line,1.9);white-space:pre-wrap;overflow-wrap:anywhere;cursor:text;-webkit-user-select:text;user-select:text}
+#multiBlockText .multi-block-row{position:relative;min-height:1.6em;padding:5px 16px 5px 58px}
+#multiBlockText .multi-block-row::before{content:attr(data-number);position:absolute;top:9px;left:2px;width:42px;font:12px/1.6 system-ui,sans-serif;color:var(--muted);font-variant-numeric:tabular-nums;text-align:right;-webkit-user-select:none;user-select:none}
+#multiBlockText .multi-block-row[aria-current=true]{background:var(--side);border-left:3px solid var(--accent);padding-left:55px}
+#multiBlockText .multi-block-row[aria-current=true]::before{left:-1px}
+#multiBlockText .multi-block-row:empty::after{content:"空段落";font:13px system-ui,sans-serif;color:var(--muted);-webkit-user-select:none;user-select:none}
+.multi-block-row:not([data-level="0"]){font-weight:700;font-size:1.08em}
+.multi-block-row[data-level="1"]{font-size:1.4em}
+.multi-block-row[data-level="2"]{font-size:1.23em}
+#multiBlockText [data-special]{background:var(--active);color:var(--ink);border-bottom:1px dashed var(--muted);border-radius:3px}
+#multiBlockText span::selection{background:var(--accent);color:white}
+#multiBlockError,#multiBlockStatus[data-invalid=true]{color:#b04530;overflow-wrap:anywhere}
+#multiBlockError:empty{display:none}
+#multiBlockDialog[aria-busy=true]{cursor:progress}
+:root[data-scheme=dark] :is(#multiBlockError,#multiBlockStatus[data-invalid=true]){color:#f8a193}
+@media(prefers-color-scheme:dark){:root:not([data-scheme=light]) :is(#multiBlockError,#multiBlockStatus[data-invalid=true]){color:#f8a193}}
+@media(max-width:540px){
+    #multiBlockDialog{padding:12px}
+    #multiBlockFormats button{padding:6px;font-size:13px}
+    #multiBlockText .multi-block-row{padding-right:9px}
+}

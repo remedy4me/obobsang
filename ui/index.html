@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>obobsang</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="reader-extra.css"><link rel="stylesheet" href="find.css"><link rel="stylesheet" href="gallery.css"><link rel="stylesheet" href="av-choices.css"><link rel="stylesheet" href="av-cover.css"><link rel="stylesheet" href="preview.css"><link rel="stylesheet" href="asset-report.css"><link rel="stylesheet" href="graph.css"><link rel="stylesheet" href="search.css"><link rel="stylesheet" href="attributes.css"><link rel="stylesheet" href="repository.css">
-<link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="launch.css"><link rel="stylesheet" href="references.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><link rel="stylesheet" href="ocr.css"><link rel="stylesheet" href="rich.css"><link rel="stylesheet" href="title-edit.css"><link rel="stylesheet" href="table-edit.css"><link rel="stylesheet" href="math.css"><link rel="stylesheet" href="inline-edit.css">
+<link rel="stylesheet" href="cards.css"><link rel="stylesheet" href="local_sync.css"><link rel="stylesheet" href="launch.css"><link rel="stylesheet" href="references.css"><link rel="stylesheet" href="appearance.css"><link rel="stylesheet" href="plugins.css"><link rel="stylesheet" href="ocr.css"><link rel="stylesheet" href="rich.css"><link rel="stylesheet" href="title-edit.css"><link rel="stylesheet" href="table-edit.css"><link rel="stylesheet" href="math.css"><link rel="stylesheet" href="inline-edit.css"><link rel="stylesheet" href="multiblock.css">
 <script type="module" src="app.js"></script></head>
 <body>
 <aside>
@@ -44,6 +44,11 @@
 <div class="row"><select id="level" aria-label="块类型"><option value="0">段落</option><option value="1">标题 1</option><option value="2">标题 2</option><option value="3">标题 3</option><option value="4">标题 4</option><option value="5">标题 5</option><option value="6">标题 6</option></select>
 <button id="up">上移</button><button id="down">下移</button><button id="deleteBlock">删除</button></div>
 <small id="blockId"></small>
+<div class="row" id="paragraphTools">
+<button id="multiBlockOpen" title="在连续的段落和标题中拖选文字并设置格式">跨段格式</button>
+<button id="splitBlock" title="在文本光标处拆分（Ctrl / ⌘ + Enter）">拆分段落</button>
+<button id="joinPrevious" title="将当前段落并入上一段">向上合并</button>
+</div>
 <div class="row"><input id="docBookmark" placeholder="文档书签" aria-label="文档书签"><input id="blockBookmark" placeholder="块书签" aria-label="块书签"></div>
 <input id="tag" placeholder="添加标签，例如 读书/小说" aria-label="添加标签">
 <div id="formats" role="group" aria-label="选区格式">

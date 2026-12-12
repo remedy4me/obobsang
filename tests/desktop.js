@@ -652,6 +652,7 @@
                 image?.scrollIntoView();
                 await wait("local image", () => [...el("reader").querySelectorAll("img")].some(img => img.naturalWidth > 0));
             }
+            await window.runParagraphSmoke(el,input,wait);
         }
         await finish("");
     } catch (e) {

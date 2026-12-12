@@ -4,21 +4,6 @@ use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
-/// Collect before writing the note. A currently unreferenced block may be
-/// referenced by another incoming document later in this same transaction.
-pub(super) fn removed(db: &Connection, id: i64, raw: &str) -> Result<Vec<String>> {
-    // Match the ID extraction in title_refs.sql, including BOM handling.
-    let mut stmt = db.prepare_cached(
-        "SELECT block FROM source_blocks WHERE note=?1
-         EXCEPT
-         SELECT value FROM json_tree(ltrim(?2,char(65279)))
-          WHERE key='ID' AND type='text' AND value<>''",
-    )?;
-    Ok(stmt
-        .query_map((id, raw), |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 /// Call after all writes have fired the source_blocks/source_refs triggers.
 /// Do not reject pre-existing unresolved references unrelated to this pull.
 pub(super) fn check(db: &Connection, workspace: i64, removed: &HashSet<String>) -> Result<()> {

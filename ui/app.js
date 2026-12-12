@@ -498,6 +498,10 @@ queue(async () => {
             $("tableError").textContent = "请先关闭数据库编辑器。";
             return;
         }
+        if ($("multiBlockDialog")?.open) {
+            $("multiBlockError").textContent = "请先关闭跨段格式窗口，再保存并退出块编辑。";
+            return;
+        }
         if ($("blockEditor").open) {
             $("blockError").textContent = "请先保存并退出块编辑。";
             return;
